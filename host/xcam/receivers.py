@@ -98,6 +98,12 @@ def _udp_socket(bind_ip, port, rcvbuf):
     return s
 
 
+def sender_restarted(frame_id, last_done, slack=200):
+    """A frame id far behind the last completed one cannot be a late datagram (those are a few frames old): the
+    sender started counting again."""
+    return frame_id < last_done - slack
+
+
 class UdpXcReceiver:
     """UDP1 (one datagram per frame), UDPC (chunked) and UDPS (chunks streamed before the frame is complete;
     only the last datagram carries chunk_cnt and frame_size) share the xc header."""
@@ -126,6 +132,12 @@ class UdpXcReceiver:
                 except (ValueError, struct.error):
                     event({"ev": "bad_packet", "len": n})
                     continue
+                if sender_restarted(h.frame_id, last_done):
+                    # the XIAO rebooted (its frame ids start again at 0): without this every later frame would
+                    # be dropped as late. Seen in flight on 2026-12-06 (brownout resets).
+                    event({"ev": "sender_restart", "frame_id": h.frame_id, "last_done": last_done})
+                    partial.clear()
+                    last_done = -1
                 if h.frame_id <= last_done:
                     event({"ev": "late_packet", "frame_id": h.frame_id})
                     continue

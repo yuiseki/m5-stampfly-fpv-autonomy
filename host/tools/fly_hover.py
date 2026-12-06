@@ -38,6 +38,10 @@ def parse_args(argv=None):
     ap.add_argument("--min-alt", type=float, default=0.3, help="[m] land if a valid ToF reads below this")
     ap.add_argument("--max-drift", type=float, default=0.5, help="[m] land if the estimate moves this far")
     ap.add_argument("--min-bat", type=float, default=3.4, help="[V] land below this")
+    ap.add_argument("--min-start-bat", type=float, default=4.0,
+                    help="[V] refuse to take off below this resting voltage. The author's vehicle with the XIAO sagged "
+                         "to 3.5..3.6 V in flight from 3.85..3.98 V at rest: the XIAO then reset (brownout) and the "
+                         "vehicle ran out of thrust; from 4.09 V it stayed above 3.7 V and both were fine")
     ap.add_argument("--i-have-approval", action="store_true")
     ap.add_argument("--scenario", choices=["hover", "velfs", "uturn", "path", "stick"], default="hover",
                     help="stick: hold, then the host hovers the vehicle on Angle-mode sticks for --stick-s (STABILIZE; "
@@ -51,6 +55,8 @@ def parse_args(argv=None):
     ap.add_argument("--stick-s", type=float, default=2.0, help="[s] stick: how long the host has the sticks")
     ap.add_argument("--stick-move", type=float, default=0.0,
                     help="[m] stick: after 1 s on sticks shift the hold's target this far forward")
+    ap.add_argument("--stick-return", type=float, default=0.0,
+                    help="[s] stick: this long after --stick-move's shift, move the target back to the start")
     ap.add_argument("--stick-tilt", type=float, default=10.0, help="[deg] stick: tilt limit of the host's hover")
     ap.add_argument("--vx", type=float, default=0.1, help="[m/s] forward speed for velfs")
     ap.add_argument("--vy", type=float, default=0.0, help="[m/s] rightward speed for velfs (body frame; negative = left)")
@@ -161,8 +167,8 @@ def main():
         t = link.telem
         print("preflight:", t.state_name, f"bat {t.battery_mv / 1000:.2f}V", f"tof {t.tof_bottom_mm}mm",
               f"rssi {t.rssi}", "armed" if t.armed else "disarmed")
-        if t.state_name != "IDLE_GROUND" or t.armed or (t.battery_mv < 3700 and not a.watch):
-            print("refused: need IDLE_GROUND, disarmed, battery >= 3.70 V")
+        if t.state_name != "IDLE_GROUND" or t.armed or (t.battery_mv < a.min_start_bat * 1000 and not a.watch):
+            print(f"refused: need IDLE_GROUND, disarmed, battery >= {a.min_start_bat:.2f} V (--min-start-bat)")
             return 2
         if a.watch:
             print(f"watch: logging {a.watch:g} s, no takeoff (Ctrl-C ends)", flush=True)
@@ -346,7 +352,7 @@ def stick(a, link, wait, bad, cmd):
         return r
     hold = StickHold(sum(thr) / len(thr), max_tilt_deg=a.stick_tilt)
     print(f"STICK for {a.stick_s:g} s: hover throttle {hold.hover_thr:.3f}", flush=True)
-    refused, n = [False], [0]
+    refused, n, yaw0 = [False], [0], [0.0]
 
     def step(t):  # every 20 ms from wait()
         if t.stick_inhibit:
@@ -356,8 +362,13 @@ def stick(a, link, wait, bad, cmd):
             return True
         n[0] += 1
         if n[0] == 51 and getattr(a, "stick_move", 0.0):         # after 1 s on sticks
-            hold.move(a.stick_move, t.att[2])
+            yaw0[0] = t.att[2]
+            hold.move(a.stick_move, yaw0[0])
             print(f"target {a.stick_move:+.2f} m forward", flush=True)
+        back = getattr(a, "stick_return", 0.0)
+        if back and getattr(a, "stick_move", 0.0) and n[0] == 51 + int(round(back / 0.02)):
+            hold.move(-a.stick_move, yaw0[0])                    # along the same line, whatever the heading is now
+            print("target back to the start", flush=True)
         cmd["sticks"] = hold.step(t)
         cmd["phase"] = "stick"
         link.set_sticks(*cmd["sticks"])

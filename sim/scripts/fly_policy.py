@@ -49,7 +49,8 @@ FIELDS = ["t", "wall", "phase", "state", "mode", "flags", "tof_mm", "x", "y", "z
 def parse_args(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", required=True, help="the bridge's serial port")
-    ap.add_argument("--student", default=str(REPO / "sim" / "checkpoints" / "student" / "student.pkl"))
+    ap.add_argument("--student", default=str(REPO / "sim" / "checkpoints" / "student_slow" / "student.pkl"),
+                    help="the speed-limited student by default (docs/sim/results.md)")
     ap.add_argument("--frames", default="127.0.0.1:5611", help="where record.py --forward sends the frames")
     ap.add_argument("--shadow", action="store_true", help="send no sticks and do not take off: log only")
     ap.add_argument("--seconds", type=float, default=10.0, help="[s] shadow: how long to run")
@@ -61,6 +62,10 @@ def parse_args(argv=None):
     ap.add_argument("--max-alt", type=float, default=1.5, help="[m] hand back and land if the ToF reads above this")
     ap.add_argument("--min-alt", type=float, default=0.25, help="[m] hand back and land if a valid ToF reads below")
     ap.add_argument("--min-bat", type=float, default=3.4, help="[V] land below this")
+    ap.add_argument("--min-start-bat", type=float, default=4.0,
+                    help="[V] refuse to take off below this resting voltage. The author's vehicle with the XIAO sagged "
+                         "to 3.5..3.6 V in flight from 3.85..3.98 V at rest: the XIAO then reset (brownout) and the "
+                         "vehicle ran out of thrust; from 4.09 V it stayed above 3.7 V and both were fine")
     ap.add_argument("--hover-throttle", type=float, default=0.5,
                     help="shadow: the hover throttle the stick history starts with (in flight it is measured)")
     ap.add_argument("--i-have-approval", action="store_true")
@@ -191,8 +196,8 @@ def fly(a, link, pilot, frames, log, interrupts):
               f"ended by: {reason}")
         return 0 if n else 1
 
-    if t.state_name != "IDLE_GROUND" or t.armed or t.battery_mv < 3700:
-        print("refused: need IDLE_GROUND, disarmed, battery >= 3.70 V")
+    if t.state_name != "IDLE_GROUND" or t.armed or t.battery_mv < a.min_start_bat * 1000:
+        print(f"refused: need IDLE_GROUND, disarmed, battery >= {a.min_start_bat:.2f} V (--min-start-bat)")
         return 2
     for n in (3, 2, 1):
         print(f"takeoff in {n}", flush=True)

@@ -12,3 +12,19 @@
 - 網: 畳み込み 4 層 + 全結合 3 層。出力は tanh。
 - 学習: DAgger。各反復で 256 環境 × 64 ステップを走らせ、実行する行動は確率 β で教師、それ以外は生徒 (β は 15 反復で 1 から 0 へ)。訪れたすべての状態に、真の状態から計算した教師の行動を正解として付け、15 万件の集約バッファから回帰します。40 反復を 1 回走らせたあと、`--resume` で 40 反復ずつ 2 回続け、計 120 反復 (約 4 時間、CPU)。続けるときバッファは空から始まります (β は 0 のまま)。固定シードの評価では 80 反復と 120 反復の差が誤差の範囲に収まったので、そこで止めました。
 - 非対称 actor-critic ではなく DAgger にした理由: 教師がすでに十分強く、生徒の状態分布の上で教師の行動を直接教えるほうが、画像からの強化学習 (CPU では遅い) よりサンプル効率がよいためです。
+
+## 速度を抑えて学習し直す
+
+報酬の `speed` (既定 0) を正にすると、速度が `speed_limit` [m/s] を超えた分の 2 乗に比例する罰が入ります。`--override` で設定を変え、`--init` で既存の重みから始めます。
+
+```sh
+.venv/bin/python scripts/train_teacher.py --out checkpoints/teacher_slow --init checkpoints/teacher/teacher.pkl \
+    --steps 30000000 --override reward.speed=0.5 --override reward.speed_limit=1.2
+.venv/bin/python scripts/train_student.py --teacher checkpoints/teacher_slow/teacher.pkl --out checkpoints/student_slow \
+    --init checkpoints/student/student.pkl --iters 40 --beta_iters 5 \
+    --override reward.speed=0.5 --override reward.speed_limit=1.2
+.venv/bin/python scripts/evaluate.py --teacher checkpoints/teacher_slow/teacher.pkl \
+    --student checkpoints/student_slow/student.pkl --out results/eval_slow
+```
+
+教師は約 20 分、生徒は 1 反復あたり約 2.5 分でした (CPU 16 スレッド)。

@@ -149,6 +149,15 @@ def run_episode(env, fr, pilot, key, args, log_path):
             p1 = hist[-1][1]
             rec["traj"].append([hist[-1][0]] + p1.tolist() + hist[-1][2].tolist())
             rec["sticks"].append(sticks.tolist())
+            # what the vehicle's guard sees (its own estimate) next to the truth
+            tm = v.telem
+            es, ea = float(np.hypot(tm.vel[0], tm.vel[1])), float(-tm.pos[2])
+            ts_ = float(np.hypot(v.truth["vel"][0], v.truth["vel"][1]))
+            g = rec.setdefault("guard", dict(est_speed_max=0.0, true_speed_max=0.0, est_alt_min=ea, est_alt_max=ea))
+            g.update(est_speed_max=max(g["est_speed_max"], es), true_speed_max=max(g["true_speed_max"], ts_),
+                     est_alt_min=min(g["est_alt_min"], ea), est_alt_max=max(g["est_alt_max"], ea))
+            if tm.stick_inhibit and "at" not in g:
+                g["at"] = dict(t=hist[-1][0], est_speed=es, true_speed=ts_, est_alt=ea, true_alt=float(-v.truth["pos"][2]))
             # judgement, as Env.step
             Rg = np.asarray(C.gate_rot(crs.yaw[0]))
             a, b = Rg.T @ (p_prev - np.asarray(crs.pos[0])), Rg.T @ (p1 - np.asarray(crs.pos[0]))
@@ -195,7 +204,7 @@ def run_episode(env, fr, pilot, key, args, log_path):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--student", default="checkpoints/student/student.pkl")
+    ap.add_argument("--student", default="checkpoints/student_slow/student.pkl")
     ap.add_argument("--episodes", type=int, default=16)
     ap.add_argument("--seed", type=int, default=101)          # evaluate.py CONDITIONS["1gate_nominal"]
     ap.add_argument("--control-delay", type=float, default=0.010, help="[s] stick frame age at the vehicle (0..0.015)")

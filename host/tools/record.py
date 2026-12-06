@@ -174,6 +174,10 @@ def passive(a, stem, bind_ip, meta, quit_):
     def on_event(e):
         n_incomplete[0] += e.get("ev") == "incomplete"
         events.write(json.dumps(e | {"t_mono_ns": time.monotonic_ns()}) + "\n")
+        if e.get("ev") == "sender_restart":
+            h = state.get("hello") or {}
+            print(f"  XIAO RESTARTED (frame ids start again; reset reason in its hello: {h.get('reset', '?')}, "
+                  "9 = brownout: its supply dipped)", flush=True)
 
     def start_sync(ip):
         state["ip"] = ip

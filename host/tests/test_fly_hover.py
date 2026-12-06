@@ -324,3 +324,10 @@ def test_stick_move_shifts_the_target_forward_after_one_second():
     fly_hover.stick(stick_args(stick_s=2.0, stick_move=0.3), link, stick_wait(link, lambda *_: None),
                     lambda t: False, {"phase": "", "sticks": ""})
     assert all(s[2] == 0.0 for s in link.sticks[:50]) and all(s[2] < -0.05 for s in link.sticks[50:])
+
+
+def test_stick_return_moves_the_target_back():
+    link = StickLink()
+    fly_hover.stick(stick_args(stick_s=3.0, stick_move=0.3, stick_return=1.0), link, stick_wait(link, lambda *_: None),
+                    lambda t: False, {"phase": "", "sticks": ""})
+    assert all(s[2] < -0.05 for s in link.sticks[50:100]) and all(s[2] == 0.0 for s in link.sticks[100:])

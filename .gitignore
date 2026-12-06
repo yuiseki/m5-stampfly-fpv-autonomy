@@ -24,3 +24,4 @@ firmware/app/test/test_link_core
 firmware/app/test/test_battery_mute
 firmware/app/test/test_raw_accum
 protocol/test/test_protocol
+*.console.log

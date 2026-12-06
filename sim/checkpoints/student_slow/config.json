@@ -1,0 +1,25 @@
+{
+ "teacher": "checkpoints/teacher_slow/teacher.pkl",
+ "out": "checkpoints/student_slow",
+ "iters": 40,
+ "num_envs": 256,
+ "steps": 64,
+ "buffer": 150000,
+ "grad_steps": 250,
+ "batch": 256,
+ "beta_iters": 5,
+ "seed": 0,
+ "resume": false,
+ "override": [
+  "reward.speed=0.5",
+  "reward.speed_limit=1.2"
+ ],
+ "init": "checkpoints/student/student.pkl",
+ "overrides": [
+  "course.num_gates=3",
+  "course.room=[9.0,7.0,2.4]",
+  "course.random_num_gates=true",
+  "reward.speed=0.5",
+  "reward.speed_limit=1.2"
+ ]
+}

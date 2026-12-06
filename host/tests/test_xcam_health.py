@@ -3,6 +3,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from xcam.health import RxReporter, camera_status  # noqa: E402
+from xcam.receivers import sender_restarted  # noqa: E402
 
 UP = dict(fw="0.7.0", cam="up", mode="udps", cam_stage="ok", cam_err="ESP_OK", cam_attempts=1, cam_fail=0,
           sccb_sda=1, sccb_scl=1, reset=1)
@@ -31,3 +32,8 @@ def test_rx_reporter_sends_the_last_frame_id_once_a_period():
     r = RxReporter(sent.append, period=1.0)
     assert r.tick(10.0, None) and not r.tick(10.5, 7) and r.tick(11.0, 7) and not r.tick(11.2, 8)
     assert sent == [b"rx 4294967295", b"rx 7"]
+
+
+def test_a_frame_id_far_behind_means_the_sender_restarted():
+    assert sender_restarted(3, 5000) and sender_restarted(0, 201)
+    assert not sender_restarted(4990, 5000) and not sender_restarted(5001, 5000) and not sender_restarted(0, -1)
