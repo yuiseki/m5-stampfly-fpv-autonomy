@@ -15,3 +15,6 @@ Apache-2.0 (see LICENSE). `test/` and `examples/` are left out. Local changes ar
   rows (VTS 662 instead of 783) and a shorter period. Idea from hx-esp32-cam-fpv's 640x360 mode.
 - `driver/esp_camera.c`, `sensors/ov3660.c`: the frame size limit is checked by width and height instead of enum order,
   so the appended sizes are accepted.
+- `driver/esp_camera.c`, `driver/include/esp_camera.h`: `esp_camera_get_init_diag()`. `esp_camera_init()` records the
+  step it was in when it returned (SCCB bus, no answer on SCCB, unknown sensor ID, sensor reset, configuration), the
+  SCCB address that answered and the sensor ID read, so that the firmware can report why the camera is down.

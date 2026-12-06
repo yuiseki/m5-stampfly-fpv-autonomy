@@ -5,13 +5,104 @@
 #include <stdlib.h>
 #include "esp_log.h"
 #include "esp_camera.h"
+#include "esp_timer.h"
+#include "esp_rom_sys.h"
+#include "driver/gpio.h"
 #include "xcam.h"
+
+#define PIN_SDA 40
+#define PIN_SCL 39
 
 static const char *TAG = "cam";
 static bool s_inited;
 
 char g_sensor_name[16] = "unknown";
 uint16_t g_sensor_pid;
+xcamdiag_t g_camdiag;
+volatile int g_cam_fault;   // test hook ("camtest"): XFAULT_*
+
+bool cam_is_up(void) { return s_inited; }
+
+static const char *STAGE[] = {"none", "cam_hal", "sccb_bus", "sccb_no_ack", "sensor_id", "sensor_reset", "config", "ok"};
+
+const char *cam_stage_name(int stage)
+{
+    return stage >= 0 && stage < (int)(sizeof(STAGE) / sizeof(STAGE[0])) ? STAGE[stage] : "?";
+}
+
+// Read the two SCCB lines as plain inputs (the board has pull-ups: an idle bus reads 1 1). A sensor that lost a
+// transfer half way (a reset or a supply dip in the middle of a byte) holds SDA low and no I2C master can start;
+// nine clock pulses let it finish the byte and release the line (the standard I2C bus recovery). The camera has
+// no reset or power-down pin on this board, so this is the only way to reach it short of a power cycle.
+static void sccb_lines_check(void)
+{
+    gpio_config_t in = {.pin_bit_mask = (1ULL << PIN_SDA) | (1ULL << PIN_SCL), .mode = GPIO_MODE_INPUT,
+                        .pull_up_en = GPIO_PULLUP_ENABLE};
+    gpio_config(&in);
+    if (g_cam_fault == XFAULT_SDA_LOW) {            // test hook: hold SDA low like a stuck sensor would
+        gpio_set_direction(PIN_SDA, GPIO_MODE_OUTPUT_OD);
+        gpio_set_level(PIN_SDA, 0);
+        gpio_set_direction(PIN_SDA, GPIO_MODE_INPUT_OUTPUT_OD);
+    }
+    esp_rom_delay_us(200);
+    g_camdiag.sda_before = gpio_get_level(PIN_SDA);
+    g_camdiag.scl_before = gpio_get_level(PIN_SCL);
+    if (!g_camdiag.sda_before && g_camdiag.scl_before) {
+        g_camdiag.bus_recoveries++;
+        gpio_set_level(PIN_SCL, 1);
+        gpio_set_direction(PIN_SCL, GPIO_MODE_INPUT_OUTPUT_OD);
+        for (int i = 0; i < 9 && !gpio_get_level(PIN_SDA); i++) {
+            gpio_set_level(PIN_SCL, 0);
+            esp_rom_delay_us(10);
+            gpio_set_level(PIN_SCL, 1);
+            esp_rom_delay_us(10);
+        }
+        if (g_cam_fault != XFAULT_SDA_LOW) {        // STOP: SDA rises while SCL is high
+            gpio_set_direction(PIN_SDA, GPIO_MODE_INPUT_OUTPUT_OD);
+            gpio_set_level(PIN_SDA, 0);
+            esp_rom_delay_us(10);
+            gpio_set_level(PIN_SDA, 1);
+            esp_rom_delay_us(10);
+        }
+        gpio_set_direction(PIN_SCL, GPIO_MODE_INPUT);
+        if (g_cam_fault != XFAULT_SDA_LOW) gpio_set_direction(PIN_SDA, GPIO_MODE_INPUT);
+        esp_rom_delay_us(200);
+    }
+    g_camdiag.sda = gpio_get_level(PIN_SDA);
+    g_camdiag.scl = gpio_get_level(PIN_SCL);
+}
+
+// One line that says why the camera is down, from what was measured in the last attempt
+const char *cam_why(void)
+{
+    if (s_inited) return "up";
+    if (g_idle) return "idle: no receiver has spoken for 10 s, camera off to stay cool; it starts on the first contact";
+    if (!g_camdiag.attempts) return "not tried yet";
+    if (g_cam_fault != XFAULT_NONE) return "test fault injected (camtest)";
+    if (!g_camdiag.sda || !g_camdiag.scl) return "SCCB line held low (bus stuck; recovery clocks did not free it)";
+    switch (g_camdiag.stage) {
+    case ESP_CAMERA_INIT_SCCB_ACK: return "no sensor answers on SCCB (lines idle high): sensor unpowered, in reset, or not connected";
+    case ESP_CAMERA_INIT_SENSOR_ID: return "a device answers on SCCB but its ID is not a supported sensor (corrupted read)";
+    case ESP_CAMERA_INIT_SENSOR_RESET: return "sensor identified, but a register write failed during its reset";
+    case ESP_CAMERA_INIT_CONFIG: return "sensor identified, configuration failed";
+    case ESP_CAMERA_INIT_SCCB_BUS: return "the I2C master for SCCB could not be installed";
+    case ESP_CAMERA_INIT_CAM_HAL: return "camera interface (DMA, pins) could not be set up";
+    default: return "unknown";
+    }
+}
+
+int cam_diag_str(char *out, int cap)
+{
+    const xcamdiag_t *d = &g_camdiag;
+    return snprintf(out, cap,
+                    "cam=%s stage=%s err=%s attempts=%lu ok=%lu fail=%lu stalls=%lu sda=%d scl=%d sda_before=%d "
+                    "scl_before=%d bus_recoveries=%lu ack=0x%02x pid=0x%04x up_ms=%lld since_ok_ms=%lld why=\"%s\"",
+                    s_inited ? "up" : g_idle ? "idle" : "down", cam_stage_name(d->stage), esp_err_to_name(d->err),
+                    (unsigned long)d->attempts, (unsigned long)d->ok, (unsigned long)d->fail,
+                    (unsigned long)d->stalls, d->sda, d->scl, d->sda_before, d->scl_before,
+                    (unsigned long)d->bus_recoveries, d->ack_addr, d->pid, esp_timer_get_time() / 1000,
+                    d->last_ok_us ? (esp_timer_get_time() - d->last_ok_us) / 1000 : -1LL, cam_why());
+}
 
 static const struct { framesize_t fs; const char *name; } FS[] = {
     {FRAMESIZE_96X96, "96x96"},   {FRAMESIZE_QQVGA, "160x120"}, {FRAMESIZE_128X128, "128x128"},
@@ -86,6 +177,19 @@ void cam_apply_sensor_settings(void)
 esp_err_t cam_init_from_cfg(void)
 {
     xcam_cam_deinit();
+    g_camdiag.attempts++;
+    sccb_lines_check();
+    if (!g_camdiag.sda || !g_camdiag.scl) {
+        // still held low after the recovery clocks: the I2C master could only time out (1 s per address)
+        gpio_set_direction(PIN_SDA, GPIO_MODE_INPUT);
+        g_camdiag.err = ESP_ERR_INVALID_STATE;
+        g_camdiag.stage = ESP_CAMERA_INIT_SCCB_BUS;
+        g_camdiag.ack_addr = 0;
+        g_camdiag.pid = 0;
+        g_camdiag.fail++;
+        ESP_LOGE(TAG, "SCCB lines sda=%d scl=%d: %s", g_camdiag.sda, g_camdiag.scl, cam_why());
+        return ESP_ERR_INVALID_STATE;
+    }
     camera_config_t c = {
         .pin_pwdn = -1, .pin_reset = -1, .pin_xclk = 10,
         .pin_sccb_sda = 40, .pin_sccb_scl = 39,
@@ -101,11 +205,20 @@ esp_err_t cam_init_from_cfg(void)
         .fb_location = CAMERA_FB_IN_PSRAM,
         .grab_mode = g_cfg.grab,
     };
-    esp_err_t err = esp_camera_init(&c);
+    esp_err_t err = g_cam_fault == XFAULT_INIT_FAILS ? ESP_FAIL : esp_camera_init(&c);
+    const esp_camera_init_diag_t *id = esp_camera_get_init_diag();
+    g_camdiag.err = err;
+    g_camdiag.stage = g_cam_fault == XFAULT_INIT_FAILS ? ESP_CAMERA_INIT_NONE : id->stage;
+    g_camdiag.ack_addr = id->ack_addr;
+    g_camdiag.pid = id->pid;
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "esp_camera_init failed 0x%x (%s)", err, esp_err_to_name(err));
+        g_camdiag.fail++;
+        ESP_LOGE(TAG, "esp_camera_init failed 0x%x (%s) at %s: %s", err, esp_err_to_name(err),
+                 cam_stage_name(id->stage), cam_why());
         return err;
     }
+    g_camdiag.ok++;
+    g_camdiag.last_ok_us = esp_timer_get_time();
     s_inited = true;
     cam_probe_install();
     sensor_t *s = esp_camera_sensor_get();

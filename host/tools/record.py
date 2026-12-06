@@ -26,7 +26,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from xcam.net import iface_ip  # noqa: E402
 from xcam.control import ClockSync, Device, discover  # noqa: E402
 from xcam.forward import Forwarder  # noqa: E402
-from xcam.proto import HELLO_PORT, STREAM_PORT  # noqa: E402
+from xcam.health import RxReporter, camera_status  # noqa: E402
+from xcam.proto import CTRL_PORT, HELLO_PORT, STREAM_PORT  # noqa: E402
 from xcam.receivers import UdpXcReceiver  # noqa: E402
 from xcam.record import FrameLog, write_frames_tsv  # noqa: E402
 
@@ -188,10 +189,11 @@ def passive(a, stem, bind_ip, meta, quit_):
         sock.settimeout(0.5)
         while not stop.is_set():
             try:
-                h = json.loads(sock.recv(4096))
+                h = json.loads(sock.recv(8192))
             except (socket.timeout, ValueError):
                 continue
             hellos.write(json.dumps(h | {"t_mono_ns": time.monotonic_ns()}) + "\n")
+            state["hello"] = h
             if state["sync"] is None:
                 start_sync(h["ip"])
         sock.close()
@@ -207,6 +209,9 @@ def passive(a, stem, bind_ip, meta, quit_):
     t0 = last_print = time.monotonic()
     meta["t_stream_start_wall"] = time.time()
     log, n_win, first_id, last_id = FrameLog(stem), 0, None, None
+    rx_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    rx_sock.bind((bind_ip, 0))
+    reporter = RxReporter(lambda b: state["ip"] and rx_sock.sendto(b, (state["ip"], CTRL_PORT)))
     print("listening", flush=True)
     try:
         while not quit_.is_set() and not (a.seconds and time.monotonic() - t0 >= a.seconds):
@@ -223,9 +228,14 @@ def passive(a, stem, bind_ip, meta, quit_):
                     a.fwd.send(time.time(), f.frame_id, f.data)
                 last_id, n_win = f.frame_id, n_win + 1
             now = time.monotonic()
+            reporter.tick(now, last_id)
             if now - last_print >= 5.0:
                 print(f"{time.strftime('%H:%M:%S')} {n_win / (now - last_print):.1f} fps, {log.n} frames, "
                       f"{n_incomplete[0]} incomplete", flush=True)
+                if n_win == 0:           # no frame in 5 s: say what the XIAO itself reports
+                    print("  " + (camera_status(state.get("hello")) or "the XIAO reports a running camera and "
+                          "stream: the frames do not reach this host (destination address, port 5104, firewall)"),
+                          flush=True)
                 last_print, n_win = now, 0
     finally:
         meta["t_stream_stop_wall"] = time.time()

@@ -9,7 +9,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 
-#define XCAM_FW_VERSION "0.6.1"
+#define XCAM_FW_VERSION "0.7.0"
 
 // UDP/TCP ports (device side)
 #define XCAM_CTRL_PORT 5000   // UDP text commands, ping/pong clock sync
@@ -92,6 +92,7 @@ typedef struct {
     uint32_t enomem_retry;
     uint64_t bytes_sent;
     uint32_t wifi_disconnects;
+    uint32_t sock_renewals;        // stream socket rebuilt because the receiver reported no progress ("rx")
     uint32_t tcp_clients;
     uint32_t swjpeg_fail;
     uint64_t sum_get_wait_us;      // time blocked inside fb_get
@@ -131,10 +132,36 @@ extern xstats_t g_st;
 extern SemaphoreHandle_t g_cfg_lock;
 extern volatile uint32_t g_ctrl_ip;    // last controller IPv4 (network order)
 extern volatile bool g_reconfig;       // stream task must reinit camera
+// No receiver has spoken (ping, rx, any command) for this long: camera off, Wi-Fi modem sleep. On the vehicle the
+// chip reached 91 C streaming to nobody; idle it settles near 60 C. The first contact starts everything again.
+#define XCAM_IDLE_AFTER_US 10000000LL
+extern volatile int64_t g_peer_us;     // esp_timer time of the last datagram on the control port, 0 = none yet
+extern volatile bool g_idle;           // the stream task has put the camera to rest
+extern volatile bool g_renew_sock;     // stream task must open a new UDP socket (new source port)
 extern char g_sensor_name[16];
 extern uint16_t g_sensor_pid;
 
 // cam.c
+// Why the camera is up or down, from the last cam_init_from_cfg(): reported by "diag" and in every hello line
+typedef struct {
+    uint32_t attempts, ok, fail;   // cam_init_from_cfg() calls and their outcomes since boot
+    uint32_t stalls;               // times a running camera stopped delivering and was rebuilt
+    uint32_t bus_recoveries;       // times SDA was found low and clocked free
+    int err;                       // esp_err_t of the last attempt
+    int stage;                     // esp_camera_init_stage_t of the last attempt
+    uint8_t sda_before, scl_before;// SCCB line levels before the last attempt (idle bus: 1 1)
+    uint8_t sda, scl;              // ... after the recovery clocks, if any
+    uint8_t ack_addr;              // SCCB address that answered, 0 if none
+    uint16_t pid;                  // sensor ID read, 0 if none
+    int64_t last_ok_us;            // esp_timer time of the last successful init, 0 if none
+} xcamdiag_t;
+extern xcamdiag_t g_camdiag;
+enum { XFAULT_NONE = 0, XFAULT_INIT_FAILS, XFAULT_SDA_LOW };   // "camtest": faults injected for tests
+extern volatile int g_cam_fault;
+bool cam_is_up(void);
+const char *cam_stage_name(int stage);
+const char *cam_why(void);
+int cam_diag_str(char *out, int cap);
 esp_err_t cam_init_from_cfg(void);
 void xcam_cam_deinit(void);
 void cam_apply_sensor_settings(void);

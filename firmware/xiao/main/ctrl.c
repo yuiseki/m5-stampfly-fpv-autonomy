@@ -14,6 +14,10 @@
 #include "esp_heap_caps.h"
 #include "esp_system.h"
 #include "esp_netif.h"
+#include "esp_netif_net_stack.h"
+#include "lwip/netif.h"
+#include "lwip/etharp.h"
+#include "lwip/ip4_addr.h"
 #include "driver/temperature_sensor.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -152,6 +156,7 @@ static int handle_set(char *args, char *err, size_t en, bool *need_cam, bool *se
 }
 
 volatile uint32_t g_ctrl_reply_retry;
+static volatile float g_temp_c = -999;   // chip temperature, updated once a second by hello_stats_task
 
 void ctrl_task(void *arg)
 {
@@ -168,6 +173,7 @@ void ctrl_task(void *arg)
         buf[n] = 0;
         while (n && (buf[n - 1] == '\n' || buf[n - 1] == '\r')) buf[--n] = 0;
         g_ctrl_ip = from.sin_addr.s_addr;
+        g_peer_us = (int64_t)t2;
         int ol;
         if (!strncmp(buf, "ping ", 5)) {
             // pong <host t1 echoed> <t2 device recv us> <t3 device send us>
@@ -181,6 +187,28 @@ void ctrl_task(void *arg)
             g_ctrl_reply_retry++;
             vTaskDelay(pdMS_TO_TICKS(2));
         }
+            continue;
+        }
+        if (!strncmp(buf, "rx ", 3)) {
+            // rx <last complete frame id the receiver has> (4294967295: none yet), about once a second, no reply.
+            // The receiver is alive (this arrived) and we are sending, yet its frame id does not move: the path
+            // for this (source port, destination port) pair is dead. Seen 2026-12-03 and 2026-12-06 with the
+            // sender counting 41 frames per second and nothing reaching the receiver's socket; a new socket
+            // (new source port) cured it both times, so do that. The cause is not known.
+            static uint32_t last_id, last_sent;
+            static int64_t last_t;
+            uint32_t id = strtoul(buf + 3, NULL, 10);
+            int64_t dt = (int64_t)t2 - last_t;
+            if (last_t && dt > 700000 && dt < 3000000 && id == last_id && g_cfg.mode != XMODE_STOP && cam_is_up()
+                && g_st.frames_sent - last_sent >= 20) {
+                g_st.sock_renewals++;
+                g_renew_sock = true;
+                ESP_LOGW(TAG, "receiver stuck at frame %lu while %lu frames were sent: new stream socket",
+                         (unsigned long)id, (unsigned long)(g_st.frames_sent - last_sent));
+            }
+            last_id = id;
+            last_sent = g_st.frames_sent;
+            last_t = t2;
             continue;
         }
         if (!strcmp(buf, "get")) {
@@ -238,6 +266,25 @@ void ctrl_task(void *arg)
         } else if (!strcmp(buf, "unsave")) {
             esp_err_t r = cfg_clear_boot();
             ol = r == ESP_OK ? snprintf(out, sizeof(out), "ok unsaved") : snprintf(out, sizeof(out), "err %s", esp_err_to_name(r));
+        } else if (!strcmp(buf, "diag")) {
+            // why the camera is up or down, as measured in the last attempt (see xcamdiag_t)
+            ol = snprintf(out, sizeof(out), "ok fw=%s reset=%d temp_c=%.1f sock_renewals=%lu ", XCAM_FW_VERSION,
+                          esp_reset_reason(), g_temp_c, (unsigned long)g_st.sock_renewals);
+            ol += cam_diag_str(out + ol, sizeof(out) - ol);
+        } else if (!strncmp(buf, "camtest ", 8)) {
+            // fault injection for tests: init_fails | sda_low | none. The camera is rebuilt with the fault in
+            // place; "none" lets the retry loop bring it back.
+            const char *w = buf + 8;
+            int f = !strcmp(w, "init_fails") ? XFAULT_INIT_FAILS : !strcmp(w, "sda_low") ? XFAULT_SDA_LOW
+                    : !strcmp(w, "none") ? XFAULT_NONE : -1;
+            if (f < 0) {
+                ol = snprintf(out, sizeof(out), "err camtest init_fails|sda_low|none");
+            } else {
+                g_cam_fault = f;
+                if (f != XFAULT_NONE) stream_request_reconfig(8000);
+                ol = snprintf(out, sizeof(out), "ok camtest %s ", w);
+                ol += cam_diag_str(out + ol, sizeof(out) - ol);
+            }
         } else if (!strcmp(buf, "chunks")) {
             ol = cam_probe_snapshot(out, sizeof(out));
         } else if (!strcmp(buf, "resetstats")) {
@@ -284,13 +331,31 @@ static void idle_pct(float *p0, float *p1)
     last_t = total;
 }
 
+// The MAC address this device currently sends the stream to (its ARP entry for the destination), as text.
+// "none" when there is no entry. A host with two interfaces on the same subnet can answer ARP from either, and
+// the stream then goes to the other interface: this shows it.
+static void dst_mac_str(char *out, size_t cap)
+{
+    snprintf(out, cap, "none");
+    uint32_t ip = g_cfg.dst_ip ? g_cfg.dst_ip : g_ctrl_ip;
+    struct netif *nif = esp_netif_get_netif_impl(esp_netif_get_handle_from_ifkey("WIFI_STA_DEF"));
+    if (!ip || !nif) return;
+    ip4_addr_t a = {.addr = ip};
+    struct eth_addr *eth = NULL;
+    const ip4_addr_t *found = NULL;
+    if (etharp_find_addr(nif, &a, &eth, &found) >= 0 && eth) {
+        snprintf(out, cap, "%02x:%02x:%02x:%02x:%02x:%02x", eth->addr[0], eth->addr[1], eth->addr[2], eth->addr[3],
+                 eth->addr[4], eth->addr[5]);
+    }
+}
+
 void hello_stats_task(void *arg)
 {
     int s = socket(AF_INET, SOCK_DGRAM, 0);
     int one = 1;
     setsockopt(s, SOL_SOCKET, SO_BROADCAST, &one, sizeof(one));
     temperature_sensor_handle_t th = NULL;
-    temperature_sensor_config_t tc = TEMPERATURE_SENSOR_CONFIG_DEFAULT(10, 80);
+    temperature_sensor_config_t tc = TEMPERATURE_SENSOR_CONFIG_DEFAULT(20, 100);  // the chip reads 55..92 C on the vehicle
     if (temperature_sensor_install(&tc, &th) == ESP_OK) temperature_sensor_enable(th);
     uint8_t mac[6];
     esp_read_mac(mac, ESP_MAC_WIFI_STA);
@@ -304,9 +369,16 @@ void hello_stats_task(void *arg)
         float i0, i1, temp = -999;
         idle_pct(&i0, &i1);
         if (th) temperature_sensor_get_celsius(th, &temp);
+        g_temp_c = temp;
+        char dmac[20];
+        dst_mac_str(dmac, sizeof(dmac));
         int ol = snprintf(out, sizeof(out),
                           "{\"type\":\"stats\",\"seq\":%lu,\"t_us\":%llu,\"mac\":\"%02x:%02x:%02x:%02x:%02x:%02x\","
                           "\"ip\":\"" IPSTR "\",\"fw\":\"%s\",\"sensor\":\"%s\",\"mode\":\"%s\","
+                          "\"cam\":\"%s\",\"cam_stage\":\"%s\",\"cam_err\":\"%s\",\"cam_attempts\":%lu,"
+                          "\"cam_fail\":%lu,\"cam_stalls\":%lu,\"sccb_sda\":%d,\"sccb_scl\":%d,"
+                          "\"sccb_recoveries\":%lu,\"cam_why\":\"%s\","
+                          "\"dst_mac\":\"%s\",\"sock_renewals\":%lu,"
                           "\"frames_got\":%lu,\"frames_sent\":%lu,\"frames_dropped_send\":%lu,\"fb_get_fail\":%lu,"
                           "\"send_err\":%lu,\"enomem_retry\":%lu,\"bytes_sent\":%llu,\"wifi_disconnects\":%lu,"
                           "\"tcp_clients\":%lu,\"swjpeg_fail\":%lu,\"sum_get_wait_us\":%llu,\"sum_send_us\":%llu,"
@@ -316,7 +388,11 @@ void hello_stats_task(void *arg)
                           "\"max_eoi_us\":%lu,\"max_end_us\":%lu,\"sum_eoi_off\":%llu,\"sum_len\":%llu,\"chunks\":%lu}}",
                           (unsigned long)seq++, (unsigned long long)esp_timer_get_time(), mac[0], mac[1], mac[2],
                           mac[3], mac[4], mac[5], IP2STR(&ip.ip), XCAM_FW_VERSION, g_sensor_name,
-                          mode_name(g_cfg.mode), (unsigned long)g_st.frames_got, (unsigned long)g_st.frames_sent,
+                          mode_name(g_cfg.mode), cam_is_up() ? "up" : g_idle ? "idle" : "down", cam_stage_name(g_camdiag.stage),
+                          esp_err_to_name(g_camdiag.err), (unsigned long)g_camdiag.attempts,
+                          (unsigned long)g_camdiag.fail, (unsigned long)g_camdiag.stalls, g_camdiag.sda,
+                          g_camdiag.scl, (unsigned long)g_camdiag.bus_recoveries, cam_why(), dmac, (unsigned long)g_st.sock_renewals,
+                          (unsigned long)g_st.frames_got, (unsigned long)g_st.frames_sent,
                           (unsigned long)g_st.frames_dropped_send, (unsigned long)g_st.fb_get_fail,
                           (unsigned long)g_st.send_err, (unsigned long)g_st.enomem_retry,
                           (unsigned long long)g_st.bytes_sent, (unsigned long)g_st.wifi_disconnects,

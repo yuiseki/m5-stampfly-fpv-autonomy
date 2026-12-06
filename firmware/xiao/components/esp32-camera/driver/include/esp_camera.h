@@ -277,6 +277,24 @@ esp_err_t esp_camera_reconfigure(const camera_config_t *config);
 bool esp_camera_get_psram_mode(void);
 
 
+/* XCAM: the step the last esp_camera_init() was in when it returned (ESP_CAMERA_INIT_OK after a success) */
+typedef enum {
+    ESP_CAMERA_INIT_NONE = 0,      // never called
+    ESP_CAMERA_INIT_CAM_HAL,       // cam_init: DMA, interrupts, pins
+    ESP_CAMERA_INIT_SCCB_BUS,      // the I2C master for SCCB could not be installed
+    ESP_CAMERA_INIT_SCCB_ACK,      // no known sensor address answered on SCCB
+    ESP_CAMERA_INIT_SENSOR_ID,     // an address answered (ack_addr), but its ID is not one of the supported sensors
+    ESP_CAMERA_INIT_SENSOR_RESET,  // the sensor was identified (pid); its software reset failed
+    ESP_CAMERA_INIT_CONFIG,        // frame buffers, frame size, pixel format
+    ESP_CAMERA_INIT_OK,
+} esp_camera_init_stage_t;
+typedef struct {
+    esp_camera_init_stage_t stage;
+    uint8_t ack_addr;              // SCCB address that answered, 0 if none
+    uint16_t pid;                  // sensor ID read, 0 if none
+} esp_camera_init_diag_t;
+const esp_camera_init_diag_t *esp_camera_get_init_diag(void);
+
 /* XCAM: see driver/cam_hal.c. kinds for esp_camera_chunk_hook_t */
 #define ESP_CAMERA_CHUNK_START 0
 #define ESP_CAMERA_CHUNK_DATA  1

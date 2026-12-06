@@ -174,6 +174,10 @@ static const sensor_func_t g_sensors[] = {
 #endif
 };
 
+// XCAM: how far the last esp_camera_init() got, so that a failure can be told apart without a serial console
+static esp_camera_init_diag_t s_init_diag;
+const esp_camera_init_diag_t *esp_camera_get_init_diag(void) { return &s_init_diag; }
+
 static esp_err_t camera_probe(const camera_config_t *config, camera_model_t *out_camera_model)
 {
     esp_err_t ret = ESP_OK;
@@ -200,10 +204,12 @@ static esp_err_t camera_probe(const camera_config_t *config, camera_model_t *out
         ret = SCCB_Use_Port(config->sccb_i2c_port);
     }
 
+    s_init_diag.stage = ESP_CAMERA_INIT_SCCB_BUS;  // XCAM
     if(ret != ESP_OK) {
         ESP_LOGE(TAG, "sccb init err");
         goto err;
     }
+    s_init_diag.stage = ESP_CAMERA_INIT_SCCB_ACK;  // XCAM: no known address has answered yet
 
     if (config->pin_pwdn >= 0) {
         ESP_LOGD(TAG, "Resetting camera by power down line");
@@ -247,6 +253,8 @@ static esp_err_t camera_probe(const camera_config_t *config, camera_model_t *out
         if (ESP_OK != SCCB_Probe(slv_addr)) {
             continue;
         }
+        s_init_diag.stage = ESP_CAMERA_INIT_SENSOR_ID;  // XCAM: something answered; its ID is not known yet
+        s_init_diag.ack_addr = slv_addr;
 
         s_state->sensor.slv_addr = slv_addr;
         s_state->sensor.xclk_freq_hz = config->xclk_freq_hz;
@@ -283,6 +291,8 @@ static esp_err_t camera_probe(const camera_config_t *config, camera_model_t *out
     ESP_LOGD(TAG, "Doing SW reset of sensor");
     vTaskDelay(10 / portTICK_PERIOD_MS);
 
+    s_init_diag.stage = ESP_CAMERA_INIT_SENSOR_RESET;  // XCAM
+    s_init_diag.pid = s_state->sensor.id.PID;
     return s_state->sensor.reset(&s_state->sensor);
 err :
     CAMERA_DISABLE_OUT_CLOCK();
@@ -310,6 +320,8 @@ esp_err_t esp_camera_init(const camera_config_t *config)
 {
     esp_err_t err;
     s_saved_config = *config;
+    memset(&s_init_diag, 0, sizeof(s_init_diag));
+    s_init_diag.stage = ESP_CAMERA_INIT_CAM_HAL;
     err = cam_init(config);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Camera init failed with error 0x%x", err);
@@ -325,6 +337,7 @@ esp_err_t esp_camera_init(const camera_config_t *config)
 
     framesize_t frame_size = (framesize_t) config->frame_size;
     pixformat_t pix_format = (pixformat_t) config->pixel_format;
+    s_init_diag.stage = ESP_CAMERA_INIT_CONFIG;  // XCAM
 
     if (PIXFORMAT_JPEG == pix_format && (!camera_sensor[camera_model].support_jpeg)) {
         ESP_LOGE(TAG, "JPEG format is not supported on this sensor");
@@ -375,6 +388,7 @@ esp_err_t esp_camera_init(const camera_config_t *config)
 
     cam_start();
 
+    s_init_diag.stage = ESP_CAMERA_INIT_OK;  // XCAM
     return ESP_OK;
 
 fail:

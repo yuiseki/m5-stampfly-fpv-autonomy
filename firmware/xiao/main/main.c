@@ -26,6 +26,9 @@ xstats_t g_st;
 SemaphoreHandle_t g_cfg_lock;
 volatile uint32_t g_ctrl_ip;
 volatile bool g_reconfig;
+volatile bool g_renew_sock;
+volatile int64_t g_peer_us;
+volatile bool g_idle;
 extern SemaphoreHandle_t g_reconfig_done;
 
 static EventGroupHandle_t s_ev;

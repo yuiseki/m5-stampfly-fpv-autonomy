@@ -18,6 +18,7 @@
 #include "esp_rom_sys.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "esp_wifi.h"
 #include "xcam.h"
 
 static const char *TAG = "stream";
@@ -381,6 +382,7 @@ void stream_task(void *arg)
     char part[256];
     g_chunk_q = xQueueCreate(64, sizeof(xchunk_ev_t));
     xmode_t prev_mode = XMODE_STOP;
+    int fb_fail_run = 0;
 
     for (;;) {
         if (g_reconfig) {
@@ -390,6 +392,56 @@ void stream_task(void *arg)
             s_us.active = false;
             g_reconfig = false;
             xSemaphoreGive(g_reconfig_done);
+        }
+        if (g_renew_sock) {   // the receiver says nothing arrives although we send: see "rx" in ctrl.c
+            g_renew_sock = false;
+            close(s_udp);
+            s_udp = socket(AF_INET, SOCK_DGRAM, 0);
+        }
+        // Nobody is listening: rest (see XCAM_IDLE_AFTER_US). Checked before the retry loop below, which would
+        // otherwise start the camera again.
+        {
+            int64_t peer = g_peer_us;
+            bool want_idle = !peer || (int64_t)now_us() - peer > XCAM_IDLE_AFTER_US;
+            if (want_idle && !g_idle) {
+                close_client();
+                xcam_cam_deinit();
+                xQueueReset(g_chunk_q);
+                s_us.active = false;
+                esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
+                g_idle = true;
+                prev_mode = XMODE_STOP;
+                ESP_LOGW("stream", "idle: no receiver, camera off");
+            } else if (!want_idle && g_idle) {
+                g_idle = false;
+                apply_ps();
+                s_cam_restart_us = 0;   // the retry loop below starts the camera now
+                ESP_LOGW("stream", "a receiver spoke: starting");
+            }
+            if (g_idle) {
+                vTaskDelay(pdMS_TO_TICKS(20));
+                continue;
+            }
+        }
+        // A camera that is down (failed at boot, or failed when it was rebuilt) is tried again once a second, in
+        // every mode, for as long as it takes: the cause may pass (a supply that was still rising, a stuck bus
+        // that the recovery clocks free). g_camdiag says what each attempt found.
+        if (!cam_is_up()) {
+            uint64_t t = now_us();
+            if (t - s_cam_restart_us > 1000000ULL) {
+                s_cam_restart_us = t;
+                esp_err_t r = cam_init_from_cfg();
+                xQueueReset(g_chunk_q);
+                s_us.active = false;
+                s_udps_last_ev_us = now_us();
+                if (r == ESP_OK) ESP_LOGW("stream", "camera is up after %lu failed attempts", (unsigned long)g_camdiag.fail);
+            } else {
+                vTaskDelay(pdMS_TO_TICKS(20));
+            }
+            if (!cam_is_up()) {
+                prev_mode = XMODE_STOP;
+                continue;
+            }
         }
         xmode_t mode = g_cfg.mode;
         if (prev_mode == XMODE_STOP && mode != XMODE_STOP) {
@@ -419,6 +471,7 @@ void stream_task(void *arg)
                 s_us.active = false;
                 s_udps_last_ev_us = now_us();
                 g_st.cam_restarts++;
+                g_camdiag.stalls++;
                 ESP_LOGW("stream", "udps: no camera event for 1 s, camera rebuilt (%s)", esp_err_to_name(r));
             }
             continue;
@@ -449,9 +502,18 @@ void stream_task(void *arg)
         uint64_t t_got = now_us();
         if (!fb) {
             g_st.fb_get_fail++;
+            if (++fb_fail_run >= 2) {   // two 4 s timeouts in a row: the camera stopped, build it again
+                fb_fail_run = 0;
+                g_st.cam_restarts++;
+                g_camdiag.stalls++;
+                s_cam_restart_us = now_us();
+                esp_err_t r = cam_init_from_cfg();
+                ESP_LOGW("stream", "no frame for 8 s, camera rebuilt (%s)", esp_err_to_name(r));
+            }
             vTaskDelay(pdMS_TO_TICKS(10));
             continue;
         }
+        fb_fail_run = 0;
         g_st.frames_got++;
         g_st.sum_get_wait_us += t_got - t_req;
         uint64_t t_vs = (uint64_t)fb->timestamp.tv_sec * 1000000ULL + fb->timestamp.tv_usec;
