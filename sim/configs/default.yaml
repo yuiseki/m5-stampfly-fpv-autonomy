@@ -58,6 +58,8 @@ reward:
   action: 0.01                  # per step, |sticks - hover sticks|^2
   action_rate: 0.05             # per step, |sticks - previous sticks|^2
   body_rate: 0.002              # per step, |omega|^2
+  speed: 0.0                    # per step, (speed - speed_limit)^2 above the limit; 0 = no speed limit
+  speed_limit: 1.5              # [m/s]
 
 randomize:                      # ranges (uniform) used when domain randomisation is on
   mass: [0.038, 0.046]          # [kg] unmeasured with the XIAO

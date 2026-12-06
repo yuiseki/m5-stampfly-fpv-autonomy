@@ -77,6 +77,21 @@ def test_progress_reward_sign(env):
     assert float(r) > 0.1
 
 
+def test_speed_above_the_limit_costs_reward():
+    """reward.speed is off by default; with it on, flying faster than reward.speed_limit costs reward."""
+    def reward(overrides, speed):
+        e = Env(config.load(overrides=overrides))
+        s = e.reset(jax.random.PRNGKey(5))
+        Rg = C.gate_rot(s.course.yaw[0])
+        s = s.replace(body=s.body.replace(pos=s.course.pos[0] + Rg @ jnp.array([-1.5, 0, 0]),
+                                          vel=Rg @ jnp.array([speed, 0, 0])))
+        s = s.replace(prev_dist=jnp.linalg.norm(s.course.pos[0] - s.body.pos))
+        return float(e.step(s, e.sticks_to_action(s.prev_action))[1])
+    on = ["reward.speed=1.0", "reward.speed_limit=1.0"]
+    assert reward(on, 3.0) < reward([], 3.0) - 1.0        # about (3 - 1)^2 per step
+    assert abs(reward(on, 0.8) - reward([], 0.8)) < 1e-4  # nothing below the limit
+
+
 def test_randomized_domains_differ_and_stay_in_range():
     cfg = config.load()
     env = Env(cfg, randomize=True)

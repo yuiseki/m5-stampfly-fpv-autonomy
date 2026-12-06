@@ -1,0 +1,242 @@
+#!/usr/bin/env python3
+"""Run the FPV student on the real vehicle: XIAO frames and telemetry in, Angle-mode sticks out over the link.
+
+Two ways to run it. Both need the camera frames, which the recorder hands over:
+
+    .venv/bin/python host/tools/record.py rec/ --passive --forward 127.0.0.1:5611      (repository root, own terminal)
+
+  Shadow (no approval needed, nothing is sent but the link heartbeat): the policy runs on the live frames and its
+  sticks are only logged. The vehicle can sit on the floor or be carried by hand. Use it to check the whole
+  chain (frames arriving, their age, the policy's rate and output) before any flight.
+
+    sim/.venv/bin/python sim/scripts/fly_policy.py --port <bridge> --shadow --seconds 10
+
+  Flight (only after the pilot approved this flight): take off, hold, hand the sticks to the policy for at most
+  --duration seconds or --max-distance metres on the vehicle's own estimate, then position hold and land.
+
+    sim/.venv/bin/python sim/scripts/fly_policy.py --port <bridge> --duration 1.5 --max-distance 2.5 --i-have-approval
+
+What ends the policy phase: the duration, the distance, a camera frame older than 150 ms, the vehicle refusing
+stick mode (its height limits 0.2..1.6 m, its speed limit 2 m/s), a guard here (ToF height, battery), Ctrl-C
+(a second Ctrl-C is EMERGENCY: motors off). If this process dies the vehicle goes to position hold after 0.1 s
+and lands after 2 s by itself. The vehicle needs free room behind the gate to stop: see docs/sim/sils.md.
+
+Every 20 ms step is logged to flights/<time>-policy.csv.
+"""
+import argparse
+import csv
+import os
+import signal
+import sys
+import time
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / "host"))
+from sfa.link import Link  # noqa: E402
+from sfa.sticks import hover_throttle  # noqa: E402
+
+from stampfly_fpv import config  # noqa: E402
+from stampfly_fpv.deploy import StudentPilot  # noqa: E402
+from stampfly_fpv.runner import ForwardedFrames, PolicyPhase  # noqa: E402
+
+STEP = 0.02
+FIELDS = ["t", "wall", "phase", "state", "mode", "flags", "tof_mm", "x", "y", "z", "vx", "vy", "vz", "roll", "pitch",
+          "yaw", "battery_mv", "thrust_n", "stick_thr", "stick_roll", "stick_pitch", "stick_yaw", "frame_id",
+          "frame_age", "moved"]
+
+
+def parse_args(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--port", required=True, help="the bridge's serial port")
+    ap.add_argument("--student", default=str(REPO / "sim" / "checkpoints" / "student" / "student.pkl"))
+    ap.add_argument("--frames", default="127.0.0.1:5611", help="where record.py --forward sends the frames")
+    ap.add_argument("--shadow", action="store_true", help="send no sticks and do not take off: log only")
+    ap.add_argument("--seconds", type=float, default=10.0, help="[s] shadow: how long to run")
+    ap.add_argument("--hold", type=float, default=4.0, help="[s] position hold after FLYING before the policy")
+    ap.add_argument("--duration", type=float, default=1.5, help="[s] the longest the policy has the sticks")
+    ap.add_argument("--max-distance", type=float, default=2.5,
+                    help="[m] hand back when the vehicle's estimate has moved this far")
+    ap.add_argument("--max-frame-age", type=float, default=0.15, help="[s] hand back when the newest frame is older")
+    ap.add_argument("--max-alt", type=float, default=1.5, help="[m] hand back and land if the ToF reads above this")
+    ap.add_argument("--min-alt", type=float, default=0.25, help="[m] hand back and land if a valid ToF reads below")
+    ap.add_argument("--min-bat", type=float, default=3.4, help="[V] land below this")
+    ap.add_argument("--hover-throttle", type=float, default=0.5,
+                    help="shadow: the hover throttle the stick history starts with (in flight it is measured)")
+    ap.add_argument("--i-have-approval", action="store_true")
+    return ap.parse_args(argv)
+
+
+class Log:
+    def __init__(self, path):
+        self.f = open(path, "w", newline="")
+        self.w = csv.DictWriter(self.f, fieldnames=FIELDS, restval="")
+        self.w.writeheader()
+        self.t0 = time.monotonic()
+
+    def row(self, phase, t, sticks=None, info=None):
+        r = dict(t=f"{time.monotonic() - self.t0:.4f}", wall=f"{time.time():.4f}", phase=phase)
+        if t is not None:
+            r.update(state=t.state_name, mode=t.mode_name, flags=t.flags, tof_mm=t.tof_bottom_mm,
+                     battery_mv=t.battery_mv, thrust_n=f"{t.thrust_n:.4f}",
+                     **{k: f"{v:.4f}" for k, v in zip(("x", "y", "z", "vx", "vy", "vz", "roll", "pitch", "yaw"),
+                                                      list(t.pos) + list(t.vel) + list(t.att))})
+        if sticks is not None:
+            r.update({k: f"{v:.4f}" for k, v in zip(("stick_thr", "stick_roll", "stick_pitch", "stick_yaw"), sticks)})
+        if info:
+            r.update(frame_id=info.get("frame_id", ""), frame_age=f"{info.get('frame_age', float('nan')):.4f}",
+                     moved=f"{info['moved']:.3f}" if "moved" in info else "")
+        self.w.writerow(r)
+
+    def close(self):
+        self.f.close()
+
+
+def run_phase(phase, link, log, guard, interrupted, clock=time.time, sleep=time.sleep):
+    """Step the policy phase every 20 ms until it ends. Returns (reason, steps). Sticks go to the link only when
+    phase.send is set."""
+    n = 0
+    next_t = time.monotonic()
+    while True:
+        t = link.telem
+        if interrupted():
+            return "ctrl-c", n
+        bad = guard(t) if phase.send else None
+        if bad:
+            return bad, n
+        kind, out, info = phase.step(clock(), t)
+        if kind == "end":
+            log.row("end", t, None, info)
+            return out, n
+        if phase.send:
+            link.set_sticks(*out)
+        log.row("policy" if phase.send else "shadow", t, out, info)
+        n += 1
+        next_t += STEP
+        d = next_t - time.monotonic()
+        if d > 0:
+            sleep(d)
+        else:
+            next_t = time.monotonic()
+
+
+def main(argv=None):
+    a = parse_args(argv)
+    if not a.shadow and not a.i_have_approval:
+        print("refused: pass --i-have-approval only after the pilot approved this flight (or use --shadow)")
+        return 2
+    cfg = config.load()
+    print("loading the student", flush=True)
+    pilot = StudentPilot(a.student, cfg)
+    frames = ForwardedFrames(a.frames, pilot.size, cfg["timing"]["camera_latency"])
+    os.makedirs(REPO / "flights", exist_ok=True)
+    path = REPO / "flights" / (time.strftime("%Y%m%d-%H%M%S") + ("-shadow.csv" if a.shadow else "-policy.csv"))
+    log = Log(path)
+    interrupts = [0]
+    signal.signal(signal.SIGINT, lambda *_: interrupts.__setitem__(0, interrupts[0] + 1))
+    rc = 1
+    try:
+        with Link.open(a.port) as link:
+            rc = fly(a, link, pilot, frames, log, interrupts)
+    finally:
+        frames.close()
+        log.close()
+        print(f"frames received {frames.received}, undecodable {frames.bad}")
+        print("log:", os.path.relpath(path, REPO))
+    return rc
+
+
+def fly(a, link, pilot, frames, log, interrupts):
+    def wait(pred, timeout, phase="", emergency_at=2):
+        t0 = time.monotonic()
+        while time.monotonic() - t0 < timeout:
+            if interrupts[0] >= emergency_at:
+                print("EMERGENCY:", link.emergency())
+                return "emergency"
+            if interrupts[0] == 1 and emergency_at > 1:
+                return "ctrl-c"
+            if link.telem is not None:
+                if phase:
+                    log.row(phase, link.telem)
+                if pred(link.telem):
+                    return "ok"
+            time.sleep(STEP)
+        return "timeout"
+
+    def guard(t):
+        if t.tof_bottom_mm > a.max_alt * 1000:
+            return f"too high: tof {t.tof_bottom_mm} mm"
+        if 0 < t.tof_bottom_mm < a.min_alt * 1000:
+            return f"too low: tof {t.tof_bottom_mm} mm"
+        if 0 < t.battery_mv < a.min_bat * 1000:
+            return f"battery {t.battery_mv} mV"
+        return None
+
+    if wait(lambda t: True, 3.0) != "ok":
+        print("no telemetry")
+        return 1
+    if wait(lambda t: frames.received > 0, 5.0) != "ok":
+        print(f"no camera frame on {a.frames}: is record.py --forward {a.frames} running, and the XIAO streaming?")
+        return 1
+    t = link.telem
+    print("preflight:", t.state_name, f"bat {t.battery_mv / 1000:.2f}V", f"tof {t.tof_bottom_mm}mm",
+          f"frames {frames.received}", flush=True)
+
+    if a.shadow:
+        phase = PolicyPhase(pilot, frames, a.hover_throttle, a.seconds, float("inf"), send=False)
+        t0 = time.monotonic()
+        reason, n = run_phase(phase, link, log, guard, lambda: interrupts[0] > 0)
+        dt = time.monotonic() - t0
+        print(f"shadow: {n} policy steps in {dt:.1f} s ({n / max(dt, 1e-6):.1f} Hz), {phase.n_frames} frames used, "
+              f"ended by: {reason}")
+        return 0 if n else 1
+
+    if t.state_name != "IDLE_GROUND" or t.armed or t.battery_mv < 3700:
+        print("refused: need IDLE_GROUND, disarmed, battery >= 3.70 V")
+        return 2
+    for n in (3, 2, 1):
+        print(f"takeoff in {n}", flush=True)
+        if wait(lambda t: False, 1.0) != "timeout":
+            print("cancelled before takeoff")
+            return 1
+    print("takeoff:", link.takeoff(), flush=True)
+    reason = None
+    r = wait(lambda t: t.state_name == "FLYING", 15.0, "takeoff")
+    if r != "ok":
+        reason = "no FLYING within 15 s" if r == "timeout" else r
+    else:
+        bad = [None]
+
+        def hold_bad(t):
+            bad[0] = guard(t) or (None if t.state_name == "FLYING" else f"left FLYING ({t.state_name})")
+            return bad[0] is not None
+
+        thr = []
+        r = wait(hold_bad, a.hold - 1.0, "hold")
+        if r == "timeout":
+            r = wait(lambda t: thr.append(hover_throttle(t)) or hold_bad(t), 1.0, "hold")
+        if r != "timeout":
+            reason = bad[0] if r == "ok" else r
+        else:
+            hover = sum(thr) / len(thr)
+            print(f"POLICY: at most {a.duration:g} s or {a.max_distance:g} m, hover throttle {hover:.3f}", flush=True)
+            phase = PolicyPhase(pilot, frames, hover, a.duration, a.max_distance, a.max_frame_age)
+            why, n = run_phase(phase, link, log, guard, lambda: interrupts[0] > 0)
+            print("hover:", link.hover(), f"(policy phase ended by: {why}; {n} steps, {phase.n_frames} frames)",
+                  flush=True)
+            reason = f"policy phase ended by: {why}"
+            if why != "ctrl-c":
+                wait(hold_bad, 3.0, "after")
+    if reason != "emergency":
+        interrupts[0] = 0                     # from here one Ctrl-C means EMERGENCY
+        print("land:", link.land(), f"({reason})", flush=True)
+        on_ground = lambda t: t.state_name == "IDLE_GROUND" and not t.armed  # noqa: E731
+        if wait(on_ground, 15.0, "land", emergency_at=1) == "timeout":
+            print("still not on the ground after 15 s: land again:", link.land())
+            wait(on_ground, 15.0, "land", emergency_at=1)
+    print("result:", reason)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

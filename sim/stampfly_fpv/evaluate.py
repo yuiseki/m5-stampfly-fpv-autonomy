@@ -8,6 +8,8 @@
   pass_time    time to pass the last gate [s], successful episodes
   stick_mag    RMS over the episode of (throttle - hover throttle, roll, pitch, yaw) sticks
   stick_change RMS of the change of the sticks between successive 20 ms packets
+  pass_speed   speed at the moment the last gate is passed [m/s], successful episodes (vectorised evaluation only)
+  max_speed    the highest speed in the episode [m/s] (vectorised evaluation only)
 """
 import jax
 import jax.numpy as jnp
@@ -16,7 +18,7 @@ import numpy as np
 from .env import OUTCOMES
 
 
-def _metrics_from(outcomes, gate_err, pass_time, mag, chg, steps, gates):
+def _metrics_from(outcomes, gate_err, pass_time, mag, chg, steps, gates, pass_speed=None, max_speed=None):
     n = len(outcomes)
     res = {f"{o}_rate": float(np.mean(outcomes == i)) for i, o in enumerate(OUTCOMES) if i > 0}
     ge = gate_err[np.isfinite(gate_err)]
@@ -26,6 +28,11 @@ def _metrics_from(outcomes, gate_err, pass_time, mag, chg, steps, gates):
                pass_time_mean=float(np.nanmean(pass_time)) if np.isfinite(pass_time).any() else float("nan"),
                stick_mag=float(np.sqrt(np.sum(mag) / max(np.sum(steps), 1))),
                stick_change=float(np.sqrt(np.sum(chg) / max(np.sum(steps), 1))))
+    if pass_speed is not None:
+        ok = outcomes == 1
+        res.update(pass_speed_mean=float(pass_speed[ok].mean()) if ok.any() else float("nan"),
+                   pass_speed_max=float(pass_speed[ok].max()) if ok.any() else float("nan"),
+                   max_speed_mean=float(max_speed.mean()), max_speed_max=float(max_speed.max()))
     return res
 
 
@@ -40,7 +47,7 @@ def evaluate_vectorised(env, policy, n, seed, carry_init=None):
         c = jax.vmap(carry_init)(s)
 
         def step(x, k):
-            s, c, mag, chg, steps = x
+            s, c, mag, chg, steps, vmax = x
             c2, a = jax.vmap(policy)(c, s, jax.random.split(k, n))
             s2, r, d, info = jax.vmap(env.step)(s, a)
             active = ~s.done
@@ -49,12 +56,15 @@ def evaluate_vectorised(env, policy, n, seed, carry_init=None):
             dl = st - s.prev_action
             mag = mag + active * jnp.mean(dev ** 2, -1)
             chg = chg + active * jnp.mean(dl ** 2, -1)
-            return (s2, c2, mag, chg, steps + active), None
+            vmax = jnp.maximum(vmax, jnp.linalg.norm(s2.body.vel, axis=-1))    # the state freezes when done
+            return (s2, c2, mag, chg, steps + active, vmax), None
         z = jnp.zeros(n)
-        (s, c, mag, chg, steps), _ = jax.lax.scan(step, (s, c, z, z, z), jax.random.split(keys[0], env.max_steps))
-        return s.outcome, s.gate_err, s.pass_time, mag, chg, steps, s.gate
-    o, ge, pt, mag, chg, steps, gates = [np.asarray(x) for x in run(keys)]
-    return _metrics_from(o, ge, pt, mag, chg, steps, gates), dict(outcome=o, gate_err=ge, pass_time=pt)
+        (s, c, mag, chg, steps, vmax), _ = jax.lax.scan(step, (s, c, z, z, z, z),
+                                                        jax.random.split(keys[0], env.max_steps))
+        return s.outcome, s.gate_err, s.pass_time, mag, chg, steps, s.gate, jnp.linalg.norm(s.body.vel, axis=-1), vmax
+    o, ge, pt, mag, chg, steps, gates, vend, vmax = [np.asarray(x) for x in run(keys)]
+    return _metrics_from(o, ge, pt, mag, chg, steps, gates, vend, vmax), dict(outcome=o, gate_err=ge, pass_time=pt,
+                                                                              pass_speed=vend, max_speed=vmax)
 
 
 def metrics_from_records(episodes):

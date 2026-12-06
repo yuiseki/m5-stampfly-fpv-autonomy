@@ -1,0 +1,262 @@
+"""The real-vehicle runner's pieces without a vehicle: forwarded frames in, the policy phase, the pilot's history."""
+import time
+from types import SimpleNamespace
+
+import cv2
+import numpy as np
+import pytest
+
+from stampfly_fpv import config
+from stampfly_fpv.deploy import StudentPilot, policy_image
+from stampfly_fpv.runner import ForwardedFrames, PolicyPhase, forward
+
+
+
+def telem(pos=(0.0, 0.0, -0.8), state="FLYING", inhibit=False):
+    return SimpleNamespace(pos=list(pos), state_name=state, stick_inhibit=inhibit)
+
+
+class FakePilot:
+    """StudentPilot's interface with a fixed output."""
+
+    def __init__(self):
+        self.capture = np.full(3, -1.0)
+        self.have = False
+        self.reset_with = None
+        self.acts = 0
+
+    def reset(self, hover_thr):
+        self.reset_with = hover_thr
+
+    def on_frame(self, img, t_capture):
+        if self.have and t_capture <= self.capture[0]:
+            return False
+        self.capture[:] = t_capture
+        self.have = True
+        return True
+
+    def act(self, now):
+        self.acts += 1
+        return np.array([0.5, 0.0, -0.1, 0.0], np.float32)
+
+
+class FakeFrames:
+    def __init__(self):
+        self.next = None
+
+    def take(self):
+        f, self.next = self.next, None
+        return f
+
+
+def test_policy_image_is_rgb_at_the_policy_size():
+    bgr = np.zeros((480, 640, 3), np.uint8)
+    bgr[..., 2] = 255                                   # red in BGR
+    img = policy_image(bgr, (64, 48))
+    assert img.shape == (48, 64, 3) and img.dtype == np.float32
+    assert np.allclose(img[..., 0], 1.0) and np.allclose(img[..., 1:], 0.0)
+
+
+def test_forwarded_frames_are_decoded_and_only_the_newest_is_kept():
+    rx = ForwardedFrames("127.0.0.1:0", (64, 48), latency=0.027)
+    try:
+        tx = forward.Forwarder(f"127.0.0.1:{rx.port}")
+        for fid, level in ((7, 60), (8, 200)):
+            ok, jpeg = cv2.imencode(".jpg", np.full((480, 640, 3), level, np.uint8))
+            assert ok and tx.send(1000.0 + fid, fid, jpeg.tobytes())
+        tx.sock.sendto(b"not a frame", tx.dest)
+        t0 = time.monotonic()
+        while rx.received < 2 and time.monotonic() - t0 < 2:
+            time.sleep(0.01)
+        t_cap, fid, img = rx.take()
+        assert fid == 8 and abs(t_cap - (1008.0 - 0.027)) < 1e-6
+        assert img.shape == (48, 64, 3) and abs(float(img.mean()) - 200 / 255) < 0.02
+        assert rx.take() is None
+        time.sleep(0.05)
+        assert rx.bad == 1
+    finally:
+        rx.close()
+
+
+def test_phase_without_a_frame_ends_at_once():
+    ph = PolicyPhase(FakePilot(), FakeFrames(), 0.5, duration=1.0, max_distance=2.0)
+    kind, reason, info = ph.step(100.0, telem())
+    assert kind == "end" and reason == "no camera frame"
+
+
+def test_phase_gives_sticks_until_the_duration():
+    pilot, frames = FakePilot(), FakeFrames()
+    ph = PolicyPhase(pilot, frames, 0.48, duration=0.09, max_distance=2.0)
+    assert pilot.reset_with == 0.48
+    out = []
+    for i in range(8):
+        now = 100.0 + 0.02 * i
+        frames.next = (now - 0.03, i, None)
+        out.append(ph.step(now, telem()))
+    assert [o[0] for o in out] == ["sticks"] * 5 + ["end"] * 3 and out[5][1] == "duration"
+    assert out[0][1] == pytest.approx((0.5, 0.0, -0.1, 0.0)) and all(isinstance(x, float) for x in out[0][1])
+    assert out[2][2]["frame_id"] == 2 and abs(out[2][2]["frame_age"] - 0.03) < 1e-6
+
+
+def test_phase_ends_when_the_estimate_has_moved_far_enough():
+    pilot, frames = FakePilot(), FakeFrames()
+    ph = PolicyPhase(pilot, frames, 0.5, duration=5.0, max_distance=1.0)
+    frames.next = (99.99, 0, None)
+    assert ph.step(100.0, telem(pos=(1.0, 2.0, -0.8)))[0] == "sticks"
+    frames.next = (100.01, 1, None)
+    assert ph.step(100.02, telem(pos=(1.6, 2.6, -0.8)))[0] == "sticks"      # 0.85 m
+    frames.next = (100.03, 2, None)
+    kind, reason, info = ph.step(100.04, telem(pos=(1.8, 2.6, -0.8)))        # 1.0 m
+    assert kind == "end" and reason.startswith("moved 1.00")
+
+
+def test_phase_ends_on_a_stale_camera_a_refusal_or_leaving_flight():
+    for change, expect in ((dict(), "camera frame"), (dict(inhibit=True), "stick mode ended by the vehicle"),
+                           (dict(state="LANDING"), "left FLYING")):
+        pilot, frames = FakePilot(), FakeFrames()
+        ph = PolicyPhase(pilot, frames, 0.5, duration=5.0, max_distance=2.0, max_frame_age=0.15)
+        frames.next = (99.99, 0, None)
+        assert ph.step(100.0, telem())[0] == "sticks"
+        if change:
+            frames.next = (100.01, 1, None)
+            kind, reason, _ = ph.step(100.02, telem(**change))
+        else:
+            kind, reason, _ = ph.step(100.2, telem())                         # no new frame for 0.21 s
+        assert kind == "end" and reason.startswith(expect)
+
+
+def test_shadow_phase_ignores_the_vehicle_state():
+    pilot, frames = FakePilot(), FakeFrames()
+    ph = PolicyPhase(pilot, frames, 0.5, duration=5.0, max_distance=0.5, send=False)
+    frames.next = (99.99, 0, None)
+    assert ph.step(100.0, telem(state="IDLE_GROUND"))[0] == "sticks"
+    frames.next = (100.01, 1, None)
+    assert ph.step(100.02, telem(pos=(3.0, 0.0, 0.0), state="IDLE_GROUND", inhibit=True))[0] == "sticks"
+
+
+def test_student_pilot_keeps_frame_and_stick_history():
+    ckpt = config.load()
+    import pathlib
+    path = pathlib.Path(__file__).resolve().parents[1] / "checkpoints" / "student" / "student.pkl"
+    if not path.exists():
+        pytest.skip("no student checkpoint")
+    pilot = StudentPilot(str(path), ckpt)
+    pilot.reset(0.5)
+    a = np.full((48, 64, 3), 0.2, np.float32)
+    b = np.full((48, 64, 3), 0.7, np.float32)
+    assert pilot.on_frame(a, 10.00) and np.allclose(pilot.frames, 0.2)       # the first frame fills the stack
+    assert pilot.on_frame(b, 10.02)
+    assert not pilot.on_frame(a, 10.01)                                       # older than the newest held: dropped
+    assert np.allclose(pilot.frames[0], 0.7) and np.allclose(pilot.frames[1:], 0.2)
+    assert np.allclose(pilot.ages(10.05), [0.03, 0.05, 0.05], atol=1e-6)
+    s = pilot.act(10.05)
+    assert s.shape == (4,) and 0.0 <= s[0] <= 1.0 and np.all(np.abs(s[1:]) <= 1.0)
+    assert np.allclose(pilot.act_hist[0], s) and np.allclose(pilot.act_hist[1], [0.5, 0, 0, 0])
+
+
+# ---------------------------------------------------------------- scripts/fly_policy.py against a fake link
+import importlib.util  # noqa: E402
+import pathlib  # noqa: E402
+
+_spec = importlib.util.spec_from_file_location(
+    "fly_policy", pathlib.Path(__file__).resolve().parents[1] / "scripts" / "fly_policy.py")
+fly_policy = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(fly_policy)
+
+
+class FlightLink:
+    """The link as fly_policy uses it; the vehicle follows the commands at once."""
+
+    def __init__(self, battery_mv=4000):
+        self.calls, self.sticks = [], []
+        self.telem = SimpleNamespace(state_name="IDLE_GROUND", mode_name="STABILIZE", armed=False, flags=0,
+                                     tof_bottom_mm=0, battery_mv=battery_mv, thrust_n=0.336, pos=[0.0, 0.0, 0.0],
+                                     vel=[0.0, 0.0, 0.0], att=[0.0, 0.0, 0.0], stick_inhibit=False)
+
+    def takeoff(self):
+        self.calls.append("takeoff")
+        self.telem.state_name, self.telem.tof_bottom_mm, self.telem.armed = "FLYING", 500, True
+        return "OK"
+
+    def set_sticks(self, *s):
+        self.sticks.append(s)
+
+    def hover(self):
+        self.calls.append("hover")
+        return "OK"
+
+    def land(self):
+        self.calls.append("land")
+        self.telem.state_name, self.telem.armed = "IDLE_GROUND", False
+        return "OK"
+
+    def emergency(self):
+        self.calls.append("emergency")
+        return "OK"
+
+
+class LiveFrames:
+    """A camera that always has a fresh frame."""
+    received, bad = 1, 0
+
+    def __init__(self):
+        self.n = 0
+
+    def take(self):
+        self.n += 1
+        return (time.time() - 0.03, self.n, None)
+
+
+def fast_args(tmp_path, *extra):
+    return fly_policy.parse_args(["--port", "x", "--hold", "1.1", "--duration", "0.2", *extra])
+
+
+def test_fly_policy_refuses_a_flight_without_approval(capsys):
+    assert fly_policy.main(["--port", "x"]) == 2
+    assert "refused" in capsys.readouterr().out
+
+
+def test_fly_policy_flight_takes_off_gives_the_policy_the_sticks_then_holds_and_lands(tmp_path, monkeypatch):
+    link, pilot, log = FlightLink(), FakePilot(), fly_policy.Log(tmp_path / "f.csv")
+    a = fast_args(tmp_path)
+    rc = fly_policy.fly(a, link, pilot, LiveFrames(), log, [0])
+    log.close()
+    assert rc == 0 and link.calls == ["takeoff", "hover", "land"]
+    assert len(link.sticks) >= 3 and all(s == pytest.approx((0.5, 0.0, -0.1, 0.0)) for s in link.sticks)
+    assert pilot.reset_with == pytest.approx(0.5)                      # 0.336 N measured in the hold / 0.672 N
+    rows = list(__import__("csv").DictReader(open(tmp_path / "f.csv")))
+    phases = [r["phase"] for r in rows]
+    assert phases.index("policy") > phases.index("hold") and "after" in phases and phases[-1] == "land"
+    assert rows[phases.index("policy")]["stick_pitch"] == "-0.1000"
+
+
+def test_fly_policy_shadow_sends_nothing(tmp_path, monkeypatch):
+    link, pilot, log = FlightLink(), FakePilot(), fly_policy.Log(tmp_path / "s.csv")
+    a = fly_policy.parse_args(["--port", "x", "--shadow", "--seconds", "0.2"])
+    rc = fly_policy.fly(a, link, pilot, LiveFrames(), log, [0])
+    log.close()
+    assert rc == 0 and link.calls == [] and link.sticks == [] and pilot.acts >= 3
+    rows = list(__import__("csv").DictReader(open(tmp_path / "s.csv")))
+    assert rows[0]["phase"] == "shadow" and rows[0]["stick_thr"] == "0.5000"
+
+
+def test_fly_policy_lands_when_a_guard_trips_in_the_policy_phase(tmp_path, monkeypatch):
+    link, log = FlightLink(), fly_policy.Log(tmp_path / "g.csv")
+    orig = link.set_sticks
+
+    def set_sticks(*s):
+        orig(*s)
+        if len(link.sticks) == 2:
+            link.telem.tof_bottom_mm = 1600                            # above --max-alt 1.5 m
+    link.set_sticks = set_sticks
+    a = fast_args(tmp_path, "--duration", "5")
+    assert fly_policy.fly(a, link, FakePilot(), LiveFrames(), log, [0]) == 0
+    log.close()
+    assert link.calls == ["takeoff", "hover", "land"] and len(link.sticks) == 2
+
+
+def test_fly_policy_needs_a_charged_battery(tmp_path, capsys):
+    link, log = FlightLink(battery_mv=3600), fly_policy.Log(tmp_path / "b.csv")
+    assert fly_policy.fly(fast_args(tmp_path), link, FakePilot(), LiveFrames(), log, [0]) == 2
+    log.close()
+    assert link.calls == []

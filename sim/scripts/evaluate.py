@@ -72,11 +72,14 @@ def main():
     ap.add_argument("--out", default="results/eval")
     ap.add_argument("--true-pipeline", action="store_true")
     ap.add_argument("--only", nargs="*", default=None)
+    ap.add_argument("--conditions", nargs="*", default=None, help="subset of: " + " ".join(CONDITIONS))
     args = ap.parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     allres = {}
     for cname, (ov, rnd, seed) in CONDITIONS.items():
+        if args.conditions and cname not in args.conditions:
+            continue
         env = Env(config.load(overrides=ov), randomize=rnd)
         if args.true_pipeline:
             pol = student_true_pipeline(env, args.student)
@@ -101,6 +104,8 @@ def main():
     (out / f"{name}.json").write_text(json.dumps(allres, indent=1))
     keys = ["success_rate", "collision_rate", "missed_gate_rate", "flip_rate", "timeout_rate", "gate_err_mean",
             "pass_time_mean", "stick_mag", "stick_change"]
+    if not args.true_pipeline:
+        keys += ["pass_speed_mean", "pass_speed_max", "max_speed_max"]
     lines = [f"| policy | condition | episodes | " + " | ".join(keys) + " |",
              "|" + "---|" * (len(keys) + 3)]
     for pname, conds in allres.items():

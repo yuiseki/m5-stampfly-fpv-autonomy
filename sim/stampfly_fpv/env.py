@@ -270,7 +270,8 @@ class Env:
              + rw["perception"] * cosang
              - rw["action"] * jnp.sum((sticks - hover) ** 2)
              - rw["action_rate"] * jnp.sum((sticks - s0.prev_action) ** 2)
-             - rw["body_rate"] * jnp.sum(s1.body.omega ** 2))
+             - rw["body_rate"] * jnp.sum(s1.body.omega ** 2)
+             - rw["speed"] * jnp.maximum(jnp.linalg.norm(s1.body.vel) - rw["speed_limit"], 0.0) ** 2)
         new = s1.replace(gate=gate, prev_action=sticks,
                          act_hist=jnp.concatenate([sticks[None], s1.act_hist[:-1]]), prev_dist=dist,
                          done=done, outcome=outcome, gate_err=gate_err, pass_time=pass_time)

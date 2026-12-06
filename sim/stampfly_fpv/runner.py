@@ -1,0 +1,117 @@
+"""The pieces of the real-vehicle policy runner (scripts/fly_policy.py) that need no vehicle: the frame intake and
+the phase in which the policy has the sticks. Tested in tests/test_runner.py.
+
+Frames come from host/tools/record.py --forward (one UDP datagram per complete XIAO frame: arrival wall time,
+frame id, JPEG). The capture time the student needs is not in the datagram, so it is taken as the arrival time
+minus `timing.camera_latency` (27 ms in configs/default.yaml).
+"""
+import socket
+import sys
+import threading
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from .deploy import policy_image
+
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / "host"))
+from xcam import forward  # noqa: E402
+
+
+class ForwardedFrames:
+    """Receive forwarded frames on a UDP port and keep the newest one (decoded, at the policy resolution)."""
+
+    def __init__(self, bind, size, latency):
+        host, port = bind.rsplit(":", 1)
+        self.size, self.latency = size, latency
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.sock.bind((host, int(port)))
+        self.sock.settimeout(0.2)
+        self.port = self.sock.getsockname()[1]
+        self.received = self.bad = 0
+        self._new = None            # (t_capture, frame_id, policy image), not yet taken
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._th = threading.Thread(target=self._run, daemon=True, name="frames-rx")
+        self._th.start()
+
+    def _run(self):
+        while not self._stop.is_set():
+            try:
+                b = self.sock.recv(65535)
+            except socket.timeout:
+                continue
+            except OSError:
+                return
+            try:
+                t_wall, fid, jpeg = forward.unpack(b)
+                bgr = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
+            except Exception:
+                bgr = None
+            if bgr is None:
+                self.bad += 1
+                continue
+            img = policy_image(bgr, self.size)
+            with self._lock:
+                self._new = (t_wall - self.latency, fid, img)
+                self.received += 1
+
+    def take(self):
+        """The newest frame that arrived since the last take(), as (t_capture, frame_id, image), or None."""
+        with self._lock:
+            f, self._new = self._new, None
+        return f
+
+    def close(self):
+        self._stop.set()
+        self._th.join(1)
+        self.sock.close()
+
+
+class PolicyPhase:
+    """The policy has the sticks. step() once per 20 ms returns ("sticks", (thr, roll, pitch, yaw), info) or
+    ("end", reason, info); after "end" the caller sends HOVER (position hold).
+
+    It ends when
+      - `duration` seconds have passed,
+      - the vehicle's own position estimate has moved `max_distance` from where the phase began,
+      - the newest frame is older than `max_frame_age` (the camera stream stalled),
+      - the vehicle refuses stick mode (its height or speed limit) or is not FLYING.
+    With `send=False` (shadow mode) the same runs but the caller sends nothing, so the vehicle state is not
+    checked and nothing ends the phase but the duration.
+    """
+
+    def __init__(self, pilot, frames, hover_thr, duration, max_distance, max_frame_age=0.15, send=True):
+        self.pilot, self.frames = pilot, frames
+        self.duration, self.max_distance, self.max_frame_age, self.send = duration, max_distance, max_frame_age, send
+        pilot.reset(hover_thr)
+        self.t0 = self.p0 = None
+        self.frame_id = -1
+        self.n_frames = 0
+
+    def step(self, now, telem):
+        f = self.frames.take()
+        if f is not None and self.pilot.on_frame(f[2], f[0]):
+            self.frame_id = f[1]
+            self.n_frames += 1
+        age = float(now - self.pilot.capture[0]) if self.pilot.have else float("inf")
+        info = dict(frame_id=self.frame_id, frame_age=age)
+        if not self.pilot.have:
+            return "end", "no camera frame", info
+        if self.t0 is None:
+            self.t0, self.p0 = now, (telem.pos[0], telem.pos[1])
+        info["moved"] = moved = float(np.hypot(telem.pos[0] - self.p0[0], telem.pos[1] - self.p0[1]))
+        if now - self.t0 >= self.duration:
+            return "end", "duration", info
+        if age > self.max_frame_age:
+            return "end", f"camera frame {age * 1000:.0f} ms old", info
+        if self.send:
+            if telem.state_name != "FLYING":
+                return "end", f"left FLYING ({telem.state_name})", info
+            if telem.stick_inhibit:
+                return "end", "stick mode ended by the vehicle (height or speed limit)", info
+            if moved >= self.max_distance:
+                return "end", f"moved {moved:.2f} m", info
+        return "sticks", tuple(float(x) for x in self.pilot.act(now)), info

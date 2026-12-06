@@ -38,6 +38,16 @@ $LIM .venv/bin/python scripts/sils_steps.py     # スティックのステップ
 $LIM .venv/bin/python scripts/sils_policy.py    # 方策のスティック列を SILS で再生
 ```
 
+閉ループ (機体のファームウェアとこのリポジトリの機体アプリを SILS の上で動かし、本物の電文で方策に飛ばさせる) には、機体アプリを組み込んだ SILS を別にビルドします。出力は `build/sils-app/emu_vehicle` です。これが無いと `tests/test_sils_link.py` は飛ばされます。
+
+```sh
+sils_app/build.sh
+$LIM .venv/bin/python scripts/sils_closed_loop.py --episodes 16                 # 生徒が SILS の機体でゲートをくぐる
+$LIM .venv/bin/python scripts/sils_closed_loop.py --episodes 16 --noise n2 --tag noise
+```
+
+実機で方策を走らせる道具は `scripts/fly_policy.py` です。映像は `host/tools/record.py --forward` から受け取ります。使い方は [sim と実機の差](sim2real-gaps.md) の最後にあります。
+
 ## ファイル構成
 
 ```
@@ -53,6 +63,10 @@ stampfly_fpv/ppo.py                教師の PPO
 stampfly_fpv/student.py            生徒の観測と網
 stampfly_fpv/evaluate.py           評価の指標
 stampfly_fpv/sils.py               SILS のシナリオ、実行、ログの読み込み、JAX での再生
+stampfly_fpv/sils_link.py          機体アプリ入りの SILS を、本物の電文で 1 ステップずつ進める (閉ループ)
+stampfly_fpv/deploy.py             地上 PC で動く生徒 (映像を入れるとスティックが出る。SILS と実機で共通)
+stampfly_fpv/runner.py             実機用: 映像の受け取りと、方策がスティックを持つ区間
+sils_app/                          SILS に機体アプリ (firmware/app) を組み込むビルド
 stampfly_fpv/viz.py                リプレイ動画
 scripts/                           実行用スクリプト
 checkpoints/                       学習済みの教師と生徒、学習ログ

@@ -1,6 +1,8 @@
 """Step 3: train the privileged teacher with PPO on randomised domains and 1-3 gate courses.
 
   python scripts/train_teacher.py --steps 60e6 --out checkpoints/teacher
+  python scripts/train_teacher.py --steps 30e6 --out checkpoints/teacher_slow --init checkpoints/teacher/teacher.pkl \
+      --override reward.speed=1.0 --override reward.speed_limit=1.5      # continue with a speed limit
 """
 import argparse
 import csv
@@ -26,16 +28,22 @@ def main():
     ap.add_argument("--out", default="checkpoints/teacher")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--nominal", action="store_true", help="train without domain randomisation")
+    ap.add_argument("--override", action="append", default=[], help="config override key.sub=value (repeatable)")
+    ap.add_argument("--init", help="start from this teacher.pkl (parameters and observation normaliser)")
     args = ap.parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    cfg = config.load(overrides=TRAIN_OVERRIDES)
+    overrides = TRAIN_OVERRIDES + args.override
+    cfg = config.load(overrides=overrides)
     env = Env(cfg, randomize=not args.nominal)
     net, init, train = ppo.make_train(env, PPO)
     r = init(jax.random.PRNGKey(args.seed))
+    if args.init:
+        d = pickle.load(open(args.init, "rb"))
+        r = r.replace(ts=r.ts.replace(params=d["params"]), norm=d["norm"])
     per_call = PPO["num_envs"] * PPO["num_steps"] * PPO["updates_per_call"]
     calls = int(np.ceil(args.steps / per_call))
-    (out / "config.json").write_text(json.dumps(dict(ppo=PPO, overrides=TRAIN_OVERRIDES, randomize=not args.nominal,
+    (out / "config.json").write_text(json.dumps(dict(ppo=PPO, overrides=overrides, init=args.init, randomize=not args.nominal,
                                                      seed=args.seed, steps=calls * per_call), indent=1))
     f = open(out / "train_log.csv", "w", newline="")
     w = None

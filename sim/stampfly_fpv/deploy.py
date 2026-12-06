@@ -1,0 +1,74 @@
+"""The student as it runs on the ground PC: FPV frames in, Angle-mode sticks out. No simulator state.
+
+This is the one piece shared by the closed loop on SILS (scripts/sils_closed_loop.py) and the real vehicle
+(host/tools/fly_policy.py). It keeps what the training observation holds (student.py ObsBuilder.obs): the last
+`camera.history` frames at policy resolution with their capture times, and the last `action.history` sticks.
+
+    pilot = StudentPilot("checkpoints/student/student.pkl")
+    pilot.reset(hover_throttle)              # sticks history starts at the hover sticks, as in training
+    pilot.on_frame(policy_image(bgr), t_capture)     # every frame that arrives, newest capture wins
+    sticks = pilot.act(t_now)                # throttle [0, 1], roll, pitch, yaw [-1, 1], as the firmware reads them
+"""
+import pickle
+
+import cv2
+import jax
+import numpy as np
+
+from . import config as config_mod
+from .student import StudentNet
+
+
+def policy_image(bgr, size):
+    """A decoded camera frame (uint8 BGR, any resolution with the VGA aspect) -> the policy input: RGB float in
+    [0, 1] at size (width, height), area-averaged as in render.true_pipeline."""
+    rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+    return cv2.resize(rgb, tuple(size), interpolation=cv2.INTER_AREA).astype(np.float32) / 255.0
+
+
+class StudentPilot:
+    def __init__(self, checkpoint, cfg=None):
+        cfg = cfg or config_mod.load()
+        cam = cfg["camera"]
+        self.size = (int(cam["policy_width"]), int(cam["policy_height"]))
+        self.F = int(cam["history"])
+        self.H = int(cfg["action"]["history"])
+        params = pickle.load(open(checkpoint, "rb"))["params"]
+        net = StudentNet()
+        self._apply = jax.jit(lambda fr, ag, ac: net.apply(params, fr, ag, ac))
+        self.reset(0.5)
+        self._apply(self.frames, np.ones(self.F, np.float32), self._acts())  # compile now, not at the first act()
+
+    def reset(self, hover_throttle):
+        w, h = self.size
+        self.frames = np.zeros((self.F, h, w, 3), np.float32)   # newest first
+        self.capture = np.full(self.F, -1.0)
+        self.have = False
+        self.act_hist = np.tile(np.array([hover_throttle, 0.0, 0.0, 0.0], np.float32), (self.H, 1))  # newest first
+
+    def on_frame(self, img, t_capture):
+        """img: policy_image() of an arrived frame. Frames captured before the newest one held are dropped."""
+        if self.have and t_capture <= self.capture[0]:
+            return False
+        if not self.have:                       # the first frame fills the whole stack (no history yet)
+            self.frames[:] = img
+            self.capture[:] = t_capture
+            self.have = True
+        else:
+            self.frames = np.concatenate([img[None], self.frames[:-1]])
+            self.capture = np.concatenate([[t_capture], self.capture[:-1]])
+        return True
+
+    def _acts(self):
+        a = self.act_hist.copy()
+        a[:, 0] = a[:, 0] * 2.0 - 1.0           # env.sticks_to_action
+        return a.reshape(-1)
+
+    def ages(self, t_now):
+        return np.where(self.capture < 0, 1.0, t_now - self.capture).astype(np.float32)
+
+    def act(self, t_now):
+        a = np.clip(np.asarray(self._apply(self.frames, self.ages(t_now), self._acts())), -1.0, 1.0)
+        sticks = np.array([(a[0] + 1.0) * 0.5, a[1], a[2], a[3]], np.float32)   # env.action_to_sticks
+        self.act_hist = np.concatenate([sticks[None], self.act_hist[:-1]])
+        return sticks

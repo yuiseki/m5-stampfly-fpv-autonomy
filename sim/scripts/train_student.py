@@ -47,6 +47,8 @@ def main():
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--resume", action="store_true",
                     help="continue from <out>/student.pkl and append to its train_log.csv (the buffer starts empty)")
+    ap.add_argument("--override", action="append", default=[], help="config override key.sub=value (repeatable)")
+    ap.add_argument("--init", help="start from this student.pkl instead of random weights")
     args = ap.parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -55,8 +57,8 @@ def main():
         with open(out / "train_log.csv") as f:
             start = sum(1 for _ in f) - 1
     cfg_path = out / ("config.json" if not args.resume else f"config_resume_{start}.json")
-    cfg_path.write_text(json.dumps(dict(vars(args), overrides=TRAIN_OVERRIDES), indent=1))
-    cfg = config.load(overrides=TRAIN_OVERRIDES)
+    cfg_path.write_text(json.dumps(dict(vars(args), overrides=TRAIN_OVERRIDES + args.override), indent=1))
+    cfg = config.load(overrides=TRAIN_OVERRIDES + args.override)
     env = Env(cfg, randomize=True)
     ob = ObsBuilder(env)
     teacher = load_teacher(args.teacher)
@@ -67,6 +69,8 @@ def main():
     c0 = ob.init(s0)
     o0 = ob.obs(c0, s0)
     params = net.init(kn, o0["frames"], o0["ages"], o0["acts"])
+    if args.init:
+        params = pickle.load(open(args.init, "rb"))["params"]
     if args.resume:
         params = pickle.load(open(out / "student.pkl", "rb"))["params"]
         key = jax.random.fold_in(key, start)
