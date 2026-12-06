@@ -10,7 +10,7 @@
     .venv/bin/python host/tools/sfa.py --port <bridge by-id> land | emergency
     .venv/bin/python host/tools/sfa.py --port <bridge by-id> takeoff --i-have-approval
 
-Takeoff needs the flag on purpose: a flight is started only with the owner's approval.
+Takeoff needs the flag on purpose: a flight is started only with the pilot's approval.
 """
 import argparse
 import math
@@ -172,7 +172,7 @@ def main():
             print("emergency:", link.emergency())
         elif a.cmd == "takeoff":
             if not a.i_have_approval:
-                print("refused: pass --i-have-approval only after the owner approved this flight")
+                print("refused: pass --i-have-approval only after the pilot approved this flight")
                 return 2
             print("takeoff:", link.takeoff())
             time.sleep(0.5)  # this tool does not fly: after takeoff it keeps nothing streaming, so it lands

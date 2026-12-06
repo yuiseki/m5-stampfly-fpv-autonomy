@@ -30,7 +30,7 @@ def test_frames_tsv_maps_device_vsync_to_wall_clock(tmp_path):
     mono_to_wall_ns = 1_700_000_000_000_000_000
     write_frames_tsv(tmp_path / "xiao.raw.tsv", tmp_path / "xiao.frames.tsv", clock, mono_to_wall_ns)
     lines = (tmp_path / "xiao.frames.tsv").read_text().splitlines()
-    assert lines[0] == "index\trtp\tcapture_time\tarrival_time\tkeyframe"  # same as the room cameras
+    assert lines[0] == "index\trtp\tcapture_time\tarrival_time\tkeyframe"  # a common per-frame timing format
     idx, fid, cap, arr, key = lines[1].split("\t")
     assert (idx, fid, key) == ("0", "7", "1")
     assert abs(float(cap) - 1_700_000_009.000) < 1e-6

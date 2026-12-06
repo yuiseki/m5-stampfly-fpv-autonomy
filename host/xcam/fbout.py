@@ -1,4 +1,4 @@
-"""Draw frames straight into a Linux framebuffer (/dev/fb0), for the decks' HDMI screens without X or Wayland."""
+"""Draw frames straight into a Linux framebuffer (/dev/fb0), for an HDMI screen without X or Wayland (e.g. a Raspberry Pi)."""
 import os
 
 import cv2

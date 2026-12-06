@@ -16,3 +16,11 @@ sim/runs/
 # viz
 viz/node_modules/
 viz/dist/
+# flight logs written by host/tools/fly_hover.py
+flights/
+firmware/xiao/sdkconfig
+# C test binaries
+firmware/app/test/test_link_core
+firmware/app/test/test_battery_mute
+firmware/app/test/test_raw_accum
+protocol/test/test_protocol

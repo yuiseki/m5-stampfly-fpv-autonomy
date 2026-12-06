@@ -5,8 +5,8 @@ sent in the JAX environment) is written as a .scn scenario with one `rc` line pe
 STABILIZE, and its truth log is read back. The JAX model is then run from the SILS state at the start of the
 segment with the same sticks, and the two trajectories are compared.
 
-The ecosystem checkout is located by the STAMPFLY_ECOSYSTEM environment variable (its root, containing
-simulator/sils). Build SILS once (see docs/setup.md). Nothing here talks to hardware.
+The ecosystem checkout is the repository's ecosystem/ submodule, or the STAMPFLY_ECOSYSTEM environment variable (its root, containing
+simulator/sils). Build SILS once (see docs/sim/setup.md). Nothing here talks to hardware.
 """
 import csv
 import os
@@ -26,10 +26,12 @@ PREROLL = [   # (thr_raw, roll, pitch, yaw, arm, hold_ms): boot, arm, take off, 
 
 
 def eco_root():
+    """STAMPFLY_ECOSYSTEM if set, else the repository's ecosystem/ submodule."""
     p = os.environ.get("STAMPFLY_ECOSYSTEM")
-    if not p:
-        raise RuntimeError("set STAMPFLY_ECOSYSTEM to the StampFly Ecosystem checkout")
-    return Path(p)
+    root = Path(p) if p else Path(__file__).resolve().parents[2] / "ecosystem"
+    if not (root / "simulator" / "sils").is_dir():
+        raise RuntimeError(f"no StampFly Ecosystem at {root}: run git submodule update --init or set STAMPFLY_ECOSYSTEM")
+    return root
 
 
 def to_raw(sticks):

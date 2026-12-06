@@ -4,7 +4,7 @@
 // The flow sensor reports count increments at 100 Hz and the gyro rates at 400 Hz, while TELEM goes out at 50 Hz.
 // Flow counts are summed (every sample counts: a dropped one is distance lost), the gyro is averaged, and the lowest
 // surface quality is kept. Sums and counters saturate rather than wrap. take() returns the interval and starts the next.
-// Used to split where the flow velocity is lost on the start of a leg (stampfly-outside-in, 2026-12-04).
+// Used to split where the flow velocity is lost on the start of a leg (room-camera comparison, 2026-12-04).
 // The raw vertical accel (400 Hz) is reduced to its mean, standard deviation, min and max, to see the vibration that
 // the 50 Hz single sample hides: the ESKF's vz began to spike when the XIAO went on board (2026-12-05). x and y are
 // reduced to their mean and standard deviation: without gravity on them, a vibration that saturates somewhere shifts

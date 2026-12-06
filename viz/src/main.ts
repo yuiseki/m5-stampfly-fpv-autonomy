@@ -3,7 +3,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
 import { attitudeQuaternion, selfTest } from './orientation.js';
 
-// 8787〜8791 は母艦の tunnel-mcp が使っているので 8807
+// WebSocket のポート (他のよく使われるポートと重ならない 8807)
 const WS_URL = import.meta.env.VITE_WS_URL ?? `ws://${location.hostname}:8807`;
 
 // ---------------------------------------------------------------- HUD
@@ -165,7 +165,7 @@ let latest: Telemetry | null = null;
  *
  * 上流の ESKF は磁気を使わない (eskf.use_mag の既定が false) ので、
  * yaw はジャイロの積分だけで決まる**相対値**であって絶対方位ではない。
- * 着地のたびに 0 付近へ戻ることも実機の記録で見ている (CHECKED.md)。
+ * 着地のたびに 0 付近へ戻ることも実機の記録で見ている。
  * したがって「いまの向きを正面とする」は表示側で引き算するのが素直で、
  * 機体の状態を一切変えずに何度でもやり直せる。
  *

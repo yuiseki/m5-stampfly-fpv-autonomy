@@ -1,7 +1,7 @@
 /**
  * 機体の姿勢 (roll/pitch/yaw) を three.js の回転に変換する。
  *
- * m5-stampfly-ardupilot/viz から移植した。ArduPilot と stampfly_ecosystem は同じ約束
+ * 作者の ArduPilot 版のビジュアライザーから移植した。ArduPilot と stampfly_ecosystem は同じ約束
  * (NED、FRD、内因性 Z-Y-X) なので、変換はそのまま使える。テレメトリの att は、
  * 上流の ESKF のクォータニオンを sf_math の Quat::to_euler で Z-Y-X に直したもの
  * (firmware/app/app.cpp の build_telem)。

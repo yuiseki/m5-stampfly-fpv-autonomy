@@ -394,7 +394,7 @@ void stream_task(void *arg)
         xmode_t mode = g_cfg.mode;
         if (prev_mode == XMODE_STOP && mode != XMODE_STOP) {
             // new UDP socket (new source port) for every stream start: on 2026-12-03 the receiving host kept
-            // stale per-flow state and silently stopped delivering one (source port, dest port) pair (LOG E23)
+            // stale per-flow state and silently stopped delivering one (source port, dest port) pair
             close(s_udp);
             s_udp = socket(AF_INET, SOCK_DGRAM, 0);
         }

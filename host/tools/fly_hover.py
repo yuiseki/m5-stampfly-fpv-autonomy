@@ -3,7 +3,7 @@
 
     .venv/bin/python host/tools/fly_hover.py --port <bridge by-id> --hold 5 --i-have-approval
 
-Run only after the owner approved this flight. The stock auto-takeoff climbs to 0.5 m and holds position with the
+Run only after the pilot approved this flight. The stock auto-takeoff climbs to 0.5 m and holds position with the
 optical flow; this script sends no velocity, only the link heartbeat (so the vehicle's link failsafe lands it if this
 process dies). It lands early when the ToF reads above --max-alt or below --min-alt, the estimate drifts more than --max-drift, or the
 battery drops below --min-bat. Ctrl-C lands; a second Ctrl-C sends EMERGENCY (motors off).
@@ -44,7 +44,7 @@ def parse_args(argv=None):
                     help="[m] uturn: out this far along the start heading, turn 180 deg clockwise, come back")
     ap.add_argument("--pos-tol", type=float, default=0.08, help="[m] uturn, path: a point counts as reached within this")
     ap.add_argument("--plan", dest="plan_file",
-                    help="path: flight plan JSON, e.g. experiments/plans/a_to_b_hover.json "
+                    help="path: flight plan JSON, e.g. plans/a_to_b_hover.json "
                          '{"legs": [{"go": 0.9}, {"turn": 88}], "end_hold": 3}; copied next to the flight CSV')
     ap.add_argument("--vx", type=float, default=0.1, help="[m/s] forward speed for velfs")
     ap.add_argument("--vy", type=float, default=0.0, help="[m/s] rightward speed for velfs (body frame; negative = left)")
@@ -76,11 +76,11 @@ def parse_args(argv=None):
 def main():
     a = parse_args()
     if not a.i_have_approval and not a.dry_run and not a.watch:
-        print("refused: pass --i-have-approval only after the owner approved this flight")
+        print("refused: pass --i-have-approval only after the pilot approved this flight")
         return 2
 
-    os.makedirs(os.path.join(ROOT, "experiments", "flights"), exist_ok=True)
-    csv_path = os.path.join(ROOT, "experiments", "flights", time.strftime("%Y%m%d-%H%M%S") + "-hover.csv")
+    os.makedirs(os.path.join(ROOT, "flights"), exist_ok=True)
+    csv_path = os.path.join(ROOT, "flights", time.strftime("%Y%m%d-%H%M%S") + "-hover.csv")
     rows, out = [], open(csv_path, "w", newline="")
     if a.plan_file:
         shutil.copy(a.plan_file, csv_path.replace("-hover.csv", "-plan.json"))  # the plan this flight flew

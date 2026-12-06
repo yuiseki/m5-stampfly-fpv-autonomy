@@ -6,7 +6,7 @@ TCP_PORT = 5002
 HTTP_PORT = 80
 HELLO_PORT = 5009
 STATS_PORT = 5010
-STREAM_PORT = 5104  # was 5004; on the mothership UDP 5004 stopped arriving on 2026-12-03 (see LOG E22)
+STREAM_PORT = 5104  # was 5004; on one receiving computer UDP 5004 stopped arriving (2026-12-03)
 
 # xc_hdr_t, little endian, 44 bytes
 HDR = struct.Struct("<2sBBIHHIHHIQIII")

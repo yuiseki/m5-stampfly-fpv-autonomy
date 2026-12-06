@@ -3,7 +3,7 @@
 <stem>.mjpeg: the JPEGs back to back, as received (ffmpeg -f mjpeg reads it).
 <stem>.raw.tsv: one row per frame: offset and size in the .mjpeg, frame id, device VSYNC time (us, device clock),
   host receive times (ns, CLOCK_MONOTONIC).
-write_frames_tsv() turns the raw rows into <stem>.frames.tsv in the room cameras' format (stampfly-outside-in:
+write_frames_tsv() turns the raw rows into <stem>.frames.tsv in a common per-frame timing format (
 index, rtp, capture_time, arrival_time, keyframe; wall-clock seconds), with the frame id in the rtp column, the
 VSYNC mapped through the clock fit as capture_time and the reassembly time as arrival_time.
 """

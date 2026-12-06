@@ -7,7 +7,7 @@
 //   bench_motor() / bench_stop() -> the stock sf::motor_test topic (bench test, props off; the stock ControlTask
 //                 runs it only while DISARMED and ends it by itself at the expiry)
 //
-// Failsafe (decided with the owner, 2026-12-04): any frame from the host keeps the link alive. While FLYING,
+// Failsafe (decided 2026-12-04): any frame from the host keeps the link alive. While FLYING,
 // after hover_ms without one the velocity goes to zero (hold position); after land_ms "land" is injected. Nothing
 // Every zero-velocity hold (HOVER, failsafe stage 1, the end of a VEL stream) is followed by the stock `stop`,
 // which re-targets position AND heading at the current pose: velocity mode holds no heading (hardware, 2026-12-04).

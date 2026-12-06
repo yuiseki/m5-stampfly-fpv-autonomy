@@ -11,7 +11,7 @@
 
 そこで、次のように役割を分けました。
 
-- 学習用: JAX で書いた専用の環境 (このリポジトリ)。エコシステムのモーター式 (SILS の `plant.cpp`) と、ファームウェアの STABILIZE の経路 (`pid.hpp`、`pid_controller.cpp`、`actuator.cpp`、`command.cpp`) を関数ごとに移植しました。32 コアの CPU で `vmap` と `jit` を使い、約 3 万ステップ/秒 (PPO の更新込み) で回ります。参考にした crazyflow (MIT) と同じ作りです。
+- 学習用: JAX で書いた専用の環境 (`sim/`)。エコシステムのモーター式 (SILS の `plant.cpp`) と、ファームウェアの STABILIZE の経路 (`pid.hpp`、`pid_controller.cpp`、`actuator.cpp`、`command.cpp`) を関数ごとに移植しました。32 コアの CPU で `vmap` と `jit` を使い、約 3 万ステップ/秒 (PPO の更新込み) で回ります。参考にした crazyflow (MIT) と同じ作りです。
 - 基準: SILS。同じスティック列を SILS と JAX の両方に入れて、応答を突き合わせます ([SILS での再評価](sils.md))。
 
 参考にした OSS は次の 4 つです (いずれもコードは複製していません)。

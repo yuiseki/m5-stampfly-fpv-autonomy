@@ -1,7 +1,7 @@
-m5-stampfly-fpv-sim2real
+m5-stampfly-fpv-autonomy
 Licensed under the Apache License, Version 2.0 (see LICENSE).
 
-stampfly_fpv/vehicle.py and configs/vehicle/stampfly_37g.yaml port the motor
+sim/stampfly_fpv/vehicle.py and sim/configs/vehicle/stampfly_37g.yaml port the motor
 model, parameters and flight-controller logic (PID, mixer, thrust-to-duty,
 stick handling) of the StampFly Ecosystem
 (https://github.com/M5Fly-kanazawa/stampfly_ecosystem, commit f0041b76),
@@ -29,3 +29,16 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+----------------------------------------------------------------------------
+firmware/xiao/components/esp32-camera is Espressif's esp32-camera 2.2.0
+(https://github.com/espressif/esp32-camera), Apache License 2.0 (its LICENSE is
+in that directory). Modified in this repository: a hook that hands each 1 KB
+transfer of a JPEG to the firmware while the frame is still being read out
+(cam_hal.c, esp_camera.h and related files), and a 640x360 binned mode for the
+OV3660 (ov3660.c, sensor.c).
+
+----------------------------------------------------------------------------
+viz/public/StampFly.stl is from stampfly_sim by Kouhei Ito
+(https://github.com/kouhei1970/stampfly_sim), MIT License; the license text is
+in viz/public/StampFly.stl.LICENSE.

@@ -1,4 +1,10 @@
-# セットアップと実行
+# シミュレーションと学習: セットアップと実行
+
+コマンドはすべて `sim/` の中で実行します。
+
+```sh
+cd sim
+```
 
 ```sh
 uv venv --python 3.12 .venv
@@ -23,15 +29,11 @@ $LIM .venv/bin/python scripts/replay_policy.py --policy student
 $LIM .venv/bin/python scripts/plot_training.py
 ```
 
-SILS との比較には、[StampFly Ecosystem](https://github.com/M5Fly-kanazawa/stampfly_ecosystem) を取得して SILS を一度ビルドしておきます。比較に使った版はコミット f0041b76 です。Ecosystem の README にある「コアだけ」の構成 (`-DSILS_BUILD_MUJOCO_SMOKE=OFF`) では MuJoCo が取得されず `emu_vehicle` のビルドが止まるので、`ON` にします。
+SILS との比較には、リポジトリのサブモジュール `ecosystem/` ([StampFly Ecosystem](https://github.com/M5Fly-kanazawa/stampfly_ecosystem)、コミット f0041b76) の SILS を一度ビルドしておきます。Ecosystem の README にある「コアだけ」の構成 (`-DSILS_BUILD_MUJOCO_SMOKE=OFF`) では MuJoCo が取得されず `emu_vehicle` のビルドが止まるので、`ON` にします。
 
 ```sh
-git clone https://github.com/M5Fly-kanazawa/stampfly_ecosystem.git <ecosystem>
-git -C <ecosystem> checkout f0041b76
-cd <ecosystem>/simulator/sils
-cmake -S . -B build -G Ninja -DSILS_BUILD_MUJOCO_SMOKE=ON && cmake --build build -j 16 --target emu_vehicle
-cd -
-export STAMPFLY_ECOSYSTEM=<ecosystem>
+cmake -S ../ecosystem/simulator/sils -B ../ecosystem/simulator/sils/build -G Ninja -DSILS_BUILD_MUJOCO_SMOKE=ON
+cmake --build ../ecosystem/simulator/sils/build -j 16 --target emu_vehicle
 $LIM .venv/bin/python scripts/sils_steps.py     # スティックのステップ応答
 $LIM .venv/bin/python scripts/sils_policy.py    # 方策のスティック列を SILS で再生
 ```

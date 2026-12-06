@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run console commands on the vehicle over its USB serial: param_cli.py <by-id device> <command> [...]
 
-Run on the machine the vehicle is plugged into (pi4-deck). The port is opened at baud 0 without HUPCL (stty) so that
+Run on the computer the vehicle is plugged into. The port is opened at baud 0 without HUPCL (stty) so that
 opening does not raise DTR/RTS; an opening can still coincide with a boot, so pass an empty first command to absorb
 the boot log. Each command is followed by 1.5 s of output. Example: param_cli.py <dev> "" "param get eskf.gate.flow_clamp"
 """

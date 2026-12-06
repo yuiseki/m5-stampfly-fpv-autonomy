@@ -1,59 +1,65 @@
-# m5-stampfly-fpv-sim2real
+# m5-stampfly-fpv-autonomy
 
-XIAO ESP32-S3 Sense を載せて FPV 機にした M5 StampFly で、ゲートをくぐる飛行を sim2real で目指すための、シミュレーション環境と学習済み方策です。
+M5 StampFly に XIAO ESP32-S3 Sense を載せて FPV 機にし、PC から ESP-NOW で飛行の指令を送って自律飛行させるための、ファームウェア、PC 側の道具、シミュレーション環境です。
 
-- 行動: Angle モードのスティック 4 本 (throttle、roll、pitch、yaw)、50 Hz。地上 PC から送る前提です。
-- 観測: 遅れて届き劣化した XIAO の VGA 画像 (JPEG) の履歴と、過去のスティック。
-- 機体とファームウェア: StampFly Ecosystem のモーターモデルとファームウェアの制御経路を JAX に移植し、SILS を基準に突き合わせました。
-
-実機への送信、ファームウェアの書き込み、実飛行はしていません。数字はすべてシミュレーションの中のもので、実機で確かめた動作はありません。
-
-## 結果
-
-固定シード、各条件 256 エピソードの成功率です。
-
-| 方策 | 1 ゲート公称 | 1 ゲートランダム化 | 3 ゲート公称 | 3 ゲートランダム化 |
-|---|---|---|---|---|
-| 教師 (PPO、真の状態を使う) | 1.00 | 0.90 | 1.00 | 0.87 |
-| 生徒 (FPV 画像だけ、DAgger) | 0.98 | 0.69 | 0.32 | 0.35 |
-
-- 生徒は、JPEG を通した本来の劣化画像でも同程度に飛べました。
-- 生徒の弱点は、ゲート中心からのずれ (0.12 m、教師は 0.02 m) と、2 枚目以降のゲートです。
-- 教師の衝突は、ホバーのデューティーが 0.84 以上の機体条件 (重い、推力効率が低い、電池が低い) に集中しました。
-- SILS で方策のスティック列を再生すると、教師は 8 回中 8 回、生徒は 8 回中 7 回くぐりました。
-
-![生徒のリプレイ](docs/images/student_replay.png)
-
-## 使い方
-
-```sh
-uv venv --python 3.12 .venv
-uv pip install --python .venv/bin/python "jax[cpu]" flax optax numpy pyyaml opencv-python-headless \
-    matplotlib pytest imageio imageio-ffmpeg
-uv pip install --python .venv/bin/python -e .
-.venv/bin/python -m pytest -q
-.venv/bin/python scripts/evaluate.py --episodes 256        # 学習済み方策の評価
-.venv/bin/python scripts/replay_policy.py --policy student  # リプレイ動画
+```
+                         ESP-NOW                                     USB シリアル
+StampFly (Ecosystem + firmware/app) <------> 中継機 ESP32-S3 (firmware/bridge) <------> PC (host/sfa)
+   XIAO ESP32-S3 Sense (firmware/xiao) ---- Wi-Fi、UDP、VGA の JPEG 41 fps ---->      PC (host/xcam)
+                                                                                     sim/ (学習した方策)
 ```
 
-学習、SILS との比較を含む全手順は [docs/setup.md](docs/setup.md) にあります。
+必要なのは、機体、XIAO、中継機にする ESP32-S3 の開発ボード、PC、Wi-Fi のアクセスポイントだけです。部屋に外部のカメラを置く必要はありません。
 
-## 実機に進む前に
+## いまできること
 
-XIAO を載せた機体の質量、重心、カメラ角度、通信と映像の遅延、モーターごとの推力が未計測です。作者の過去の飛行記録 (非公開) では、モーターの推力が対角ごとに大きく違います (曲線の 1.20 倍と 0.71 倍)。必要な計測と、飛ばしてよい条件の提案は [docs/sim2real-gaps.md](docs/sim2real-gaps.md) にまとめました。
+| 部分 | 状態 |
+|---|---|
+| ESP-NOW での指令とテレメトリ | 作者の XIAO 付き機体で、離陸、10 秒のホバリング、速度指令での前進、0.5 m の U ターン、着陸を飛んだ。位置と速度は機体の光学フローで保つ |
+| XIAO の FPV 映像 | 飛行中に、遅延の中央値 約 27 ms、41 fps 前後で PC に届いた |
+| sim2real の方策 | シミュレーションの中だけ。画像だけで飛ぶ生徒方策は、1 ゲートの公称条件で成功率 0.98。まだ実機に送ったことはない |
+
+学習した方策を実機で使うには、まだ 2 つ足りません。方策の出力は Angle モードのスティックですが、いまの ESP-NOW の電文は速度の目標だけです。また、XIAO を載せた機体の質量、重心、遅延などが未計測です ([docs/sim/sim2real-gaps.md](docs/sim/sim2real-gaps.md))。
+
+## 始め方
+
+```sh
+git clone --recursive https://github.com/yuiseki/m5-stampfly-fpv-autonomy.git
+cd m5-stampfly-fpv-autonomy
+cp local.env.example local.env                                       # 3 台の MAC
+cp firmware/xiao/main/secrets.h.example firmware/xiao/main/secrets.h # XIAO の Wi-Fi
+scripts/build.sh vehicle && scripts/flash.sh vehicle --erase         # ESP-IDF v5.5.2
+scripts/build.sh bridge  && scripts/flash.sh bridge
+scripts/build.sh xiao    && scripts/flash.sh xiao
+```
+
+飛ばすのは、操縦者がその回の飛行を承認したときだけです。離陸する道具は `--i-have-approval` を付けないと動きません。StampFly の USB ケーブルは抜いてから飛ばしてください。PC からの電文が 0.3 秒途絶えると機体はその場でホバリングし、2 秒で着陸します。
 
 ## ドキュメント
 
 | 文書 | 中身 |
 |---|---|
-| [docs/simulator-choice.md](docs/simulator-choice.md) | SILS、MuJoCo、Genesis、VPython を比べて JAX の専用環境にした理由 |
-| [docs/setup.md](docs/setup.md) | セットアップ、学習から評価までのコマンド、ファイル構成 |
-| [docs/environment.md](docs/environment.md) | 機体モデル、XIAO 付きの仮定、遅延、画像、コースと報酬、評価の指標 |
-| [docs/training.md](docs/training.md) | 教師 (PPO) と生徒 (DAgger) |
-| [docs/results.md](docs/results.md) | 評価表の全体、生徒の推移、衝突の分析、グラフと動画 |
-| [docs/sils.md](docs/sils.md) | SILS とのステップ応答と方策の再生の比較 |
-| [docs/sim2real-gaps.md](docs/sim2real-gaps.md) | 未解決の sim と実機の差、実飛行の前の計測と安全条件 |
+| [docs/setup.md](docs/setup.md) | 用意するもの、ビルド、書き込み、試験 |
+| [docs/hardware.md](docs/hardware.md) | XIAO の取り付けと給電 |
+| [docs/flying.md](docs/flying.md) | ESP-NOW で飛ばす道具、安全の仕組み、作者が変えた設定、電文 |
+| [docs/camera.md](docs/camera.md) | XIAO の映像の送り方、受け方、レンズの校正 |
+| [docs/sim/](docs/sim/setup.md) | シミュレーション環境、教師と生徒の学習、評価、SILS との比較、sim と実機の差 |
+
+## ディレクトリ
+
+| 場所 | 中身 |
+|---|---|
+| `ecosystem/` | [StampFly Ecosystem](https://github.com/M5Fly-kanazawa/stampfly_ecosystem) (サブモジュール、f0041b76、無改変) |
+| `firmware/app/` | Ecosystem の拡張口に差し込む機体のアプリ (ESP-NOW の受信、指令、途絶えたときの処理) |
+| `firmware/bridge/` | 中継機のファームウェア |
+| `firmware/xiao/` | XIAO のカメラのファームウェア |
+| `firmware/patches/` | 機体のビルドで写しに当てる差分 (加速度計 ±16 g) |
+| `protocol/` | ESP-NOW の電文の定義 |
+| `host/` | PC 側の Python (`sfa`: 指令とテレメトリ、`xcam`: 映像の受信) と道具 |
+| `calib/` | XIAO のレンズの校正値 |
+| `viz/` | ブラウザで機体の姿勢を見るビジュアライザー |
+| `sim/` | シミュレーション環境、学習済みの方策、評価の結果 |
 
 ## ライセンス
 
-Apache-2.0 ([LICENSE](LICENSE))。StampFly Ecosystem (MIT) から移植した部分の表示は [NOTICE](NOTICE) にあります。
+Apache-2.0 ([LICENSE](LICENSE))。StampFly Ecosystem (MIT) から移植した部分、Espressif の esp32-camera (Apache-2.0、変更あり)、ビジュアライザーの 3D モデル (MIT) の表示は [NOTICE](NOTICE) にあります。

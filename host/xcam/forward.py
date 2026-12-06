@@ -1,6 +1,6 @@
 """Hand each complete XIAO frame to another process on this machine, as one UDP datagram.
 
-The XIAO streams to one port, which the recorder binds; a live consumer (e.g. stampfly-outside-in xiao_live.py)
+The XIAO streams to one port, which the recorder binds; a live consumer
 gets the frames from the recorder instead: record.py --forward 127.0.0.1:5611. A datagram is a 12-byte header
 (wall-clock arrival time as float64 seconds, frame id as uint32, little endian) followed by the JPEG.
 """

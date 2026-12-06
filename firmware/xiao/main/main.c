@@ -17,7 +17,7 @@ static const char *TAG = "main";
 const xcfg_t g_cfg_default = {
     .framesize = FRAMESIZE_QVGA, .pixformat = PIXFORMAT_JPEG, .quality = 12, .fb_count = 2,
     .grab = CAMERA_GRAB_LATEST, .xclk_mhz = 20, .swjpeg = 0,
-    .aec = -1, .aec_value = -1, .agc = -1, .agc_gain = -1, .vflip = 1, .hmirror = 0,  // StampFly mount: sensor is upside down (E19)
+    .aec = -1, .aec_value = -1, .agc = -1, .agc_gain = -1, .vflip = 1, .hmirror = 0,  // StampFly mount: sensor is upside down
     .mode = XMODE_STOP, .dst_ip = 0, .dst_port = 5004, .stats_port = 5010,
     .payload = 1200, .pace_us = 0, .agg = 0, .fps_limit = 0, .ps = 0, .nodelay = 1, .sndbuf = 0,
 };
@@ -57,7 +57,7 @@ static void wifi_start(void)
     wifi_init_config_t ic = WIFI_INIT_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(esp_wifi_init(&ic));
     // Japan: channels 1-13. The IDF default ("01") scans 12-13 only passively and needs the AP's country IE,
-    // which NetworkManager's AP does not send, so an AP on ch13 was never found (E27).
+    // which NetworkManager's AP does not send, so an AP on ch13 was never found.
     ESP_ERROR_CHECK(esp_wifi_set_country_code("JP", false));
     esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, on_wifi, NULL);
     esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_wifi, NULL);

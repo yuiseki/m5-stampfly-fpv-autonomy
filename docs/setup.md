@@ -1,0 +1,68 @@
+# 準備、ビルド、書き込み
+
+## 用意するもの
+
+| もの | 用途 |
+|---|---|
+| M5 StampFly | 機体。StampFly Ecosystem のファームウェアに、このリポジトリのアプリを足して書き込む |
+| Seeed Studio XIAO ESP32-S3 Sense (カメラ OV3660) | FPV カメラ。StampFly に載せ、映像を Wi-Fi (UDP) で PC へ送る |
+| ESP32-S3 の開発ボード (USB ネイティブのもの。作者は M5Stack AtomS3R) | 中継機。PC に USB でつなぎ、ESP-NOW で StampFly と話す |
+| PC (Linux で確かめた) | ビルド、書き込み、指令、映像の受信、学習 |
+| 2.4 GHz の Wi-Fi のアクセスポイント | XIAO の映像の経路。PC は有線でつなぐと遅延の揺れが小さい |
+
+XIAO の質量 (約 3 g) が加わるので、機体は素の StampFly より重くなります。XIAO の取り付け方と給電の配線は [hardware.md](hardware.md) にあります。
+
+## ソフトウェア
+
+```sh
+git clone --recursive https://github.com/yuiseki/m5-stampfly-fpv-autonomy.git
+cd m5-stampfly-fpv-autonomy
+cp local.env.example local.env                                   # 3 台の MAC を書く
+cp firmware/xiao/main/secrets.h.example firmware/xiao/main/secrets.h   # XIAO がつなぐ Wi-Fi の SSID とパスワード
+```
+
+`local.env` と `secrets.h` は Git の管理外です。コミットしないでください。
+
+ESP-IDF は v5.5.2 を `~/esp/esp-idf-v5.5.2` に置きます (別の場所なら `IDF_PATH` で指定)。StampFly Ecosystem のリリースと同じ版で、新しい版では上流のソースの警告がエラーになって通りません。
+
+PC 側の Python:
+
+```sh
+uv venv --python 3.12 .venv
+uv pip install --python .venv/bin/python -r host/requirements.txt
+```
+
+## ビルド
+
+```sh
+scripts/build.sh vehicle   # StampFly: Ecosystem (サブモジュール、無改変) + firmware/app → build/vehicle
+scripts/build.sh bridge    # 中継機 → build/bridge
+scripts/build.sh xiao      # XIAO → build/xiao
+```
+
+3 つとも v5.5.2 でビルドが通ることを確かめています。ただし作者が飛行で使った XIAO のファームウェアは v5.5.5 でビルドしたもので、v5.5.2 でビルドした XIAO のファームウェアはまだ実機で動かしていません。
+
+`vehicle` は、Ecosystem の機体ファームウェアを `build/eco` に写し、加速度計の範囲を ±8 g から ±16 g に広げる差分 (`firmware/patches/bmi270-acc16g.patch`) を当ててからビルドします。XIAO を載せた機体では、±8 g のままだとモーターの振動で上下の加速度の平均がずれ、ホバリング中に徐々に沈みました。
+
+## 書き込み
+
+```sh
+scripts/flash.sh vehicle --erase   # 初回だけ --erase (前のファームウェアの NVS が残っていると起動しない)
+scripts/flash.sh vehicle
+scripts/flash.sh bridge
+scripts/flash.sh xiao
+```
+
+書き込み先は `local.env` の MAC (USB のシリアル番号) で名指しします。ほかの機器の MAC と同じなら止まります。Linux 以外では `PORT=<シリアルポート>` で直接指定してください。
+
+StampFly に書き込んだら、飛ばす前に必ず USB ケーブルを抜いてください。
+
+## 試験
+
+```sh
+.venv/bin/python -m pytest -q host/tests        # PC 側 (電文、指令、飛行の筋書き、映像の受信)
+make -C firmware/app/test test                  # 機体のアプリの論理 (PC の上で)
+make -C protocol/test test                      # 電文の配置
+```
+
+シミュレーションと学習の準備は [sim/setup.md](sim/setup.md) にあります。
