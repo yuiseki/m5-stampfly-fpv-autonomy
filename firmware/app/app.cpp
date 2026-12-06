@@ -4,6 +4,8 @@
 //   - takes over the ESP-NOW receive callback (the stock one only understands the 14-byte transmitter packet, so a
 //     stock transmitter can no longer be paired while this app runs),
 //   - hands every frame to LinkCore (link_core.hpp) and applies what it decides,
+//   - in stick mode (STICK frames) publishes the host's sticks and mode switch on the transmitter's topics
+//     (link_core.hpp),
 //   - sends SfaTelem to the bridge at 50 Hz (2 Hz broadcast until a bridge has spoken, so it can find us),
 //   - mutes the buzzer while no battery is connected (battery_mute.hpp) and unmutes it when one is,
 //   - drains the raw flow (log_flow) and gyro (log_stream) rings into TELEM (raw_accum.hpp). Both rings feed the
@@ -129,6 +131,28 @@ struct Fx : sfa::LinkCore::Effects {
         ESP_LOGI(TAG, "bench motor %u duty %.2f for %u ms", motor_id, static_cast<double>(duty),
                  static_cast<unsigned>(duration_ms));
     }
+    // Sticks and the mode switch, published where the stock transmitter path (sf_comm -> sf_command) publishes
+    // them. The stock ESP-NOW receive callback is replaced by this app, so nothing else writes these topics.
+    void sticks(float throttle, float roll, float pitch, float yaw) override
+    {
+        sf::CommandSetpoint sp{};
+        sp.throttle = throttle; // STABILIZE: direct thrust
+        sp.throttle_axis = 0.0f; // position hold: no climb or descent from the "pilot"
+        sp.roll = roll;
+        sp.pitch = pitch;
+        sp.yaw = yaw;
+        sp.source = 0; // CommandSource::ESPNOW
+        sp.timestamp = static_cast<uint32_t>(esp_timer_get_time()) | 1u; // 0 means "never received"
+        sf::command_setpoint.publish(sp);
+    }
+    void pilot_mode(bool pos_hold) override
+    {
+        sf::PilotRequest r{}; // arm stays false: ARM is a toggle on its rising edge, never sent from here
+        r.pos_hold = pos_hold;
+        r.source = 0;
+        r.timestamp = static_cast<uint32_t>(esp_timer_get_time()) | 1u;
+        sf::pilot_request.publish(r);
+    }
     void bench_stop() override
     {
         sf::MotorTest off{};
@@ -143,7 +167,7 @@ sfa::LinkCore::View view_now()
 {
     const sf::SystemMode m = sf::api::current_mode();
     const sf::StateEstimate e = sf::api::estimate_latest();
-    return {m.state, m.armed, -e.position[2]};
+    return {m.state, m.armed, -e.position[2], std::hypot(e.velocity[0], e.velocity[1])};
 }
 
 uint16_t to_u16(float x, float lo, float hi)

@@ -107,6 +107,36 @@ def test_velocity_streams_at_50hz_and_stops_on_hold():
         assert len([f for f in port.frames() if proto.parse(f).type == "vel"]) == n
 
 
+def test_sticks_stream_at_50hz_replace_velocity_and_stop():
+    port = FakePort()
+    with Link(port) as link:
+        link.set_velocity(0.1, 0, 0, 0)
+        time.sleep(0.1)
+        link.set_sticks(0.6, 0.1, -0.2, 0.0)
+        time.sleep(0.05)
+        n0 = len(port.frames())
+        time.sleep(0.5)
+        frames = [proto.parse(f) for f in port.frames()[n0:]]
+        sticks = [f for f in frames if f.type == "stick"]
+        assert 20 <= len(sticks) <= 30 and not [f for f in frames if f.type == "vel"]
+        assert abs(sticks[-1].throttle - 0.6) < 1e-6 and abs(sticks[-1].pitch + 0.2) < 1e-6
+        link.stop_stream()
+        time.sleep(0.1)
+        n1 = len(port.frames())
+        time.sleep(0.3)
+        assert not [f for f in map(proto.parse, port.frames()[n1:]) if f.type == "stick"]
+
+
+def test_sticks_must_be_finite():
+    port = FakePort()
+    with Link(port) as link:
+        try:
+            link.set_sticks(float("nan"), 0, 0, 0)
+            assert False
+        except ValueError:
+            pass
+
+
 def test_heartbeat_keeps_the_link_alive_without_a_velocity_stream():
     """While nothing is streamed the host still pings at >= 10 Hz, so the vehicle's 0.3 s hover never triggers."""
     port = FakePort()

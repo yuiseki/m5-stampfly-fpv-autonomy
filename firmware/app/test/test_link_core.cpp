@@ -35,6 +35,11 @@ struct Fake : LinkCore::Effects {
         benches.push_back({motor_id, duty, duration_ms});
     }
     void bench_stop() override { bench_stops++; }
+    struct S { float thr, roll, pitch, yaw; };
+    std::vector<S> sticks_out;
+    std::vector<bool> modes; // pilot_mode(pos_hold) calls
+    void sticks(float thr, float roll, float pitch, float yaw) override { sticks_out.push_back({thr, roll, pitch, yaw}); }
+    void pilot_mode(bool pos_hold) override { modes.push_back(pos_hold); }
 };
 
 const uint8_t kBridge[6] = {1, 2, 3, 4, 5, 6};
@@ -91,6 +96,16 @@ std::vector<uint8_t> bench(uint16_t seq, uint8_t motor, uint8_t duty, uint16_t m
     SfaBench f{};
     sfa_header(&f.h, SFA_T_BENCH);
     f.seq = seq; f.motor = motor; f.duty_pct = duty; f.duration_ms = ms;
+    sfa_seal(&f, sizeof f);
+    auto* p = reinterpret_cast<uint8_t*>(&f);
+    return {p, p + sizeof f};
+}
+
+std::vector<uint8_t> stick(uint16_t seq, float thr, float roll, float pitch, float yaw)
+{
+    SfaStick f{};
+    sfa_header(&f.h, SFA_T_STICK);
+    f.seq = seq; f.throttle = thr; f.roll = roll; f.pitch = pitch; f.yaw = yaw;
     sfa_seal(&f, sizeof f);
     auto* p = reinterpret_cast<uint8_t*>(&f);
     return {p, p + sizeof f};
@@ -493,6 +508,210 @@ void test_stop_is_retried_when_the_ring_was_full()
     assert(fx.lines.size() == 2);
 }
 
+// ---------------------------------------------------------------- sticks (Angle mode from the link)
+
+bool near(float a, float b) { return std::fabs(a - b) < 1e-5f; }
+
+// Feed STICK frames every 20 ms with a tick after each, from t_us for n frames. Returns the time after the last.
+uint32_t stream_sticks(LinkCore& core, Fake& fx, uint32_t t_us, int n, float thr, float roll, float pitch, float yaw,
+                       LinkCore::View v = flying())
+{
+    static uint16_t seq = 100;
+    for (int i = 0; i < n; i++) {
+        feed(core, fx, stick(seq++, thr, roll, pitch, yaw), t_us, v);
+        core.tick(t_us + 1000, v, fx);
+        t_us += 20000;
+    }
+    return t_us;
+}
+
+void test_stick_is_ignored_unless_flying()
+{
+    LinkCore core(cfg()); Fake fx;
+    feed(core, fx, stick(1, 0.6f, 0, 0, 0), 1000000, ground());
+    feed(core, fx, stick(2, 0.6f, 0, 0, 0), 1020000, taking_off());
+    core.tick(1040000, ground(), fx);
+    assert(fx.sticks_out.empty() && fx.modes.empty() && !(core.flags() & SFA_TF_STICK_ACTIVE));
+}
+
+void test_first_sticks_prime_the_mode_switch_before_taking_over()
+{
+    // The stock StateTask applies a mode switch on its EDGE only, and its memory starts at STABILIZE: the
+    // "position hold" switch must be seen first, or the later "STABILIZE" is no edge. So the first frames only
+    // publish neutral sticks with the switch at position hold; the host's sticks follow after stick_prime_ms.
+    LinkCore core(cfg()); Fake fx;
+    feed(core, fx, stick(1, 0.6f, 0.5f, 0, 0), 1000000, flying());
+    core.tick(1001000, flying(), fx);
+    assert(!(core.flags() & SFA_TF_STICK_ACTIVE));
+    assert(!fx.modes.empty() && fx.modes.back() == true);
+    assert(!fx.sticks_out.empty() && near(fx.sticks_out.back().thr, 0) && near(fx.sticks_out.back().roll, 0));
+    feed(core, fx, stick(2, 0.6f, 0.5f, 0, 0), 1040000, flying());
+    assert(!(core.flags() & SFA_TF_STICK_ACTIVE));              // 40 ms < stick_prime_ms (60)
+    feed(core, fx, stick(3, 0.6f, 0.5f, 0, 0), 1060000, flying());
+    assert(core.flags() & SFA_TF_STICK_ACTIVE);
+    assert(fx.modes.back() == false);
+    assert(near(fx.sticks_out.back().thr, 0.6f));
+}
+
+void test_sticks_get_the_stock_deadband_and_are_clamped()
+{
+    LinkCore core(cfg()); Fake fx;
+    uint32_t t = stream_sticks(core, fx, 1000000, 5, 0.6f, 0, 0, 0);
+    feed(core, fx, stick(1, 0.6f, 0.04f, -0.04f, 0.525f), t, flying());
+    auto s = fx.sticks_out.back();
+    assert(near(s.roll, 0) && near(s.pitch, 0) && near(s.yaw, 0.5f)); // (0.525 - 0.05) / 0.95
+    feed(core, fx, stick(2, 1.7f, -3.0f, 2.0f, -1.0f), t + 20000, flying());
+    s = fx.sticks_out.back();
+    assert(near(s.thr, 1.0f) && near(s.roll, -1.0f) && near(s.pitch, 1.0f) && near(s.yaw, -1.0f));
+    feed(core, fx, stick(3, -0.2f, 0, 0, 0), t + 40000, flying());
+    assert(near(fx.sticks_out.back().thr, 0.0f));
+}
+
+void test_stick_rejects_nan_without_leaving_stick_mode()
+{
+    LinkCore core(cfg()); Fake fx;
+    uint32_t t = stream_sticks(core, fx, 1000000, 5, 0.6f, 0, 0, 0);
+    const size_t n = fx.sticks_out.size();
+    feed(core, fx, stick(1, NAN, 0, 0, 0), t, flying());
+    assert(fx.sticks_out.size() == n && (core.flags() & SFA_TF_STICK_ACTIVE));
+}
+
+void test_stick_stream_end_returns_to_position_hold()
+{
+    // 100 ms without a STICK frame (link still alive): neutral sticks, the switch back to position hold, and
+    // the stock `stop` (hold position and heading here) once the mode switch has been applied.
+    LinkCore core(cfg()); Fake fx;
+    uint32_t t = stream_sticks(core, fx, 1000000, 6, 0.6f, 0.3f, 0, 0); // last frame at t - 20 ms
+    feed(core, fx, ping(1, 0), t + 60000, flying());
+    core.tick(t + 79000, flying(), fx);                                 // 99 ms after the last STICK
+    assert(core.flags() & SFA_TF_STICK_ACTIVE);
+    core.tick(t + 80000, flying(), fx);                                 // 100 ms
+    assert(!(core.flags() & SFA_TF_STICK_ACTIVE));
+    assert(fx.modes.back() == true && near(fx.sticks_out.back().thr, 0) && near(fx.sticks_out.back().roll, 0));
+    assert(fx.lines.empty());                                           // not yet: the mode switch comes first
+    feed(core, fx, ping(2, 0), t + 150000, flying());
+    core.tick(t + 180000, flying(), fx);                                // stick_stop_delay_ms (100) later
+    assert((fx.lines == std::vector<std::string>{"command", "stop"}));
+    core.tick(t + 200000, flying(), fx);
+    assert(fx.lines.size() == 2);
+}
+
+void test_neutral_sticks_keep_flowing_after_stick_mode_was_used()
+{
+    // The stock failsafe raises COMM_LOST when command_setpoint stops being refreshed, once it has seen one.
+    // After the first use the app refreshes it with neutral sticks on every tick, link or no link.
+    LinkCore core(cfg()); Fake fx;
+    uint32_t t = stream_sticks(core, fx, 1000000, 6, 0.6f, 0, 0, 0);
+    core.tick(t + 200000, flying(), fx);
+    size_t n = fx.sticks_out.size();
+    core.tick(t + 220000, flying(), fx);
+    core.tick(t + 240000, ground(), fx);
+    assert(fx.sticks_out.size() == n + 2 && near(fx.sticks_out.back().thr, 0));
+}
+
+void test_no_neutral_sticks_before_stick_mode_is_ever_used()
+{
+    LinkCore core(cfg()); Fake fx;
+    feed(core, fx, vel(1, 0.1f, 0, 0, 0), 1000000, flying());
+    core.tick(1020000, flying(), fx);
+    assert(fx.sticks_out.empty() && fx.modes.empty());
+}
+
+void test_hover_action_leaves_stick_mode()
+{
+    LinkCore core(cfg()); Fake fx;
+    uint32_t t = stream_sticks(core, fx, 1000000, 6, 0.6f, 0.3f, 0, 0);
+    feed(core, fx, action(1, SFA_ACT_HOVER), t, flying());
+    assert(!(core.flags() & SFA_TF_STICK_ACTIVE) && fx.modes.back() == true);
+    assert(last_ack(fx)->result == SFA_ACK_OK);
+    assert(fx.lines.empty());                                // `stop` waits for the mode switch
+    core.tick(t + 100000, flying(), fx);
+    assert((fx.lines == std::vector<std::string>{"command", "stop"}));
+}
+
+void test_vel_frame_leaves_stick_mode()
+{
+    LinkCore core(cfg()); Fake fx;
+    uint32_t t = stream_sticks(core, fx, 1000000, 6, 0.6f, 0.3f, 0, 0);
+    feed(core, fx, vel(1, 0.1f, 0, 0, 0), t, flying());
+    assert(!(core.flags() & SFA_TF_STICK_ACTIVE) && fx.modes.back() == true);
+    assert(fx.vels.size() == 1 && (core.flags() & SFA_TF_VEL_ACTIVE));
+}
+
+void test_land_and_emergency_leave_stick_mode_first()
+{
+    LinkCore core(cfg()); Fake fx;
+    uint32_t t = stream_sticks(core, fx, 1000000, 6, 0.6f, 0, 0, 0);
+    feed(core, fx, action(1, SFA_ACT_LAND), t, flying());
+    assert(!(core.flags() & SFA_TF_STICK_ACTIVE) && fx.modes.back() == true);
+    assert(fx.lines.back() == "land");
+    core.tick(t + 200000, LinkCore::View{6 /*LANDING*/, true, 0.3f}, fx);
+    assert(fx.lines.back() == "land");                       // no `stop` on top of the landing
+}
+
+void test_stick_mode_ends_at_the_height_limits_and_stays_out_until_hover()
+{
+    LinkCore core(cfg()); Fake fx;
+    uint32_t t = stream_sticks(core, fx, 1000000, 6, 0.6f, 0, 0, 0);
+    feed(core, fx, stick(1, 0.9f, 0, 0, 0), t, flying(1.61f));          // above stick_ceiling_m (1.6)
+    assert(!(core.flags() & SFA_TF_STICK_ACTIVE) && (core.flags() & SFA_TF_STICK_INHIBIT));
+    assert(fx.modes.back() == true && near(fx.sticks_out.back().thr, 0));
+    const size_t n = fx.sticks_out.size();
+    feed(core, fx, stick(2, 0.6f, 0, 0, 0), t + 20000, flying(1.0f));   // back in range: still refused
+    assert(!(core.flags() & SFA_TF_STICK_ACTIVE) && fx.sticks_out.size() == n);
+    feed(core, fx, action(3, SFA_ACT_HOVER), t + 40000, flying(1.0f));
+    assert(!(core.flags() & SFA_TF_STICK_INHIBIT));
+    feed(core, fx, stick(4, 0.6f, 0, 0, 0), t + 60000, flying(1.0f));   // primed long ago: active at once
+    assert(core.flags() & SFA_TF_STICK_ACTIVE);
+    feed(core, fx, stick(5, 0.1f, 0, 0, 0), t + 80000, flying(0.19f));  // below stick_floor_m (0.2)
+    assert(!(core.flags() & SFA_TF_STICK_ACTIVE) && (core.flags() & SFA_TF_STICK_INHIBIT));
+}
+
+void test_stick_mode_ends_above_the_speed_limit_and_stays_out_until_hover()
+{
+    LinkCore core(cfg()); Fake fx;
+    uint32_t t = stream_sticks(core, fx, 1000000, 6, 0.6f, 0, 0.3f, 0);
+    feed(core, fx, stick(1, 0.6f, 0, 0.3f, 0), t, LinkCore::View{5, true, 0.8f, 1.9f});   // below stick_max_speed (2.0)
+    assert(core.flags() & SFA_TF_STICK_ACTIVE);
+    feed(core, fx, stick(2, 0.6f, 0, 0.3f, 0), t + 20000, LinkCore::View{5, true, 0.8f, 2.1f});
+    assert(!(core.flags() & SFA_TF_STICK_ACTIVE) && (core.flags() & SFA_TF_STICK_INHIBIT));
+    assert(fx.modes.back() == true && near(fx.sticks_out.back().pitch, 0));
+    feed(core, fx, stick(3, 0.6f, 0, 0.3f, 0), t + 40000, LinkCore::View{5, true, 0.8f, 0.5f});  // slow again: refused
+    assert(!(core.flags() & SFA_TF_STICK_ACTIVE));
+    feed(core, fx, action(4, SFA_ACT_HOVER), t + 60000, flying());
+    assert(!(core.flags() & SFA_TF_STICK_INHIBIT));
+}
+
+void test_link_silence_in_stick_mode_holds_then_lands()
+{
+    LinkCore core(cfg()); Fake fx;
+    uint32_t t = stream_sticks(core, fx, 1000000, 6, 0.6f, 0.3f, 0, 0);
+    const uint32_t last = t - 20000;                                    // the last frame of any kind
+    core.tick(last + 100000, flying(), fx);
+    assert(!(core.flags() & SFA_TF_STICK_ACTIVE) && fx.modes.back() == true);
+    core.tick(last + 300000, flying(), fx);
+    assert(core.flags() & SFA_TF_LINK_HOVER);
+    assert((fx.lines == std::vector<std::string>{"command", "stop"}));
+    core.tick(last + 2000000, flying(), fx);
+    assert(fx.lines.back() == "land");
+}
+
+void test_stick_mode_ends_when_the_vehicle_stops_flying()
+{
+    LinkCore core(cfg()); Fake fx;
+    uint32_t t = stream_sticks(core, fx, 1000000, 6, 0.6f, 0, 0, 0);
+    core.tick(t, ground(), fx);                                          // e.g. the stock impact disarm
+    assert(!(core.flags() & SFA_TF_STICK_ACTIVE) && near(fx.sticks_out.back().thr, 0) && fx.modes.back() == true);
+    assert(fx.lines.empty());
+}
+
+void test_stick_updates_cmd_seq()
+{
+    LinkCore core(cfg()); Fake fx;
+    feed(core, fx, stick(77, 0.6f, 0, 0, 0), 1000000, flying());
+    assert(core.last_cmd_seq() == 77 && core.cmd_age_ms(1030000) == 30);
+}
+
 int main()
 {
     test_velocity_is_passed_through_in_si_units_when_flying();
@@ -529,6 +748,21 @@ int main()
     test_failsafe_hover_does_not_stop_twice_when_the_stream_ends_with_the_link();
     test_no_stop_unless_flying();
     test_stop_is_retried_when_the_ring_was_full();
+    test_stick_is_ignored_unless_flying();
+    test_first_sticks_prime_the_mode_switch_before_taking_over();
+    test_sticks_get_the_stock_deadband_and_are_clamped();
+    test_stick_rejects_nan_without_leaving_stick_mode();
+    test_stick_stream_end_returns_to_position_hold();
+    test_neutral_sticks_keep_flowing_after_stick_mode_was_used();
+    test_no_neutral_sticks_before_stick_mode_is_ever_used();
+    test_hover_action_leaves_stick_mode();
+    test_vel_frame_leaves_stick_mode();
+    test_land_and_emergency_leave_stick_mode_first();
+    test_stick_mode_ends_at_the_height_limits_and_stays_out_until_hover();
+    test_stick_mode_ends_above_the_speed_limit_and_stays_out_until_hover();
+    test_link_silence_in_stick_mode_holds_then_lands();
+    test_stick_mode_ends_when_the_vehicle_stops_flying();
+    test_stick_updates_cmd_seq();
     std::printf("link_core tests OK\n");
     return 0;
 }

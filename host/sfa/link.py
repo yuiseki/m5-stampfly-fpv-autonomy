@@ -4,6 +4,7 @@
     with Link.open("/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_<MAC>-if00") as link:
         link.takeoff()                       # waits for the vehicle's ACK (receipt, not the flight outcome)
         link.set_velocity(0.2, 0, 0, 0)      # streamed at 50 Hz until changed or stop_stream()
+        link.set_sticks(0.6, 0, -0.1, 0)     # Angle-mode sticks instead (STABILIZE, throttle = direct thrust)
         ...
         link.land()
 
@@ -33,6 +34,7 @@ class Link:
         self._pongs = {}
         self._cv = threading.Condition()
         self._vel = None  # current setpoint (vx, vy, vz, yaw_rate) or None
+        self._sticks = None  # or sticks (throttle, roll, pitch, yaw); at most one of the two is streamed
         self._stop = threading.Event()
         self._muted = False  # test hook: send nothing at all (simulates the host going away)
         self.rx_frames = 0
@@ -107,9 +109,12 @@ class Link:
         last_any = 0.0
         while not self._stop.is_set():
             now = time.monotonic()
-            vel = self._vel
-            if vel is not None:
-                self._write(proto.vel(self._next_seq(), *vel))
+            vel, sticks = self._vel, self._sticks
+            if sticks is not None or vel is not None:
+                if sticks is not None:
+                    self._write(proto.stick(self._next_seq(), *sticks))
+                else:
+                    self._write(proto.vel(self._next_seq(), *vel))
                 last_any = now
                 next_t += self.stream_dt
             else:
@@ -140,16 +145,16 @@ class Link:
         return self._action(proto.ACT_TAKEOFF, timeout)
 
     def land(self, timeout=1.0):
-        self._vel = None
+        self._vel = self._sticks = None
         return self._action(proto.ACT_LAND, timeout)
 
     def hover(self, timeout=1.0):
-        self._vel = None
+        self._vel = self._sticks = None
         return self._action(proto.ACT_HOVER, timeout)
 
     def emergency(self, timeout=1.0):
         """Motors off at once (the craft falls). The only command that stops the motors in the air."""
-        self._vel = None
+        self._vel = self._sticks = None
         return self._action(proto.ACT_EMERGENCY, timeout)
 
     def bench(self, motor, duty_pct, seconds, timeout=1.0):
@@ -168,11 +173,23 @@ class Link:
         """Body frame forward/right/up [m/s], yaw clockwise [rad/s]. Streamed until changed or stop_stream()."""
         if not proto.finite(vx, vy, vz, yaw_rate):
             raise ValueError("velocity must be finite")
+        self._sticks = None
         self._vel = (float(vx), float(vy), float(vz), float(yaw_rate))
 
-    def stop_stream(self):
-        """Stop streaming velocity (heartbeat continues); the vehicle's own R16 timeout brings it to a hold."""
+    def set_sticks(self, throttle, roll, pitch, yaw):
+        """Angle-mode sticks while FLYING: throttle [0, 1] is direct thrust (the caller holds the height), roll
+        right / pitch nose up / yaw clockwise in [-1, 1] (tilt = stick * 30 deg, yaw rate = stick * 5 rad/s).
+        Streamed until changed. The vehicle goes back to position hold 0.1 s after the stream stops
+        (stop_stream(), hover(), set_velocity()), and when its estimated height leaves 0.2..1.6 m or its estimated
+        horizontal speed exceeds 2 m/s; after those two it refuses sticks until hover()."""
+        if not proto.finite(throttle, roll, pitch, yaw):
+            raise ValueError("sticks must be finite")
         self._vel = None
+        self._sticks = (float(throttle), float(roll), float(pitch), float(yaw))
+
+    def stop_stream(self):
+        """Stop streaming velocity or sticks (heartbeat continues); the vehicle comes to a hold by itself."""
+        self._vel = self._sticks = None
 
     def ping(self, timeout=0.5):
         """One round trip: returns (rtt_us, offset_us) with offset = device clock - host clock at the midpoint."""
@@ -192,7 +209,7 @@ class Link:
 
     # ------------------------------------------------------------------ lifecycle
     def close(self):
-        self._vel = None
+        self._vel = self._sticks = None
         self._stop.set()
         for t in self._threads:
             t.join(1.0)

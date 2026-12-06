@@ -28,6 +28,13 @@ def test_vel_matches_c(golden):
     assert proto.vel(513, 0.5, -0.25, 0.125, -1.0) == golden["vel"]
 
 
+def test_stick_matches_c_and_parses(golden):
+    assert proto.stick(11, 0.625, -0.25, 0.5, -0.125) == golden["stick"]
+    f = proto.parse(golden["stick"])
+    assert f.type == "stick" and f.seq == 11
+    assert (f.throttle, f.roll, f.pitch, f.yaw) == (0.625, -0.25, 0.5, -0.125)
+
+
 def test_action_matches_c(golden):
     assert proto.action(2, proto.ACT_LAND) == golden["action"]
 

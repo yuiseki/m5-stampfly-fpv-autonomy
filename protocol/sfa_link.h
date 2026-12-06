@@ -30,6 +30,7 @@ enum {
     SFA_T_TEXT = 0x03,     /* any Tello-style API line (e.g. "go 50 0 0 30"), executed by the stock ApiTask */
     SFA_T_PING = 0x04,     /* clock sync: vehicle answers with PONG */
     SFA_T_BENCH = 0x05,    /* bench motor test (props off): disarmed on the ground only, stops on link silence */
+    SFA_T_STICK = 0x06,    /* Angle-mode sticks (what a transmitter sends), stream at ~50 Hz while FLYING */
     SFA_T_TELEM = 0x81,    /* telemetry, ~50 Hz */
     SFA_T_ACK = 0x82,      /* receipt of VEL/ACTION/TEXT (whether the app accepted it, not the flight outcome) */
     SFA_T_PONG = 0x84,
@@ -57,6 +58,9 @@ enum { /* SfaAck.result */
 #define SFA_TF_LINK_LAND 0x08  /* failsafe stage 2 issued: no command for >= land timeout, landing */
 #define SFA_TF_VEL_ACTIVE 0x10 /* a velocity setpoint from the link is currently driving the guidance */
 #define SFA_TF_BENCH 0x20      /* a bench motor test started over the link is running */
+#define SFA_TF_STICK_ACTIVE 0x40  /* sticks from the link are flying the vehicle (STABILIZE) */
+#define SFA_TF_STICK_INHIBIT 0x80 /* stick mode was left by a guard (height limits); STICK is ignored until a
+                                     HOVER action */
 
 #define SFA_BENCH_ALL 0xFF        /* SfaBench.motor: all four; 1..4 = M1..M4; 0 = stop */
 #define SFA_BENCH_MAX_MS 30000u   /* longer requests are cut to this */
@@ -80,6 +84,16 @@ typedef struct __attribute__((packed)) {
     uint8_t action;
     uint16_t crc;
 } SfaAction;
+
+/* Sticks as the stock transmitter path reads them after normalisation and before the deadband (sf_command):
+   STABILIZE, tilt = stick * 30 deg, yaw rate = stick * 5 rad/s, thrust = throttle * full thrust. */
+typedef struct __attribute__((packed)) {
+    SfaHeader h;
+    uint16_t seq;
+    float throttle;         /* [0, 1] direct thrust */
+    float roll, pitch, yaw; /* [-1, 1]: roll right, pitch nose up, yaw clockwise positive */
+    uint16_t crc;
+} SfaStick;
 
 typedef struct __attribute__((packed)) {
     SfaHeader h;
@@ -215,6 +229,7 @@ static inline size_t sfa_fixed_len(uint8_t type)
     case SFA_T_ACTION: return sizeof(SfaAction);
     case SFA_T_PING: return sizeof(SfaPing);
     case SFA_T_BENCH: return sizeof(SfaBench);
+    case SFA_T_STICK: return sizeof(SfaStick);
     case SFA_T_TELEM: return sizeof(SfaTelem);
     case SFA_T_ACK: return sizeof(SfaAck);
     case SFA_T_PONG: return sizeof(SfaPong);

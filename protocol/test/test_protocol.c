@@ -14,6 +14,7 @@ static void test_sizes(void)
     assert(sizeof(SfaPong) == 20);
     assert(sizeof(SfaAck) == 12);
     assert(sizeof(SfaBench) == 12);
+    assert(sizeof(SfaStick) == 24);
     assert(sizeof(SfaTelem) <= SFA_MAX_FRAME);
     assert(sizeof(SfaBridge) <= SFA_MAX_FRAME);
 }
@@ -87,6 +88,10 @@ static void golden(void)
     sfa_header(&b.h, SFA_T_BENCH);
     b.seq = 7; b.motor = SFA_BENCH_ALL; b.duty_pct = 30; b.duration_ms = 20000;
     sfa_seal(&b, sizeof b);
+    SfaStick k = {0};
+    sfa_header(&k.h, SFA_T_STICK);
+    k.seq = 11; k.throttle = 0.625f; k.roll = -0.25f; k.pitch = 0.5f; k.yaw = -0.125f;
+    sfa_seal(&k, sizeof k);
     SfaTelem t = {0};
     sfa_header(&t.h, SFA_T_TELEM);
     t.seq = 9; t.t_us = 123456789u; t.state = 3; t.mode = 2; t.flags = SFA_TF_ARMED | SFA_TF_FLYING;
@@ -103,7 +108,8 @@ static void golden(void)
     t.accel_xy_avg[0] = 0.25f; t.accel_xy_avg[1] = -0.75f; t.accel_xy_std[0] = 2.5f; t.accel_xy_std[1] = 1.25f;
     sfa_seal(&t, sizeof t);
     const struct { const char* name; const void* p; size_t n; } g[] = {
-        {"vel", &v, sizeof v}, {"action", &a, sizeof a}, {"telem", &t, sizeof t}, {"bench", &b, sizeof b}};
+        {"vel", &v, sizeof v}, {"action", &a, sizeof a}, {"telem", &t, sizeof t}, {"bench", &b, sizeof b},
+        {"stick", &k, sizeof k}};
     for (size_t k = 0; k < sizeof g / sizeof g[0]; k++) {
         printf("%s ", g[k].name);
         for (size_t i = 0; i < g[k].n; i++) printf("%02x", ((const uint8_t*)g[k].p)[i]);

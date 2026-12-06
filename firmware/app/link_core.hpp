@@ -6,6 +6,21 @@
 //   send()     -> esp_now_send() to the bound bridge
 //   bench_motor() / bench_stop() -> the stock sf::motor_test topic (bench test, props off; the stock ControlTask
 //                 runs it only while DISARMED and ends it by itself at the expiry)
+//   sticks()   -> sf::command_setpoint, where the stock transmitter path puts the pilot's sticks
+//   pilot_mode() -> sf::pilot_request, the transmitter's mode switch (position hold or STABILIZE)
+//
+// Stick mode (STICK frames, 2026-12-06): what a learned policy outputs is Angle-mode sticks, so the link can fly
+// the vehicle the way a transmitter does. Take off and hover with the actions first; STICK frames while FLYING
+// then switch the stock controller to STABILIZE and feed it the sticks (throttle is direct thrust: the host is
+// responsible for the height). Stick mode ends back in position hold, at the current place, when
+//   - no STICK frame came for stick_timeout_ms, or a HOVER / LAND / EMERGENCY action or a VEL frame arrives,
+//   - the estimated height leaves [stick_floor_m, stick_ceiling_m] or the estimated horizontal speed exceeds
+//     stick_max_speed; STICK is then refused until a HOVER action,
+//   - the vehicle stops FLYING.
+// The stock StateTask applies the mode switch on its edge only and remembers STABILIZE at boot, so the first STICK
+// frames only show it the switch at "position hold" (stick_prime_ms) before the sticks take over. The stock
+// failsafe raises COMM_LOST when command_setpoint stops being refreshed after it was seen once, so from the first
+// use on, neutral sticks are published on every tick while stick mode is off.
 //
 // Failsafe (decided 2026-12-04): any frame from the host keeps the link alive. While FLYING,
 // after hover_ms without one the velocity goes to zero (hold position); after land_ms "land" is injected. Nothing
@@ -33,11 +48,19 @@ public:
         float vmax_down = 0.5f;     // [m/s] altitude.descent_rate
         float yaw_rate_max = 1.0f;  // [rad/s] sf::limits::kGuidanceYawRateMaxRadPerSec
         float alt_ceiling_m = 1.2f; // sf::limits::kAltitudeCeilingM
+        uint32_t stick_timeout_ms = 100;    // stick mode ends after this long without a STICK frame
+        uint32_t stick_prime_ms = 60;       // "position hold" switch shown this long before the first takeover
+        uint32_t stick_stop_delay_ms = 100; // the stock `stop` follows the switch back to position hold by this
+        float stick_deadband = 0.05f;       // as sf_command applies to roll, pitch and yaw
+        float stick_floor_m = 0.2f;         // estimated height limits of stick mode
+        float stick_ceiling_m = 1.6f;
+        float stick_max_speed = 2.0f;       // [m/s] estimated horizontal speed limit of stick mode
     };
     struct View {         // what LinkCore needs to know about the vehicle right now
         uint8_t state;    // sf::FlightState
         bool armed;
         float altitude_m; // -NED z
+        float speed_h_mps = 0.0f; // estimated horizontal speed
     };
     struct Effects {
         virtual bool inject(const char* line) = 0; // false when the API ring is full
@@ -45,6 +68,8 @@ public:
         virtual void send(const uint8_t* frame, size_t n) = 0;
         virtual void bench_motor(uint8_t motor_id, float duty, uint32_t duration_ms) = 0; // id 0..3 or 0xFF
         virtual void bench_stop() = 0;
+        virtual void sticks(float throttle, float roll, float pitch, float yaw) = 0; // after the deadband
+        virtual void pilot_mode(bool pos_hold) = 0; // the mode switch: position hold, or STABILIZE
         virtual ~Effects() = default;
     };
 
@@ -70,6 +95,8 @@ private:
     uint8_t handle_action(uint8_t action, const View& v, Effects& fx);
     uint8_t handle_text(const SfaTextHead& t, Effects& fx);
     uint8_t handle_bench(const SfaBench& f, uint32_t now_us, const View& v, Effects& fx);
+    void handle_stick(const SfaStick& f, uint32_t now_us, const View& v, Effects& fx);
+    void leave_stick(uint32_t now_us, Effects& fx, bool then_stop);
     void send_ack(uint8_t ref_type, uint16_t ref_seq, uint8_t result, Effects& fx);
     void send_pong(const SfaPing& f, uint32_t now_us, Effects& fx);
     void try_stop(Effects& fx);
@@ -88,6 +115,13 @@ private:
     uint32_t land_sent_us_ = 0;
     uint16_t tx_seq_ = 0;
     bool stop_pending_ = false; // the stock `stop` (hold position + heading here) still to be injected
+    bool stop_delayed_ = false; // ... but not before stop_after_us_ (the mode switch out of stick mode goes first)
+    uint32_t stop_after_us_ = 0;
+    bool stick_used_ = false;   // a STICK frame was accepted once: neutral sticks flow from now on
+    bool stick_active_ = false;
+    bool stick_inhibit_ = false;
+    uint32_t stick_first_us_ = 0; // when priming began
+    uint32_t last_stick_us_ = 0;
     bool bench_active_ = false;
     uint32_t bench_start_us_ = 0;
     uint32_t bench_ms_ = 0;

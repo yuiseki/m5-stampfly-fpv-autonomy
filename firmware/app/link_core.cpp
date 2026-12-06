@@ -10,6 +10,12 @@ float clampf(float x, float lo, float hi) { return x < lo ? lo : (x > hi ? hi : 
 
 uint32_t elapsed_ms(uint32_t now_us, uint32_t then_us) { return (now_us - then_us) / 1000u; } // wrap-safe
 
+float deadband(float x, float db)
+{ // sf_command applyDeadband: zero inside, the rest stretched so that full deflection still reaches 1
+    if (std::fabs(x) < db) return 0.0f;
+    return (x > 0.0f ? 1.0f : -1.0f) * (std::fabs(x) - db) / (1.0f - db);
+}
+
 }  // namespace
 
 bool LinkCore::accept_sender(const uint8_t mac[6], uint32_t now_us, const View& v)
@@ -46,7 +52,16 @@ void LinkCore::on_frame(const uint8_t src_mac[6], const uint8_t* p, size_t n, ui
         std::memcpy(&f, p, sizeof f);
         last_cmd_seq_ = f.seq;
         last_cmd_us_ = now_us;
+        if (stick_active_) leave_stick(now_us, fx, false); // the VEL stream holds from here on
         handle_vel(f, now_us, v, fx);
+        break;
+    }
+    case SFA_T_STICK: {
+        SfaStick f;
+        std::memcpy(&f, p, sizeof f);
+        last_cmd_seq_ = f.seq;
+        last_cmd_us_ = now_us;
+        handle_stick(f, now_us, v, fx);
         break;
     }
     case SFA_T_ACTION: {
@@ -54,6 +69,8 @@ void LinkCore::on_frame(const uint8_t src_mac[6], const uint8_t* p, size_t n, ui
         std::memcpy(&f, p, sizeof f);
         last_cmd_seq_ = f.seq;
         last_cmd_us_ = now_us;
+        if (stick_active_) leave_stick(now_us, fx, f.action == SFA_ACT_HOVER);
+        if (f.action == SFA_ACT_HOVER) stick_inhibit_ = false;
         send_ack(SFA_T_ACTION, f.seq, handle_action(f.action, v, fx), fx);
         break;
     }
@@ -98,6 +115,43 @@ void LinkCore::handle_vel(const SfaVel& f, uint32_t now_us, const View& v, Effec
     last_vel_us_ = now_us;
 }
 
+void LinkCore::handle_stick(const SfaStick& f, uint32_t now_us, const View& v, Effects& fx)
+{
+    if (v.state != kStateFlying || stick_inhibit_) return;
+    if (!std::isfinite(f.throttle) || !std::isfinite(f.roll) || !std::isfinite(f.pitch) || !std::isfinite(f.yaw)) return;
+    if (!stick_used_) {
+        stick_used_ = true;
+        stick_first_us_ = now_us;
+    }
+    if (elapsed_ms(now_us, stick_first_us_) < cfg_.stick_prime_ms) return; // tick() is showing "position hold"
+    if (v.altitude_m < cfg_.stick_floor_m || v.altitude_m > cfg_.stick_ceiling_m ||
+        !(v.speed_h_mps <= cfg_.stick_max_speed)) { // also true for NaN
+        stick_inhibit_ = true;
+        if (stick_active_) leave_stick(now_us, fx, true);
+        return;
+    }
+    fx.sticks(clampf(f.throttle, 0.0f, 1.0f), deadband(clampf(f.roll, -1.0f, 1.0f), cfg_.stick_deadband),
+              deadband(clampf(f.pitch, -1.0f, 1.0f), cfg_.stick_deadband),
+              deadband(clampf(f.yaw, -1.0f, 1.0f), cfg_.stick_deadband));
+    fx.pilot_mode(false);
+    stick_active_ = true;
+    last_stick_us_ = now_us;
+    vel_active_ = false;
+    stop_pending_ = false;
+}
+
+void LinkCore::leave_stick(uint32_t now_us, Effects& fx, bool then_stop)
+{
+    stick_active_ = false;
+    fx.sticks(0.0f, 0.0f, 0.0f, 0.0f);
+    fx.pilot_mode(true);
+    if (then_stop) { // hold position and heading here, once the stock StateTask has applied the switch
+        stop_pending_ = true;
+        stop_delayed_ = true;
+        stop_after_us_ = now_us + cfg_.stick_stop_delay_ms * 1000u;
+    }
+}
+
 uint8_t LinkCore::handle_action(uint8_t action, const View& v, Effects& fx)
 {
     const char* line = nullptr;
@@ -116,7 +170,7 @@ uint8_t LinkCore::handle_action(uint8_t action, const View& v, Effects& fx)
         fx.velocity(0, 0, 0, 0); // brake now
         vel_active_ = false;
         stop_pending_ = true;    // then hold position and heading (retried by tick() if the ring is full)
-        try_stop(fx);
+        if (!stop_delayed_) try_stop(fx);
         return SFA_ACK_OK;
     default: return SFA_ACK_BAD_ARG;
     }
@@ -186,7 +240,10 @@ void LinkCore::send_pong(const SfaPing& f, uint32_t now_us, Effects& fx)
 
 void LinkCore::try_stop(Effects& fx)
 {
-    if (fx.inject("command") && fx.inject("stop")) stop_pending_ = false;
+    if (fx.inject("command") && fx.inject("stop")) {
+        stop_pending_ = false;
+        stop_delayed_ = false;
+    }
 }
 
 void LinkCore::tick(uint32_t now_us, const View& v, Effects& fx)
@@ -195,6 +252,12 @@ void LinkCore::tick(uint32_t now_us, const View& v, Effects& fx)
     if (vel_active_ && elapsed_ms(now_us, last_vel_us_) >= cfg_.hover_ms) {
         vel_active_ = false;
         stream_ended = true;
+    }
+    if (stick_active_ && v.state != kStateFlying) leave_stick(now_us, fx, false);
+    if (stick_active_ && elapsed_ms(now_us, last_stick_us_) >= cfg_.stick_timeout_ms) leave_stick(now_us, fx, true);
+    if (stick_used_ && !stick_active_) { // keep command_setpoint fresh (see link_core.hpp)
+        fx.sticks(0.0f, 0.0f, 0.0f, 0.0f);
+        fx.pilot_mode(true);
     }
     if (!heard_) return;
     const uint32_t silent = elapsed_ms(now_us, last_rx_us_);
@@ -208,6 +271,7 @@ void LinkCore::tick(uint32_t now_us, const View& v, Effects& fx)
     }
     if (v.state != kStateFlying) { // TAKEOFF finishes into FLYING; the stages then fire at once if due
         stop_pending_ = false;
+        stop_delayed_ = false;
         return;
     }
     if (silent >= cfg_.hover_ms && !hover_done_) {
@@ -219,7 +283,8 @@ void LinkCore::tick(uint32_t now_us, const View& v, Effects& fx)
         stop_pending_ = true; // link alive, stream over: hold here with the heading
     }
     if (silent >= cfg_.land_ms) stop_pending_ = false; // landing is due: holding here is moot
-    if (stop_pending_) try_stop(fx);
+    if (stop_delayed_ && static_cast<int32_t>(now_us - stop_after_us_) >= 0) stop_delayed_ = false;
+    if (stop_pending_ && !stop_delayed_) try_stop(fx);
     if (silent >= cfg_.land_ms) {
         const bool due = !land_done_ || elapsed_ms(now_us, land_sent_us_) >= cfg_.land_repeat_ms;
         if (due && fx.inject("land")) { // ring full: retried on the next tick
@@ -242,6 +307,8 @@ uint8_t LinkCore::flags() const
     if (land_done_) f |= SFA_TF_LINK_LAND;
     if (vel_active_) f |= SFA_TF_VEL_ACTIVE;
     if (bench_active_) f |= SFA_TF_BENCH;
+    if (stick_active_) f |= SFA_TF_STICK_ACTIVE;
+    if (stick_inhibit_) f |= SFA_TF_STICK_INHIBIT;
     return f;
 }
 

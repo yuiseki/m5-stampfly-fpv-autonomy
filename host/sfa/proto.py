@@ -5,13 +5,13 @@ from dataclasses import dataclass, field
 
 MAGIC = b"SA"
 VERSION = 1
-T_VEL, T_ACTION, T_TEXT, T_PING, T_BENCH = 0x01, 0x02, 0x03, 0x04, 0x05
+T_VEL, T_ACTION, T_TEXT, T_PING, T_BENCH, T_STICK = 0x01, 0x02, 0x03, 0x04, 0x05, 0x06
 T_TELEM, T_ACK, T_PONG, T_BRIDGE = 0x81, 0x82, 0x84, 0x41
 ACT_TAKEOFF, ACT_LAND, ACT_HOVER, ACT_EMERGENCY = 1, 2, 3, 4
 BENCH_ALL = 0xFF  # bench motor: 1..4 = M1..M4, 0 = stop
 ACK_RESULTS = {0: "ok", 1: "rejected_state", 2: "bad_arg", 3: "busy"}
 TF_ARMED, TF_FLYING, TF_LINK_HOVER, TF_LINK_LAND, TF_VEL_ACTIVE = 0x01, 0x02, 0x04, 0x08, 0x10
-TF_BENCH = 0x20
+TF_BENCH, TF_STICK_ACTIVE, TF_STICK_INHIBIT = 0x20, 0x40, 0x80
 TEXT_MAX = 64
 FLIGHT_STATES = ["INIT", "IDLE_GROUND", "IDLE_HELD", "ARMED_GROUND", "TAKEOFF", "FLYING", "LANDING", "FLIP"]
 FLIGHT_MODES = ["ACRO", "STABILIZE", "ALT_HOLD", "POS_HOLD"]
@@ -40,6 +40,11 @@ def _hdr(t: int) -> bytes:
 def vel(seq, vx, vy, vz, yaw_rate) -> bytes:
     """Body frame: forward, right, up [m/s]; yaw rate clockwise [rad/s]."""
     return _seal(_hdr(T_VEL) + struct.pack("<H4f", seq & 0xFFFF, vx, vy, vz, yaw_rate))
+
+
+def stick(seq, throttle, roll, pitch, yaw) -> bytes:
+    """Angle-mode sticks: throttle [0, 1] (direct thrust), roll right / pitch nose up / yaw clockwise in [-1, 1]."""
+    return _seal(_hdr(T_STICK) + struct.pack("<H4f", seq & 0xFFFF, throttle, roll, pitch, yaw))
 
 
 def action(seq, act) -> bytes:
@@ -105,6 +110,7 @@ def parse(f: bytes):
                 accel_z_avg=az_avg, accel_z_std=az_std, accel_z_min=az_min, accel_z_max=az_max, accel_n=an,
                 accel_bias_z=abz, accel_xy_avg=axy_avg, accel_xy_std=axy_std,
                 armed=bool(flags & TF_ARMED), flying=bool(flags & TF_FLYING),
+                stick_active=bool(flags & TF_STICK_ACTIVE), stick_inhibit=bool(flags & TF_STICK_INHIBIT),
                 state_name=FLIGHT_STATES[state] if state < len(FLIGHT_STATES) else str(state),
                 mode_name=FLIGHT_MODES[mode] if mode < len(FLIGHT_MODES) else str(mode)))
         if t == T_ACK and len(body) == 8:
@@ -121,6 +127,9 @@ def parse(f: bytes):
         if t == T_VEL and len(body) == 20:
             seq, *v = struct.unpack("<H4fH", body)[:5]
             return Frame("vel", seq, f, dict(vx=v[0], vy=v[1], vz=v[2], yaw_rate=v[3]))
+        if t == T_STICK and len(body) == 20:
+            seq, *v = struct.unpack("<H4fH", body)[:5]
+            return Frame("stick", seq, f, dict(throttle=v[0], roll=v[1], pitch=v[2], yaw=v[3]))
         if t == T_ACTION and len(body) == 5:
             seq, act, _ = struct.unpack("<HBH", body)
             return Frame("action", seq, f, dict(action=act))
