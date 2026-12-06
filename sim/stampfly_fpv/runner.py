@@ -13,7 +13,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from .deploy import policy_image
+from .deploy import pitch_floor, policy_image
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "host"))
@@ -83,9 +83,11 @@ class PolicyPhase:
     checked and nothing ends the phase but the duration.
     """
 
-    def __init__(self, pilot, frames, hover_thr, duration, max_distance, max_frame_age=0.15, send=True):
+    def __init__(self, pilot, frames, hover_thr, duration, max_distance, max_frame_age=0.15, send=True,
+                 speed_limit=None):
         self.pilot, self.frames = pilot, frames
         self.duration, self.max_distance, self.max_frame_age, self.send = duration, max_distance, max_frame_age, send
+        self.speed_limit = speed_limit          # (soft, hard, brake) for deploy.pitch_floor, or None
         pilot.reset(hover_thr)
         self.t0 = self.p0 = None
         self.frame_id = -1
@@ -114,4 +116,7 @@ class PolicyPhase:
                 return "end", "stick mode ended by the vehicle (height or speed limit)", info
             if moved >= self.max_distance:
                 return "end", f"moved {moved:.2f} m", info
-        return "sticks", tuple(float(x) for x in self.pilot.act(now)), info
+        floor = None
+        if self.speed_limit is not None:
+            floor = pitch_floor(float(np.hypot(telem.vel[0], telem.vel[1])), *self.speed_limit)
+        return "sticks", tuple(float(x) for x in self.pilot.act(now, pitch_floor=floor)), info

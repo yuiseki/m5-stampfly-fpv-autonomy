@@ -37,7 +37,7 @@ from sfa.link import Link  # noqa: E402
 from sfa.sticks import hover_throttle  # noqa: E402
 
 from stampfly_fpv import config  # noqa: E402
-from stampfly_fpv.deploy import StudentPilot  # noqa: E402
+from stampfly_fpv.deploy import SPEED_LIMIT, StudentPilot  # noqa: E402
 from stampfly_fpv.runner import ForwardedFrames, PolicyPhase  # noqa: E402
 
 STEP = 0.02
@@ -58,6 +58,10 @@ def parse_args(argv=None):
     ap.add_argument("--duration", type=float, default=1.5, help="[s] the longest the policy has the sticks")
     ap.add_argument("--max-distance", type=float, default=2.5,
                     help="[m] hand back when the vehicle's estimate has moved this far")
+    ap.add_argument("--speed-limit", type=float, nargs=3, metavar=("SOFT", "HARD", "BRAKE"), default=list(SPEED_LIMIT),
+                    help="[m/s, m/s, stick] hold the forward stick back from SOFT, nose-up BRAKE at HARD (estimated "
+                         "speed), so the vehicle's own 2 m/s guard does not end stick mode before the gate")
+    ap.add_argument("--no-speed-limit", dest="speed_limit", action="store_const", const=None)
     ap.add_argument("--max-frame-age", type=float, default=0.15, help="[s] hand back when the newest frame is older")
     ap.add_argument("--max-alt", type=float, default=1.5, help="[m] hand back and land if the ToF reads above this")
     ap.add_argument("--min-alt", type=float, default=0.25, help="[m] hand back and land if a valid ToF reads below")
@@ -225,7 +229,8 @@ def fly(a, link, pilot, frames, log, interrupts):
         else:
             hover = sum(thr) / len(thr)
             print(f"POLICY: at most {a.duration:g} s or {a.max_distance:g} m, hover throttle {hover:.3f}", flush=True)
-            phase = PolicyPhase(pilot, frames, hover, a.duration, a.max_distance, a.max_frame_age)
+            phase = PolicyPhase(pilot, frames, hover, a.duration, a.max_distance, a.max_frame_age,
+                                speed_limit=a.speed_limit)
             why, n = run_phase(phase, link, log, guard, lambda: interrupts[0] > 0)
             print("hover:", link.hover(), f"(policy phase ended by: {why}; {n} steps, {phase.n_frames} frames)",
                   flush=True)

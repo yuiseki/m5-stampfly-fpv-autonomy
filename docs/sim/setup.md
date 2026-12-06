@@ -44,6 +44,7 @@ $LIM .venv/bin/python scripts/sils_policy.py    # 方策のスティック列を
 sils_app/build.sh
 $LIM .venv/bin/python scripts/sils_closed_loop.py --episodes 16                 # 生徒が SILS の機体でゲートをくぐる
 $LIM .venv/bin/python scripts/sils_closed_loop.py --episodes 16 --noise n2 --tag noise
+$LIM .venv/bin/python scripts/sils_closed_loop.py --episodes 16 --no-speed-limit --tag nominal   # 前進スティックの抑えなし
 ```
 
 実機で方策を走らせる道具は `scripts/fly_policy.py` です。映像は `host/tools/record.py --forward` から受け取ります。使い方は [sim と実機の差](sim2real-gaps.md) の最後にあります。

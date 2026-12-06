@@ -30,7 +30,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 
 from stampfly_fpv import config, course as C, render as Rn, vehicle as V  # noqa: E402
-from stampfly_fpv.deploy import StudentPilot  # noqa: E402
+from stampfly_fpv.deploy import SPEED_LIMIT, StudentPilot, pitch_floor  # noqa: E402
 from stampfly_fpv.env import Env, OUTCOMES  # noqa: E402
 from stampfly_fpv.sils_link import SilsVehicle, proto  # noqa: E402
 from stampfly_fpv.viz import EXPOSURE_SUBFRAMES, FrameRenderer  # noqa: E402
@@ -140,7 +140,10 @@ def run_episode(env, fr, pilot, key, args, log_path):
                 small, _, _ = Rn.true_pipeline(subs, float(dom.brightness), float(dom.contrast), float(dom.noise_std),
                                                pilot.size, fr.quality, rng)
                 pilot.on_frame(small, cap)
-            sticks = pilot.act(now)
+            floor = None
+            if args.speed_limit:           # the same governor as fly_policy.py, on the vehicle's own estimate
+                floor = pitch_floor(float(np.hypot(v.telem.vel[0], v.telem.vel[1])), *args.speed_limit)
+            sticks = pilot.act(now, pitch_floor=floor)
             frame = proto.stick(v.seq(), *[float(x) for x in sticks])
             for i in range(n_sub):
                 tr = v.step([frame] if i == delay_sub else [], SUB_MS)
@@ -213,6 +216,9 @@ def main():
                     help="SILS sensor noise level (n2: IMU noise and bias, vibration, ToF and baro noise)")
     ap.add_argument("--sils-seed", type=int, default=1)
     ap.add_argument("--tag", default="nominal")
+    ap.add_argument("--speed-limit", type=float, nargs=3, metavar=("SOFT", "HARD", "BRAKE"), default=list(SPEED_LIMIT),
+                    help="limit the forward stick by the vehicle's estimated speed (deploy.pitch_floor)")
+    ap.add_argument("--no-speed-limit", dest="speed_limit", action="store_const", const=None)
     ap.add_argument("--out", default="results/sils_closed_loop")
     args = ap.parse_args()
     out = Path(args.out)

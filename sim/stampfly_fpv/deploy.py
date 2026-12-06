@@ -26,6 +26,20 @@ def policy_image(bgr, size):
     return cv2.resize(rgb, tuple(size), interpolation=cv2.INTER_AREA).astype(np.float32) / 255.0
 
 
+# (soft, hard, brake) for pitch_floor(). On SILS (16 episodes, speed-limited student) the vehicle's 2 m/s guard ended
+# stick mode in 10 episodes without a limit, in 4 with (1.3, 1.7, 0.3) and in 1 with these (docs/sim/sils.md).
+SPEED_LIMIT = (1.1, 1.6, 0.5)
+
+
+def pitch_floor(est_speed, soft, hard, brake):
+    """The lowest pitch stick the pilot may send at this estimated ground speed [m/s]. Pitch -1 is full forward.
+    Below `soft` the policy is free (-1); from `soft` to `hard` the floor rises linearly to `brake` (a nose-up
+    stick), so the vehicle is slowed before its own speed guard (2 m/s) ends stick mode. Assumes the vehicle flies
+    nose first, as the student does towards a gate."""
+    g = min(max((est_speed - soft) / (hard - soft), 0.0), 1.0)
+    return -1.0 + g * (1.0 + brake)
+
+
 class StudentPilot:
     def __init__(self, checkpoint, cfg=None):
         cfg = cfg or config_mod.load()
@@ -67,8 +81,11 @@ class StudentPilot:
     def ages(self, t_now):
         return np.where(self.capture < 0, 1.0, t_now - self.capture).astype(np.float32)
 
-    def act(self, t_now):
+    def act(self, t_now, pitch_floor=None):
+        """pitch_floor: see pitch_floor(). The stick history keeps what was sent, not what the net asked for."""
         a = np.clip(np.asarray(self._apply(self.frames, self.ages(t_now), self._acts())), -1.0, 1.0)
         sticks = np.array([(a[0] + 1.0) * 0.5, a[1], a[2], a[3]], np.float32)   # env.action_to_sticks
+        if pitch_floor is not None:
+            sticks[2] = max(sticks[2], pitch_floor)
         self.act_hist = np.concatenate([sticks[None], self.act_hist[:-1]])
         return sticks

@@ -7,13 +7,13 @@ import numpy as np
 import pytest
 
 from stampfly_fpv import config
-from stampfly_fpv.deploy import StudentPilot, policy_image
+from stampfly_fpv.deploy import StudentPilot, pitch_floor, policy_image
 from stampfly_fpv.runner import ForwardedFrames, PolicyPhase, forward
 
 
 
-def telem(pos=(0.0, 0.0, -0.8), state="FLYING", inhibit=False):
-    return SimpleNamespace(pos=list(pos), state_name=state, stick_inhibit=inhibit)
+def telem(pos=(0.0, 0.0, -0.8), state="FLYING", inhibit=False, vel=(0.0, 0.0, 0.0)):
+    return SimpleNamespace(pos=list(pos), vel=list(vel), state_name=state, stick_inhibit=inhibit)
 
 
 class FakePilot:
@@ -35,8 +35,9 @@ class FakePilot:
         self.have = True
         return True
 
-    def act(self, now):
+    def act(self, now, pitch_floor=None):
         self.acts += 1
+        self.floor = pitch_floor
         return np.array([0.5, 0.0, -0.1, 0.0], np.float32)
 
 
@@ -260,3 +261,36 @@ def test_fly_policy_needs_a_charged_battery(tmp_path, capsys):
     assert fly_policy.fly(fast_args(tmp_path), link, FakePilot(), LiveFrames(), log, [0]) == 2
     log.close()
     assert link.calls == []
+
+
+def test_pitch_floor_rises_from_full_forward_to_a_brake_between_the_soft_and_hard_speed():
+    assert pitch_floor(0.0, 1.4, 1.8, 0.3) == -1.0
+    assert pitch_floor(1.4, 1.4, 1.8, 0.3) == -1.0
+    assert pitch_floor(1.6, 1.4, 1.8, 0.3) == pytest.approx(-0.35)
+    assert pitch_floor(1.8, 1.4, 1.8, 0.3) == pytest.approx(0.3)
+    assert pitch_floor(5.0, 1.4, 1.8, 0.3) == pytest.approx(0.3)
+
+
+def test_policy_phase_passes_a_pitch_floor_from_the_estimated_speed_only_when_a_limit_is_set():
+    for limit, want in ((None, None), ((1.4, 1.8, 0.3), 0.3)):
+        pilot, frames = FakePilot(), FakeFrames()
+        ph = PolicyPhase(pilot, frames, 0.5, duration=5.0, max_distance=2.0, speed_limit=limit)
+        frames.next = (10.0, 1, np.zeros((48, 64, 3), np.float32))
+        kind, _, _ = ph.step(10.01, telem(vel=(1.2, 1.6, 0.4)))      # 2.0 m/s over the ground
+        assert kind == "sticks" and pilot.floor == (want if want is None else pytest.approx(want))
+
+
+def test_pilot_clamps_the_pitch_stick_to_the_floor_and_remembers_what_it_sent():
+    ck = "checkpoints/student_slow/student.pkl"
+    if not __import__("os").path.exists(ck):
+        pytest.skip("no checkpoint")
+    pilot = StudentPilot(ck)
+    pilot.reset(0.6)
+    pilot.on_frame(np.zeros((48, 64, 3), np.float32), 0.0)
+    free = pilot.act(0.02)
+    pilot.reset(0.6)
+    pilot.on_frame(np.zeros((48, 64, 3), np.float32), 0.0)
+    held = pilot.act(0.02, pitch_floor=0.3)
+    assert free[2] < 0.3 and held[2] == pytest.approx(0.3)
+    assert np.allclose(held[[0, 1, 3]], free[[0, 1, 3]])
+    assert pilot.act_hist[0, 2] == pytest.approx(0.3)
