@@ -196,6 +196,9 @@ def main():
     ap.add_argument("--student", default="checkpoints/student_slow/student.pkl")
     ap.add_argument("--gates", type=int, default=3)
     ap.add_argument("--room", default="[9.0,7.0,2.4]")
+    ap.add_argument("--circuit", action="store_true", help="the gates in a closed loop, flown for --laps laps")
+    ap.add_argument("--laps", type=int, default=2)
+    ap.add_argument("--override", action="append", default=[], help="more config overrides, e.g. course.gate_spacing=[1.8,1.8]")
     ap.add_argument("--randomise", action="store_true")
     ap.add_argument("--episodes", type=int, default=5, help="episodes in the video")
     ap.add_argument("--only", default=None, help="keep only episodes with this outcome (e.g. success)")
@@ -203,8 +206,10 @@ def main():
     ap.add_argument("--max-tries", type=int, default=24)
     ap.add_argument("--out", default="results/replays/student_slow_3d.mp4")
     args = ap.parse_args()
-    env = Env(config.load(overrides=[f"course.num_gates={args.gates}", f"course.room={args.room}"]),
-              randomize=args.randomise)
+    ov = [f"course.num_gates={args.gates}", f"course.room={args.room}"]
+    if args.circuit:
+        ov += ["course.circuit=true", f"course.laps={args.laps}"]
+    env = Env(config.load(overrides=ov + args.override), randomize=args.randomise)
     pol = student_true_pipeline(env, args.student)
     scene = Scene(env)
     out = Path(args.out)
@@ -242,10 +247,15 @@ def main():
             top = cv2.resize(viz._top_view(meta, recs, i), (320, 264), interpolation=cv2.INTER_AREA)
             inset(img, top[..., ::-1], W - 334, H - 278, "top view")
             last = i == len(recs) - 1
-            put(img, f"student policy (FPV images only), JAX simulation, {n_gates} gates, fixed-seed episode {ei}",
+            kind = f"circuit of {n_gates} gates, {env.laps} laps" if env.circuit else f"{n_gates} gates"
+            put(img, f"student policy (FPV images only), JAX simulation, {kind}, fixed-seed episode {ei}",
                 (14, 28), 0.6, (120, 220, 255))
-            put(img, f"t {r['t']:5.2f} s   speed {np.linalg.norm(r['vel']):4.2f} m/s   "
-                     f"gate {min(r['gate'] + 1, n_gates)}/{n_gates}", (14, H - 44), 0.65)
+            if env.circuit:
+                done = min(r["gate"], n_gates * env.laps - 1)
+                where = f"lap {done // n_gates + 1}/{env.laps}  gate {done % n_gates + 1}/{n_gates}"
+            else:
+                where = f"gate {min(r['gate'] + 1, n_gates)}/{n_gates}"
+            put(img, f"t {r['t']:5.2f} s   speed {np.linalg.norm(r['vel']):4.2f} m/s   {where}", (14, H - 44), 0.65)
             put(img, f"sticks  thr {r['sticks'][0]:.2f}  roll {r['sticks'][1]:+.2f}  pitch {r['sticks'][2]:+.2f}  "
                      f"yaw {r['sticks'][3]:+.2f}" + (f"   outcome: {meta['outcome']}" if last else ""),
                 (14, H - 16), 0.65)

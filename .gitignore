@@ -6,7 +6,7 @@ build/
 firmware/*/managed_components/
 firmware/*/sdkconfig.old
 # python
-.venv/
+.venv*/
 __pycache__/
 *.pyc
 *.egg-info/

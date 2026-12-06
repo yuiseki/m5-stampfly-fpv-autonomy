@@ -47,6 +47,10 @@ course:
   start_height: [0.6, 1.1]      # [m]
   start_yaw_deg: 20             # [deg] +- start heading relative to the gate
   episode_time: 6.0             # [s] per gate
+  circuit: false                # true: num_gates gates in a closed loop, flown round and round (course.sample_circuit)
+  laps: 2                       # circuit: laps per episode
+  circuit_oval: 0.0             # circuit: the ring is squashed into an oval by up to this fraction (0 = a circle)
+  circuit_start: 0.55           # circuit: the start is this many gate spacings before gate 0, on the loop
 
 vehicle_radius: 0.06            # [m] collision sphere (motor tips about 0.04 m from the centre, plus guards)
 

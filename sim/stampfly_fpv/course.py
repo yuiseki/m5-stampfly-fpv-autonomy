@@ -46,6 +46,8 @@ def boxes_for(boxes, gate_z):
 
 def sample(key, cc, randomize=False, rc=None):
     """Sample a course. cc: cfg['course']; rc: cfg['randomize'] (gate jitter when randomize)."""
+    if cc.get("circuit", False):
+        return sample_circuit(key, cc, randomize, rc)
     k = jax.random.split(key, 8)
     n = cc["num_gates"]
     if cc.get("random_num_gates", False):        # 1..num_gates per episode (training on a mixture)
@@ -81,3 +83,47 @@ def sample(key, cc, randomize=False, rc=None):
     syaw = jnp.arctan2(xy[0, 1] - start_xy[1], xy[0, 0] - start_xy[0]) + \
         u(jax.random.fold_in(key, 99), -1.0, 1.0) * jnp.radians(cc["start_yaw_deg"])
     return Course(pos, yaws, jnp.asarray(n), jnp.concatenate([start_xy, sh[None]]), syaw)
+
+
+def sample_circuit(key, cc, randomize=False, rc=None):
+    """A closed loop of cc['num_gates'] gates, flown round and round (cc['laps'] laps): the gates sit on a ring
+    whose radius gives the sampled gate spacing, the ring is squashed into an oval by up to cc['circuit_oval'],
+    and each gate faces along the loop (from the gate before it to the gate after it). The direction (left or
+    right turns) is random. The arrays hold exactly num_gates gates, so the count is not limited by MAX_GATES."""
+    k = jax.random.split(key, 10)
+    n = int(cc["num_gates"])
+    room = jnp.asarray(cc["room"], jnp.float32)
+    u = lambda kk, lo, hi, shape=(): jax.random.uniform(kk, shape, minval=lo, maxval=hi)  # noqa: E731
+    jit_xy = rc["gate_offset"] if randomize else 0.0
+    jit_yaw = jnp.radians(rc["gate_yaw_deg"]) if randomize else 0.0
+    spacing = u(k[0], cc["gate_spacing"][0], cc["gate_spacing"][1])
+    radius = spacing / (2 * jnp.sin(jnp.pi / n))
+    sign = jnp.where(jax.random.bernoulli(k[1]), 1.0, -1.0)
+    oval = u(k[2], 0.0, cc.get("circuit_oval", 0.0))
+    lim = room[:2] / 2 - 0.6
+    radius = jnp.minimum(radius, (jnp.min(lim) - jit_xy) / (1 + oval))    # a smaller loop rather than a clipped one
+    phase = u(k[3], 0.0, 2 * jnp.pi)
+    th0 = u(k[4], 0.0, 2 * jnp.pi)
+
+    def on_loop(th):          # an ellipse of the same mean radius, turned by `phase`
+        e = jnp.stack([(1 + oval) * jnp.cos(th), (1 - oval) * jnp.sin(th)], -1) * radius
+        c, s = jnp.cos(phase), jnp.sin(phase)
+        return e @ jnp.array([[c, s], [-s, c]])
+    th = th0 + sign * 2 * jnp.pi * jnp.arange(n) / n
+    xy = on_loop(th)
+    along = jnp.roll(xy, -1, 0) - jnp.roll(xy, 1, 0)
+    yaws = jnp.arctan2(along[:, 1], along[:, 0]) + u(k[5], -jit_yaw, jit_yaw, (n,))
+    # the start: on the loop between the last gate and gate 0, a little more than half a spacing before gate 0
+    back = cc.get("circuit_start", 0.55)
+    start_xy = on_loop(th0 - sign * back * 2 * jnp.pi / n)
+    out = start_xy / (jnp.linalg.norm(start_xy) + 1e-6)
+    start_xy = start_xy + out * u(k[6], -cc["start_lateral"], cc["start_lateral"]) * 0.5
+    xy = xy + u(k[7], -jit_xy, jit_xy, (n, 2))
+    xy = jnp.clip(xy, -lim, lim)
+    start_xy = jnp.clip(start_xy, -lim, lim)
+    gz = -jnp.full((n,), cc["gate_height"]) + (u(k[8], -0.15, 0.15, (n,)) if randomize else 0.0)
+    sh = -u(k[9], cc["start_height"][0], cc["start_height"][1])
+    syaw = jnp.arctan2(xy[0, 1] - start_xy[1], xy[0, 0] - start_xy[0]) + \
+        u(jax.random.fold_in(key, 99), -1.0, 1.0) * jnp.radians(cc["start_yaw_deg"])
+    return Course(jnp.concatenate([xy, gz[:, None]], 1), yaws, jnp.asarray(n),
+                  jnp.concatenate([start_xy, sh[None]]), syaw)

@@ -129,3 +129,87 @@ def test_reset_is_trimmed_for_the_com_offset():
     from stampfly_fpv import vehicle as V
     eul = np.degrees(np.asarray(V.quat_to_euler(s.body.quat)))
     assert np.abs(eul[:2]).max() < 2.0
+
+
+# ------------------------------------------------------------------------------------------ circuit
+CIRCUIT = ["course.circuit=true", "course.num_gates=12", "course.laps=2", "course.room=[11.0,11.0,2.4]"]
+
+
+def test_open_course_sampling_is_unchanged_by_the_circuit_mode():
+    cfg = config.load(overrides=["course.num_gates=3", "course.room=[9.0,7.0,2.4]"])
+    c = C.sample(jax.random.PRNGKey(5), cfg["course"], True, cfg["randomize"])
+    assert c.pos.shape == (4, 3)
+    assert np.allclose(np.asarray(c.pos[:3]), [[-0.65532, 1.31437, -0.83961], [1.99411, 0.54936, -0.98632],
+                                               [3.24109, -1.31437, -0.83072]], atol=1e-4)
+    assert np.allclose(np.asarray(c.yaw[:3]), [0.08432, -0.42415, -0.75498], atol=1e-4)
+    assert float(c.start_yaw) == pytest.approx(0.43265, abs=1e-4)
+
+
+@pytest.mark.parametrize("randomize", [False, True])
+def test_circuit_is_a_closed_loop_of_gates_inside_the_room(randomize):
+    cfg = config.load(overrides=CIRCUIT)
+    cc = cfg["course"]
+    for seed in range(16):
+        c = C.sample(jax.random.PRNGKey(seed), cc, randomize, cfg["randomize"])
+        pos, yaw, n = np.asarray(c.pos), np.asarray(c.yaw), int(c.num)
+        assert n == 12 and pos.shape == (12, 3)
+        assert np.all(np.abs(pos[:, :2]) <= np.asarray(cc["room"][:2]) / 2 - 0.5)
+        turns = []
+        for i in range(n):
+            j = (i + 1) % n
+            d = pos[j, :2] - pos[i, :2]
+            assert 1.2 <= np.linalg.norm(d) <= 3.2                      # spacing (config 1.8..2.6, plus jitter)
+            # the next gate is ahead of this one: half the 30 deg turn, plus the jitter (yaw 15 deg, 0.3 m) if any
+            bearing = np.arctan2(d[1], d[0])
+            assert abs(np.angle(np.exp(1j * (bearing - yaw[i])))) < np.radians(48 if randomize else 16)
+            turns.append(np.angle(np.exp(1j * (yaw[j] - yaw[i]))))
+        assert abs(abs(sum(turns)) - 2 * np.pi) < 1e-3                  # once around, in one direction
+        # the start is before gate 0, facing it, clear of the gate behind
+        s = np.asarray(c.start_pos)
+        to0 = pos[0, :2] - s[:2]
+        assert 0.8 <= np.linalg.norm(to0) <= 2.9
+        assert np.linalg.norm(pos[n - 1, :2] - s[:2]) > 0.5
+        assert abs(np.angle(np.exp(1j * (np.arctan2(to0[1], to0[0]) - float(c.start_yaw))))) < np.radians(21)
+
+
+def test_circuits_run_in_both_directions():
+    cfg = config.load(overrides=CIRCUIT)
+    signs = set()
+    for seed in range(16):
+        c = C.sample(jax.random.PRNGKey(seed), cfg["course"], False, cfg["randomize"])
+        signs.add(np.sign(np.angle(np.exp(1j * float(c.yaw[1] - c.yaw[0])))))
+    assert signs == {-1.0, 1.0}
+
+
+def _through(env, s, g):
+    """Put the vehicle just before gate g, moving through its centre, and step once."""
+    crs = s.course
+    Rg = C.gate_rot(crs.yaw[g])
+    s = s.replace(body=s.body.replace(pos=crs.pos[g] + Rg @ jnp.array([-0.08, 0.0, 0.0]),
+                                      vel=Rg @ jnp.array([8.0, 0.0, 0.0])))
+    return env.step(s, env.sticks_to_action(s.prev_action))
+
+
+def test_circuit_wraps_to_the_first_gate_and_succeeds_after_the_laps():
+    env = Env(config.load(overrides=["course.circuit=true", "course.num_gates=6", "course.laps=2",
+                                     "course.room=[8.0,8.0,2.4]", "course.gate_turn_deg=60"]))
+    assert env.max_steps == int(round(6.0 * 6 * 2 / 0.02))
+    s = env.reset(jax.random.PRNGKey(0))
+    step = jax.jit(lambda s, g: _through(env, s, g))
+    for k in range(12):
+        assert int(env.gate_index(s)) == k % 6
+        s, r, d, info = step(s, k % 6)
+        assert bool(info["passed"]) and int(s.gate) == k + 1
+        assert bool(d) == (k == 11)
+    assert int(s.outcome) == 1
+
+
+def test_circuit_teacher_observation_looks_from_the_last_gate_to_the_first():
+    env = Env(config.load(overrides=CIRCUIT))
+    s = env.reset(jax.random.PRNGKey(1))
+    crs = s.course
+    o_last = env.privileged_obs(s.replace(gate=jnp.asarray(11)))
+    nxt = C.gate_rot(crs.yaw[11]).T @ (crs.pos[0] - crs.pos[11])
+    assert np.allclose(np.asarray(o_last[15:18]), np.asarray(nxt) * 0.5, atol=1e-5)
+    assert float(o_last[20]) == 0.0                                     # not the last pass of the episode
+    assert float(env.privileged_obs(s.replace(gate=jnp.asarray(23)))[20]) == 1.0

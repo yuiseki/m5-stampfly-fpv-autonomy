@@ -96,7 +96,9 @@ class Env:
         self.boxes = C.gate_boxes(self.cc)
         self.room = jnp.asarray(self.cc["room"], jnp.float32)
         self.half = self.cc["gate_inner"] / 2
-        self.max_steps = int(round(self.cc["episode_time"] * self.cc["num_gates"] / t["action_period"]))
+        self.circuit = bool(self.cc.get("circuit", False))     # gates in a closed loop, flown for `laps` laps
+        self.laps = int(self.cc.get("laps", 1)) if self.circuit else 1
+        self.max_steps = int(round(self.cc["episode_time"] * self.cc["num_gates"] * self.laps / t["action_period"]))
 
     # ------------------------------------------------------------------------------------------ domain
     def nominal_domain(self):
@@ -168,7 +170,7 @@ class Env:
             body=body, fw=fw, tick=jnp.asarray(0), stick_ring=jnp.tile(hover, (STICK_RING, 1)),
             duty_ring=jnp.full((DUTY_RING, 4), d_h), pose_ring=jnp.tile(pose, (POSE_RING, 1)),
             gate=jnp.asarray(0), prev_action=hover, act_hist=jnp.tile(hover, (self.H, 1)), prev_dist=d0,
-            done=jnp.asarray(False), outcome=jnp.asarray(0), gate_err=jnp.full(C.MAX_GATES, jnp.nan),
+            done=jnp.asarray(False), outcome=jnp.asarray(0), gate_err=jnp.full(crs.pos.shape[0], jnp.nan),
             pass_time=jnp.asarray(jnp.nan), vbat=v_h, vbat_fw=v_h, key=ks, domain=dom, course=crs)
 
     # ------------------------------------------------------------------------------------------ actions
@@ -214,9 +216,18 @@ class Env:
             bx = C.boxes_for(self.boxes, gp[2])
             q = jnp.clip(pl, bx[:, 0], bx[:, 1])
             return jnp.any(jnp.linalg.norm(pl - q, axis=1) < r)
-        used = jnp.arange(C.MAX_GATES) < crs.num
+        used = jnp.arange(crs.pos.shape[0]) < crs.num
         hits = jax.vmap(gate_hit)(crs.pos, crs.yaw) & used
         return wall | jnp.any(hits)
+
+    def _gate_index(self, gate, crs):
+        """Index of the gate that the pass counter `gate` aims at: on a circuit the counter runs on over the laps."""
+        if self.circuit:
+            return jnp.minimum(gate, crs.num * self.laps - 1) % crs.num
+        return jnp.minimum(gate, crs.num - 1)
+
+    def gate_index(self, s):
+        return self._gate_index(s.gate, s.course)
 
     def step(self, s, action):
         """One policy step. action in [-1, 1]^4. Returns (state, reward, done, info). Once done, the state is
@@ -229,7 +240,7 @@ class Env:
             return c, used
         s1, used_seq = jax.lax.scan(body, s, None, length=self.n_ctrl)
         crs = s1.course
-        g = jnp.minimum(s1.gate, crs.num - 1)
+        g = self._gate_index(s1.gate, crs)
         gp, gy = crs.pos[g], crs.yaw[g]
         Rg = C.gate_rot(gy)
         p0 = Rg.T @ (s0.body.pos - gp)
@@ -245,17 +256,17 @@ class Env:
         err = jnp.sqrt(pc[1] ** 2 + pc[2] ** 2)
         gate_err = jnp.where(passed, s1.gate_err.at[g].set(err), s1.gate_err)
         gate = s1.gate + passed.astype(jnp.int32)
-        success = gate >= crs.num
+        success = gate >= crs.num * self.laps
         t_now = s1.tick * self.ctrl_dt
         pass_time = jnp.where(success & ~s0.done, t_now, s1.pass_time)
         collided = self._collides(s1.body.pos, crs)
         e = V.quat_to_euler(s1.body.quat)
         flipped = (jnp.abs(e[0]) > 1.4) | (jnp.abs(e[1]) > 1.4)
-        timeout = t_now >= self.cc["episode_time"] * crs.num - 1e-6
+        timeout = t_now >= self.cc["episode_time"] * crs.num * self.laps - 1e-6
         outcome = jnp.select([success, collided, missed, flipped, timeout], [1, 2, 3, 4, 5], 0)
         done = outcome > 0
         # reward
-        gn = jnp.minimum(gate, crs.num - 1)
+        gn = self._gate_index(gate, crs)
         dist = jnp.linalg.norm(crs.pos[gn] - s1.body.pos)
         prev_d = jnp.where(passed, jnp.linalg.norm(crs.pos[gn] - s0.body.pos), s0.prev_dist)
         rw = self.rw
@@ -336,8 +347,8 @@ class Env:
         """Teacher observation: true state relative to the current gate (no delay), the next gate, the previous
         sticks, and the domain parameters a teacher may use (it is privileged)."""
         crs = s.course
-        g = jnp.minimum(s.gate, crs.num - 1)
-        g2 = jnp.minimum(g + 1, crs.num - 1)
+        g = self._gate_index(s.gate, crs)
+        g2 = self._gate_index(jnp.minimum(s.gate + 1, crs.num * self.laps - 1), crs)
         Rg = C.gate_rot(crs.yaw[g])
         rel = Rg.T @ (s.body.pos - crs.pos[g])
         vel = Rg.T @ s.body.vel
@@ -345,7 +356,7 @@ class Env:
         rot = (Rg.T @ Rb)[:, :2].reshape(-1)       # first two columns of the relative rotation
         nxt = Rg.T @ (crs.pos[g2] - crs.pos[g])
         dyaw = crs.yaw[g2] - crs.yaw[g]
-        last = (g2 == g).astype(jnp.float32)
+        last = (s.gate >= crs.num * self.laps - 1).astype(jnp.float32)
         dom = s.domain
         priv = jnp.array([dom.hover_thr - 0.55, dom.control_delay_ticks * self.ctrl_dt * 10,
                           (dom.vp.mass - 0.04) * 50, dom.vp.eta - 1.0])

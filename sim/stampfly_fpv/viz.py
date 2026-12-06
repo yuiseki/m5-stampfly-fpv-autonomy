@@ -84,7 +84,7 @@ def record_episode(env, policy, key, frames=True, max_steps=None):
                 start=dict(pos=np.asarray(env.reset(key).body.pos)), control_delay=float(s.domain.control_delay_ticks)
                 * env.ctrl_dt, cam_latency=float(s.domain.cam_latency), fps=env.fps, ctrl_dt=env.ctrl_dt,
                 n_ctrl=env.n_ctrl, room=np.asarray(env.room), boxes=np.asarray(env.boxes), half=env.half,
-                frame_drop=float(s.domain.frame_drop))
+                frame_drop=float(s.domain.frame_drop), circuit=env.circuit, laps=env.laps)
     return recs, meta
 
 
@@ -108,11 +108,16 @@ def _top_view(meta, recs, i, size=(400, 330)):
         n = np.array([np.cos(yaw), np.sin(yaw)])
         v = np.array([-n[1], n[0]])
         o = meta["half"] + 0.06
-        col = (60, 140, 255) if g >= recs[i]["gate"] else (90, 200, 90)
+        if meta.get("circuit"):      # the gate aimed at now, the others
+            col = (60, 140, 255) if g == recs[i]["gate"] % int(crs.num) else (120, 120, 120)
+        else:
+            col = (60, 140, 255) if g >= recs[i]["gate"] else (90, 200, 90)
         cv2.line(img, to_px(c[:2] - v * o), to_px(c[:2] + v * o), col, 3)
         cv2.arrowedLine(img, to_px(c[:2]), to_px(c[:2] + n * 0.35), col, 1, tipLength=0.3)
         _put(img, str(g + 1), to_px(c[:2] + v * (o + 0.15)), 0.45, col)
     pts = np.array([to_px(r["pos"]) for r in recs[: i + 1]], np.int32)
+    if meta.get("circuit"):
+        pts = pts[-400:]             # the last 8 s: laps would paint over each other
     if len(pts) > 1:
         cv2.polylines(img, [pts], False, (230, 200, 60), 1, cv2.LINE_AA)
     p = recs[i]["pos"]

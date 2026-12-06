@@ -19,11 +19,16 @@ from stampfly_fpv import config, evaluate as E, policies as P, ppo, viz
 from stampfly_fpv.env import Env
 from stampfly_fpv.student import ObsBuilder, StudentNet
 
+CIRCUIT12 = ["course.circuit=true", "course.num_gates=12", "course.laps=2", "course.room=[11.0,11.0,2.4]",
+             "course.episode_time=3.0"]
 CONDITIONS = {
     "1gate_nominal": (["course.num_gates=1"], False, 101),
     "1gate_randomised": (["course.num_gates=1"], True, 102),
     "3gates_nominal": (["course.num_gates=3", "course.room=[9.0,7.0,2.4]"], False, 103),
     "3gates_randomised": (["course.num_gates=3", "course.room=[9.0,7.0,2.4]"], True, 104),
+    # 12 gates in a closed loop (30 deg between gates), 2 laps = 24 passes; 3 s per gate before the timeout
+    "circuit12_nominal": (CIRCUIT12, False, 105),
+    "circuit12_randomised": (CIRCUIT12, True, 106),
 }
 
 

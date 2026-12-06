@@ -1,0 +1,33 @@
+{
+ "ppo": {
+  "num_envs": 1024,
+  "num_steps": 64,
+  "epochs": 4,
+  "minibatches": 8,
+  "gamma": 0.99,
+  "lam": 0.95,
+  "clip": 0.2,
+  "lr": 0.0003,
+  "ent": 0.0,
+  "vf": 0.5,
+  "max_grad_norm": 0.5,
+  "updates_per_call": 10
+ },
+ "overrides": [
+  "course.num_gates=3",
+  "course.room=[9.0,7.0,2.4]",
+  "course.random_num_gates=true",
+  "reward.speed=0.5",
+  "reward.speed_limit=1.2",
+  "course.circuit=true",
+  "course.num_gates=12",
+  "course.laps=2",
+  "course.room=[11.0,11.0,2.4]",
+  "course.episode_time=3.0",
+  "course.circuit_oval=0.3"
+ ],
+ "init": "checkpoints/teacher_slow/teacher.pkl",
+ "randomize": true,
+ "seed": 0,
+ "steps": 30146560
+}

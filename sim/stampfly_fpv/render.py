@@ -100,7 +100,7 @@ def render_rays(xy, pos, quat, dom, crs, boxes, room, light=1.0):
     shade = jnp.where(floor, 1.0, jnp.where(ceil, 0.75, 0.85))
     col = col * shade[:, None]
     # gates
-    used = jnp.arange(C.MAX_GATES) < crs.num
+    used = jnp.arange(crs.pos.shape[0]) < crs.num
 
     def per_gate(gp, gy):
         Rg = C.gate_rot(gy)

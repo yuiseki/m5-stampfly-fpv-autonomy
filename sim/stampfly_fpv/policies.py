@@ -21,7 +21,7 @@ def random_policy(env, s, key, std=0.3):
 
 def scripted_policy(env, s, key=None, speed=1.2):
     crs = s.course
-    g = jnp.minimum(s.gate, crs.num - 1)
+    g = env.gate_index(s)
     gp, gy = crs.pos[g], crs.yaw[g]
     Rg = C.gate_rot(gy)
     n = Rg[:, 0]
