@@ -1,0 +1,260 @@
+{
+ "summary": {
+  "tag": "nominal",
+  "episodes": 16,
+  "success": 4,
+  "outcomes": {
+   "collision": 12,
+   "success": 4
+  },
+  "gate_err_mean": 0.26808547443219705,
+  "pass_time_mean": 1.355,
+  "held_after_gate": 4,
+  "guard_tripped": 16,
+  "pass_speed_mean": 3.0578698855784134,
+  "pass_speed_max": 3.289052704682307,
+  "beyond_gate_max": 2.244167450888323,
+  "stopped": 3,
+  "args": {
+   "student": "checkpoints/student/student.pkl",
+   "episodes": 16,
+   "seed": 101,
+   "control_delay": 0.01,
+   "thrust_eff": null,
+   "noise": "off",
+   "sils_seed": 1,
+   "tag": "nominal",
+   "out": "results/sils_closed_loop/student"
+  }
+ },
+ "episodes": [
+  {
+   "outcome": "collision",
+   "gate_err": null,
+   "pass_time": null,
+   "hover_thr": 0.5053851664775894,
+   "start_height": 1.060183,
+   "vbat": 3.8799,
+   "flags": 131,
+   "guard_tripped": true,
+   "mode_at_end": "POS_HOLD",
+   "episode": 0
+  },
+  {
+   "outcome": "success",
+   "gate_err": 0.3202509405198488,
+   "pass_time": 1.2400000000000002,
+   "hover_thr": 0.5080217406863258,
+   "start_height": 0.999093,
+   "vbat": 3.8782,
+   "flags": 131,
+   "guard_tripped": true,
+   "mode_at_end": "POS_HOLD",
+   "pass_speed": 3.046765216579381,
+   "after_hover": {
+    "state": "FLYING",
+    "mode": "POS_HOLD",
+    "alt_min": 1.127386,
+    "alt_max": 1.134056,
+    "stop_time": 1.3,
+    "beyond_gate": 1.954113968439895
+   },
+   "episode": 1
+  },
+  {
+   "outcome": "collision",
+   "gate_err": null,
+   "pass_time": null,
+   "hover_thr": 0.5051338424285252,
+   "start_height": 0.875917,
+   "vbat": 3.8798,
+   "flags": 131,
+   "guard_tripped": true,
+   "mode_at_end": "POS_HOLD",
+   "episode": 2
+  },
+  {
+   "outcome": "success",
+   "gate_err": 0.3056471945466378,
+   "pass_time": 1.3200000000000003,
+   "hover_thr": 0.508252176500502,
+   "start_height": 0.713616,
+   "vbat": 3.8782,
+   "flags": 131,
+   "guard_tripped": true,
+   "mode_at_end": "POS_HOLD",
+   "pass_speed": 3.289052704682307,
+   "after_hover": {
+    "state": "FLYING",
+    "mode": "POS_HOLD",
+    "alt_min": 1.091648,
+    "alt_max": 1.216958,
+    "stop_time": null,
+    "beyond_gate": 2.244167450888323
+   },
+   "episode": 3
+  },
+  {
+   "outcome": "collision",
+   "gate_err": null,
+   "pass_time": null,
+   "hover_thr": 0.5072801418247677,
+   "start_height": 0.968143,
+   "vbat": 3.8781,
+   "flags": 131,
+   "guard_tripped": true,
+   "mode_at_end": "POS_HOLD",
+   "episode": 4
+  },
+  {
+   "outcome": "collision",
+   "gate_err": null,
+   "pass_time": null,
+   "hover_thr": 0.5030660402207148,
+   "start_height": 0.926393,
+   "vbat": 3.8797,
+   "flags": 131,
+   "guard_tripped": true,
+   "mode_at_end": "POS_HOLD",
+   "episode": 5
+  },
+  {
+   "outcome": "collision",
+   "gate_err": null,
+   "pass_time": null,
+   "hover_thr": 0.5082281395083381,
+   "start_height": 0.636752,
+   "vbat": 3.8782,
+   "flags": 131,
+   "guard_tripped": true,
+   "mode_at_end": "POS_HOLD",
+   "episode": 6
+  },
+  {
+   "outcome": "collision",
+   "gate_err": null,
+   "pass_time": null,
+   "hover_thr": 0.5103774546157746,
+   "start_height": 0.673629,
+   "vbat": 3.8782,
+   "flags": 131,
+   "guard_tripped": true,
+   "mode_at_end": "POS_HOLD",
+   "episode": 7
+  },
+  {
+   "outcome": "success",
+   "gate_err": 0.2051535837818922,
+   "pass_time": 1.3599999999999994,
+   "hover_thr": 0.5029936188033649,
+   "start_height": 0.757491,
+   "vbat": 3.8797,
+   "flags": 131,
+   "guard_tripped": true,
+   "mode_at_end": "POS_HOLD",
+   "pass_speed": 2.9127912912551768,
+   "after_hover": {
+    "state": "FLYING",
+    "mode": "POS_HOLD",
+    "alt_min": 0.941571,
+    "alt_max": 1.092515,
+    "stop_time": 1.1,
+    "beyond_gate": 1.6378615423187446
+   },
+   "episode": 8
+  },
+  {
+   "outcome": "collision",
+   "gate_err": null,
+   "pass_time": null,
+   "hover_thr": 0.5053979832501638,
+   "start_height": 1.064095,
+   "vbat": 3.8801,
+   "flags": 131,
+   "guard_tripped": true,
+   "mode_at_end": "POS_HOLD",
+   "episode": 9
+  },
+  {
+   "outcome": "collision",
+   "gate_err": null,
+   "pass_time": null,
+   "hover_thr": 0.5057601790343011,
+   "start_height": 0.957991,
+   "vbat": 3.8777,
+   "flags": 131,
+   "guard_tripped": true,
+   "mode_at_end": "POS_HOLD",
+   "episode": 10
+  },
+  {
+   "outcome": "collision",
+   "gate_err": null,
+   "pass_time": null,
+   "hover_thr": 0.5045965136516661,
+   "start_height": 1.104314,
+   "vbat": 3.8797,
+   "flags": 131,
+   "guard_tripped": true,
+   "mode_at_end": "POS_HOLD",
+   "episode": 11
+  },
+  {
+   "outcome": "collision",
+   "gate_err": null,
+   "pass_time": null,
+   "hover_thr": 0.5090250855400449,
+   "start_height": 0.664626,
+   "vbat": 3.8782,
+   "flags": 131,
+   "guard_tripped": true,
+   "mode_at_end": "POS_HOLD",
+   "episode": 12
+  },
+  {
+   "outcome": "collision",
+   "gate_err": null,
+   "pass_time": null,
+   "hover_thr": 0.5023542880302383,
+   "start_height": 0.757998,
+   "vbat": 3.8797,
+   "flags": 131,
+   "guard_tripped": true,
+   "mode_at_end": "POS_HOLD",
+   "episode": 13
+  },
+  {
+   "outcome": "collision",
+   "gate_err": null,
+   "pass_time": null,
+   "hover_thr": 0.506298705225899,
+   "start_height": 0.967446,
+   "vbat": 3.8781,
+   "flags": 131,
+   "guard_tripped": true,
+   "mode_at_end": "POS_HOLD",
+   "episode": 14
+  },
+  {
+   "outcome": "success",
+   "gate_err": 0.24129017888040935,
+   "pass_time": 1.5,
+   "hover_thr": 0.5069320932740257,
+   "start_height": 0.629364,
+   "vbat": 3.8782,
+   "flags": 131,
+   "guard_tripped": true,
+   "mode_at_end": "POS_HOLD",
+   "pass_speed": 2.9828703297967882,
+   "after_hover": {
+    "state": "FLYING",
+    "mode": "POS_HOLD",
+    "alt_min": 1.060376,
+    "alt_max": 1.145266,
+    "stop_time": 1.1,
+    "beyond_gate": 1.8152821007232944
+   },
+   "episode": 15
+  }
+ ]
+}

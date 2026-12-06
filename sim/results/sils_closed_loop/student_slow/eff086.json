@@ -1,0 +1,159 @@
+{
+ "summary": {
+  "tag": "eff086",
+  "episodes": 16,
+  "success": 0,
+  "outcomes": {
+   "no_takeoff": 16
+  },
+  "gate_err_mean": null,
+  "pass_time_mean": null,
+  "held_after_gate": 0,
+  "guard_tripped": 0,
+  "pass_speed_mean": null,
+  "pass_speed_max": null,
+  "beyond_gate_max": null,
+  "stopped": 0,
+  "args": {
+   "student": "checkpoints/student_slow/student.pkl",
+   "episodes": 16,
+   "seed": 101,
+   "control_delay": 0.01,
+   "thrust_eff": 0.86,
+   "noise": "off",
+   "sils_seed": 1,
+   "tag": "eff086",
+   "out": "results/sils_closed_loop/student_slow"
+  }
+ },
+ "episodes": [
+  {
+   "outcome": "no_takeoff",
+   "gate_err": null,
+   "pass_time": null,
+   "traj": [],
+   "sticks": [],
+   "episode": 0
+  },
+  {
+   "outcome": "no_takeoff",
+   "gate_err": null,
+   "pass_time": null,
+   "traj": [],
+   "sticks": [],
+   "episode": 1
+  },
+  {
+   "outcome": "no_takeoff",
+   "gate_err": null,
+   "pass_time": null,
+   "traj": [],
+   "sticks": [],
+   "episode": 2
+  },
+  {
+   "outcome": "no_takeoff",
+   "gate_err": null,
+   "pass_time": null,
+   "traj": [],
+   "sticks": [],
+   "episode": 3
+  },
+  {
+   "outcome": "no_takeoff",
+   "gate_err": null,
+   "pass_time": null,
+   "traj": [],
+   "sticks": [],
+   "episode": 4
+  },
+  {
+   "outcome": "no_takeoff",
+   "gate_err": null,
+   "pass_time": null,
+   "traj": [],
+   "sticks": [],
+   "episode": 5
+  },
+  {
+   "outcome": "no_takeoff",
+   "gate_err": null,
+   "pass_time": null,
+   "traj": [],
+   "sticks": [],
+   "episode": 6
+  },
+  {
+   "outcome": "no_takeoff",
+   "gate_err": null,
+   "pass_time": null,
+   "traj": [],
+   "sticks": [],
+   "episode": 7
+  },
+  {
+   "outcome": "no_takeoff",
+   "gate_err": null,
+   "pass_time": null,
+   "traj": [],
+   "sticks": [],
+   "episode": 8
+  },
+  {
+   "outcome": "no_takeoff",
+   "gate_err": null,
+   "pass_time": null,
+   "traj": [],
+   "sticks": [],
+   "episode": 9
+  },
+  {
+   "outcome": "no_takeoff",
+   "gate_err": null,
+   "pass_time": null,
+   "traj": [],
+   "sticks": [],
+   "episode": 10
+  },
+  {
+   "outcome": "no_takeoff",
+   "gate_err": null,
+   "pass_time": null,
+   "traj": [],
+   "sticks": [],
+   "episode": 11
+  },
+  {
+   "outcome": "no_takeoff",
+   "gate_err": null,
+   "pass_time": null,
+   "traj": [],
+   "sticks": [],
+   "episode": 12
+  },
+  {
+   "outcome": "no_takeoff",
+   "gate_err": null,
+   "pass_time": null,
+   "traj": [],
+   "sticks": [],
+   "episode": 13
+  },
+  {
+   "outcome": "no_takeoff",
+   "gate_err": null,
+   "pass_time": null,
+   "traj": [],
+   "sticks": [],
+   "episode": 14
+  },
+  {
+   "outcome": "no_takeoff",
+   "gate_err": null,
+   "pass_time": null,
+   "traj": [],
+   "sticks": [],
+   "episode": 15
+  }
+ ]
+}
