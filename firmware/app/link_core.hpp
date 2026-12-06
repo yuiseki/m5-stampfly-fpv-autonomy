@@ -17,6 +17,10 @@
 //   - the estimated height leaves [stick_floor_m, stick_ceiling_m] or the estimated horizontal speed exceeds
 //     stick_max_speed; STICK is then refused until a HOVER action,
 //   - the vehicle stops FLYING.
+// On the way out roll, pitch and yaw go neutral at once but the throttle stays at its last value for
+// stick_stop_delay_ms: until the stock StateTask has applied the switch the vehicle is still in STABILIZE, where a
+// zero throttle is zero thrust (in SILS the vehicle sank 0.1..0.2 m at every handback before this, 2026-12-06).
+// EMERGENCY and leaving FLYING drop the throttle at once.
 // The stock StateTask applies the mode switch on its edge only and remembers STABILIZE at boot, so the first STICK
 // frames only show it the switch at "position hold" (stick_prime_ms) before the sticks take over. The stock
 // failsafe raises COMM_LOST when command_setpoint stops being refreshed after it was seen once, so from the first
@@ -96,7 +100,7 @@ private:
     uint8_t handle_text(const SfaTextHead& t, Effects& fx);
     uint8_t handle_bench(const SfaBench& f, uint32_t now_us, const View& v, Effects& fx);
     void handle_stick(const SfaStick& f, uint32_t now_us, const View& v, Effects& fx);
-    void leave_stick(uint32_t now_us, Effects& fx, bool then_stop);
+    void leave_stick(uint32_t now_us, Effects& fx, bool then_stop, bool keep_throttle = true);
     void send_ack(uint8_t ref_type, uint16_t ref_seq, uint8_t result, Effects& fx);
     void send_pong(const SfaPing& f, uint32_t now_us, Effects& fx);
     void try_stop(Effects& fx);
@@ -122,6 +126,9 @@ private:
     bool stick_inhibit_ = false;
     uint32_t stick_first_us_ = 0; // when priming began
     uint32_t last_stick_us_ = 0;
+    float stick_thr_ = 0.0f;      // the last accepted throttle
+    bool thr_held_ = false;       // leaving stick mode: stick_thr_ stays published until thr_until_us_
+    uint32_t thr_until_us_ = 0;
     bool bench_active_ = false;
     uint32_t bench_start_us_ = 0;
     uint32_t bench_ms_ = 0;

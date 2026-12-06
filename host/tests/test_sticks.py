@@ -60,7 +60,8 @@ def test_too_low_or_sinking_adds_throttle_within_the_limit():
     assert h.step(telem(pos=(0, 0, -0.4)))[0] > 0.505       # 0.1 m low
     assert h.step(telem(vel=(0, 0, 0.2)))[0] > 0.505        # sinking
     assert h.step(telem(pos=(0, 0, -0.7)))[0] < 0.495       # 0.2 m high
-    assert h.step(telem(pos=(0, 0, 3.0)))[0] == 0.65        # clamped at hover + 0.15
+    assert h.step(telem(pos=(0, 0, 3.0)))[0] == 0.6         # clamped at hover + 0.10
+    assert h.step(telem(pos=(0, 0, -9.0)))[0] == 0.35       # and at hover - 0.15
 
 
 def test_a_lasting_height_error_keeps_adding_throttle():

@@ -587,10 +587,15 @@ void test_stick_stream_end_returns_to_position_hold()
     assert(core.flags() & SFA_TF_STICK_ACTIVE);
     core.tick(t + 80000, flying(), fx);                                 // 100 ms
     assert(!(core.flags() & SFA_TF_STICK_ACTIVE));
-    assert(fx.modes.back() == true && near(fx.sticks_out.back().thr, 0) && near(fx.sticks_out.back().roll, 0));
+    // roll, pitch and yaw go neutral at once; the throttle stays where it was until the stock StateTask has
+    // applied the switch (a zero throttle would still act in STABILIZE: the vehicle sank at every handback in SILS)
+    assert(fx.modes.back() == true && near(fx.sticks_out.back().thr, 0.6f) && near(fx.sticks_out.back().roll, 0));
     assert(fx.lines.empty());                                           // not yet: the mode switch comes first
     feed(core, fx, ping(2, 0), t + 150000, flying());
+    core.tick(t + 179000, flying(), fx);
+    assert(near(fx.sticks_out.back().thr, 0.6f));
     core.tick(t + 180000, flying(), fx);                                // stick_stop_delay_ms (100) later
+    assert(near(fx.sticks_out.back().thr, 0.0f));
     assert((fx.lines == std::vector<std::string>{"command", "stop"}));
     core.tick(t + 200000, flying(), fx);
     assert(fx.lines.size() == 2);
@@ -655,7 +660,7 @@ void test_stick_mode_ends_at_the_height_limits_and_stays_out_until_hover()
     uint32_t t = stream_sticks(core, fx, 1000000, 6, 0.6f, 0, 0, 0);
     feed(core, fx, stick(1, 0.9f, 0, 0, 0), t, flying(1.61f));          // above stick_ceiling_m (1.6)
     assert(!(core.flags() & SFA_TF_STICK_ACTIVE) && (core.flags() & SFA_TF_STICK_INHIBIT));
-    assert(fx.modes.back() == true && near(fx.sticks_out.back().thr, 0));
+    assert(fx.modes.back() == true && near(fx.sticks_out.back().thr, 0.6f));   // the last accepted throttle
     const size_t n = fx.sticks_out.size();
     feed(core, fx, stick(2, 0.6f, 0, 0, 0), t + 20000, flying(1.0f));   // back in range: still refused
     assert(!(core.flags() & SFA_TF_STICK_ACTIVE) && fx.sticks_out.size() == n);
@@ -680,6 +685,31 @@ void test_stick_mode_ends_above_the_speed_limit_and_stays_out_until_hover()
     assert(!(core.flags() & SFA_TF_STICK_ACTIVE));
     feed(core, fx, action(4, SFA_ACT_HOVER), t + 60000, flying());
     assert(!(core.flags() & SFA_TF_STICK_INHIBIT));
+}
+
+void test_hover_action_keeps_the_throttle_until_the_mode_switch_is_through()
+{
+    LinkCore core(cfg()); Fake fx;
+    uint32_t t = stream_sticks(core, fx, 1000000, 6, 0.55f, 0.3f, -0.2f, 0);
+    feed(core, fx, action(1, SFA_ACT_HOVER), t, flying());
+    const auto& s = fx.sticks_out.back();
+    assert(near(s.thr, 0.55f) && near(s.roll, 0) && near(s.pitch, 0) && fx.modes.back() == true);
+    core.tick(t + 50000, flying(), fx);
+    assert(near(fx.sticks_out.back().thr, 0.55f));
+    core.tick(t + 100000, flying(), fx);
+    assert(near(fx.sticks_out.back().thr, 0.0f));
+    feed(core, fx, stick(2, 0.7f, 0, 0, 0), t + 120000, flying());      // sticks again: the new throttle
+    assert((core.flags() & SFA_TF_STICK_ACTIVE) && near(fx.sticks_out.back().thr, 0.7f));
+}
+
+void test_emergency_and_leaving_flight_drop_the_throttle_at_once()
+{
+    LinkCore core(cfg()); Fake fx;
+    uint32_t t = stream_sticks(core, fx, 1000000, 6, 0.55f, 0, 0, 0);
+    feed(core, fx, action(1, SFA_ACT_EMERGENCY), t, flying());
+    assert(near(fx.sticks_out.back().thr, 0.0f));
+    core.tick(t + 20000, ground(), fx);
+    assert(near(fx.sticks_out.back().thr, 0.0f));
 }
 
 void test_link_silence_in_stick_mode_holds_then_lands()
@@ -760,6 +790,8 @@ int main()
     test_land_and_emergency_leave_stick_mode_first();
     test_stick_mode_ends_at_the_height_limits_and_stays_out_until_hover();
     test_stick_mode_ends_above_the_speed_limit_and_stays_out_until_hover();
+    test_hover_action_keeps_the_throttle_until_the_mode_switch_is_through();
+    test_emergency_and_leaving_flight_drop_the_throttle_at_once();
     test_link_silence_in_stick_mode_holds_then_lands();
     test_stick_mode_ends_when_the_vehicle_stops_flying();
     test_stick_updates_cmd_seq();

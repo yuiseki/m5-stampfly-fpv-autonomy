@@ -69,7 +69,7 @@ void LinkCore::on_frame(const uint8_t src_mac[6], const uint8_t* p, size_t n, ui
         std::memcpy(&f, p, sizeof f);
         last_cmd_seq_ = f.seq;
         last_cmd_us_ = now_us;
-        if (stick_active_) leave_stick(now_us, fx, f.action == SFA_ACT_HOVER);
+        if (stick_active_) leave_stick(now_us, fx, f.action == SFA_ACT_HOVER, f.action != SFA_ACT_EMERGENCY);
         if (f.action == SFA_ACT_HOVER) stick_inhibit_ = false;
         send_ack(SFA_T_ACTION, f.seq, handle_action(f.action, v, fx), fx);
         break;
@@ -130,7 +130,9 @@ void LinkCore::handle_stick(const SfaStick& f, uint32_t now_us, const View& v, E
         if (stick_active_) leave_stick(now_us, fx, true);
         return;
     }
-    fx.sticks(clampf(f.throttle, 0.0f, 1.0f), deadband(clampf(f.roll, -1.0f, 1.0f), cfg_.stick_deadband),
+    stick_thr_ = clampf(f.throttle, 0.0f, 1.0f);
+    thr_held_ = false;
+    fx.sticks(stick_thr_, deadband(clampf(f.roll, -1.0f, 1.0f), cfg_.stick_deadband),
               deadband(clampf(f.pitch, -1.0f, 1.0f), cfg_.stick_deadband),
               deadband(clampf(f.yaw, -1.0f, 1.0f), cfg_.stick_deadband));
     fx.pilot_mode(false);
@@ -140,10 +142,12 @@ void LinkCore::handle_stick(const SfaStick& f, uint32_t now_us, const View& v, E
     stop_pending_ = false;
 }
 
-void LinkCore::leave_stick(uint32_t now_us, Effects& fx, bool then_stop)
+void LinkCore::leave_stick(uint32_t now_us, Effects& fx, bool then_stop, bool keep_throttle)
 {
     stick_active_ = false;
-    fx.sticks(0.0f, 0.0f, 0.0f, 0.0f);
+    thr_held_ = keep_throttle; // see link_core.hpp: a zero throttle would still act until the switch is applied
+    thr_until_us_ = now_us + cfg_.stick_stop_delay_ms * 1000u;
+    fx.sticks(thr_held_ ? stick_thr_ : 0.0f, 0.0f, 0.0f, 0.0f);
     fx.pilot_mode(true);
     if (then_stop) { // hold position and heading here, once the stock StateTask has applied the switch
         stop_pending_ = true;
@@ -253,10 +257,11 @@ void LinkCore::tick(uint32_t now_us, const View& v, Effects& fx)
         vel_active_ = false;
         stream_ended = true;
     }
-    if (stick_active_ && v.state != kStateFlying) leave_stick(now_us, fx, false);
+    if (stick_active_ && v.state != kStateFlying) leave_stick(now_us, fx, false, false);
     if (stick_active_ && elapsed_ms(now_us, last_stick_us_) >= cfg_.stick_timeout_ms) leave_stick(now_us, fx, true);
     if (stick_used_ && !stick_active_) { // keep command_setpoint fresh (see link_core.hpp)
-        fx.sticks(0.0f, 0.0f, 0.0f, 0.0f);
+        if (thr_held_ && (v.state != kStateFlying || static_cast<int32_t>(now_us - thr_until_us_) >= 0)) thr_held_ = false;
+        fx.sticks(thr_held_ ? stick_thr_ : 0.0f, 0.0f, 0.0f, 0.0f);
         fx.pilot_mode(true);
     }
     if (!heard_) return;

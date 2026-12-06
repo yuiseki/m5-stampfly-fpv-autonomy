@@ -43,13 +43,15 @@ class StickHold:
     telemetry frame (dt, 50 Hz).
     """
 
-    def __init__(self, hover_thr, kp=2.0, kv=2.4, kz=4.0, kvz=4.0, kiz=1.5, max_tilt_deg=10.0, max_thr_delta=0.15,
-                 dt=0.02):
+    def __init__(self, hover_thr, kp=2.0, kv=2.4, kz=4.0, kvz=4.0, kiz=1.5, max_tilt_deg=10.0, max_thr_up=0.10,
+                 max_thr_down=0.15, dt=0.02):
         self.hover_thr = float(hover_thr)
         self.kp, self.kv, self.kz, self.kvz, self.kiz, self.dt = kp, kv, kz, kvz, kiz, dt
         self.iz = 0.0           # integral of the height error [m s]: absorbs the error of hover_thr
         self.max_tilt = math.radians(max_tilt_deg)
-        self.max_thr_delta = max_thr_delta
+        # the author's vehicle hovers at throttle 0.60..0.73 in the stock position hold and two of its motors
+        # reach full duty near 0.79, so the host adds less than it takes away
+        self.max_thr_up, self.max_thr_down = max_thr_up, max_thr_down
         self.target = None      # (x, y, z) in the telemetry's frame (NED)
 
     def step(self, telem):
@@ -71,5 +73,5 @@ class StickHold:
         az_up = self.kz * (z - tz) + self.kvz * vz + self.kiz * self.iz    # NED: z and vz positive down
         tilt_comp = 1.0 / max(math.cos(telem.att[0]) * math.cos(telem.att[1]), 0.8)
         thr = self.hover_thr * (1.0 + az_up / G) * tilt_comp
-        thr = max(self.hover_thr - self.max_thr_delta, min(self.hover_thr + self.max_thr_delta, thr))
+        thr = max(self.hover_thr - self.max_thr_down, min(self.hover_thr + self.max_thr_up, thr))
         return (max(0.0, min(1.0, thr)), undo_deadband(roll / MAX_TILT), undo_deadband(pitch / MAX_TILT), 0.0)
