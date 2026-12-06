@@ -90,6 +90,7 @@
 
 - 学習曲線: `results/plots/teacher_training.png`、`results/plots/student_training.png`
 - リプレイ動画 (`results/replays/`): 上段は左から、劣化前の FPV (VGA)、劣化後の FPV (VGA、JPEG q75) と右下に方策に入る 64×48、上から見た図。下段は左に、スティック (灰色が方策の送った値、色つきが遅延の後にファームウェアが使った値) と遅延の時間軸 (スティックの送信と反映、カメラの露光と到着)、右にエピソードの状態とドメインの値。
+  - `student_slow_3d.mp4`、`student_slow_3d_4gates.mp4`: 速度を抑えた生徒を、機体の後ろから追うカメラで見た動画 (`scripts/replay_3d.py`)。右に、方策が見ている FPV と上面図。3 ゲートは固定シードの先頭 6 エピソード (すべて成功)、4 ゲートは先頭 4 エピソード (成功 3、衝突 1) をそのまま並べています。生徒は 3 ゲートまでのコースでしか学習していません
   - `random_1gate_nominal.mp4`、`scripted_*.mp4`: ランダム方策と手書き方策
   - `teacher_*.mp4`: 教師
   - `student_*.mp4`: 生徒 (本来の劣化経路の画像で飛んだもの)。`student_1gate_randomised_collision.mp4` は固定シードの中で最初に衝突した回
