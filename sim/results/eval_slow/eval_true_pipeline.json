@@ -1,0 +1,60 @@
+{
+ "student_fpv_true_pipeline": {
+  "1gate_nominal": {
+   "success_rate": 1.0,
+   "collision_rate": 0.0,
+   "missed_gate_rate": 0.0,
+   "flip_rate": 0.0,
+   "timeout_rate": 0.0,
+   "episodes": 16,
+   "gates_passed_mean": 1.0,
+   "gate_err_mean": 0.08533681184053421,
+   "gate_err_p90": 0.1420881748199463,
+   "pass_time_mean": 2.118749924004078,
+   "stick_mag": 0.303036475233807,
+   "stick_change": 0.11005662230901982
+  },
+  "1gate_randomised": {
+   "success_rate": 0.75,
+   "collision_rate": 0.25,
+   "missed_gate_rate": 0.0,
+   "flip_rate": 0.0,
+   "timeout_rate": 0.0,
+   "episodes": 16,
+   "gates_passed_mean": 0.75,
+   "gate_err_mean": 0.10859770327806473,
+   "gate_err_p90": 0.18672633171081543,
+   "pass_time_mean": 2.3866666158040366,
+   "stick_mag": 0.28973071301023723,
+   "stick_change": 0.10659542665846378
+  },
+  "3gates_nominal": {
+   "success_rate": 1.0,
+   "collision_rate": 0.0,
+   "missed_gate_rate": 0.0,
+   "flip_rate": 0.0,
+   "timeout_rate": 0.0,
+   "episodes": 16,
+   "gates_passed_mean": 3.0,
+   "gate_err_mean": 0.07967671006917953,
+   "gate_err_p90": 0.12902167439460754,
+   "pass_time_mean": 4.802499890327454,
+   "stick_mag": 0.3012654221107736,
+   "stick_change": 0.10166221141036458
+  },
+  "3gates_randomised": {
+   "success_rate": 0.8125,
+   "collision_rate": 0.1875,
+   "missed_gate_rate": 0.0,
+   "flip_rate": 0.0,
+   "timeout_rate": 0.0,
+   "episodes": 16,
+   "gates_passed_mean": 2.75,
+   "gate_err_mean": 0.09108269214630127,
+   "gate_err_p90": 0.1683516651391983,
+   "pass_time_mean": 5.415384457661555,
+   "stick_mag": 0.3209870995314544,
+   "stick_change": 0.11290856456945342
+  }
+ }
+}
