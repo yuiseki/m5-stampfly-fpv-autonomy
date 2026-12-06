@@ -230,3 +230,90 @@ def test_watch_logs_without_takeoff(tmp_path, monkeypatch, capsys):
     assert not [c for c in calls if c in ("takeoff", "land", "set_velocity", "emergency")]
     header, rows = written[0], written[1:]
     assert len(rows) > 50 and all(len(r) == len(header) for r in rows)
+
+
+# ---------------------------------------------------------------- stick scenario
+class StickLink:
+    def __init__(self):
+        self.telem = SimpleNamespace(att=(0.0, 0.0, 0.0), pos=[0.0, 0.0, -0.5], vel=[0.0, 0.0, 0.0], thrust_n=0.336,
+                                     state_name="FLYING", tof_bottom_mm=500, stick_inhibit=False, stick_active=False)
+        self.sticks, self.calls = [], []
+
+    def set_sticks(self, *s):
+        self.sticks.append(s)
+        self.telem.stick_active = True
+
+    def hover(self):
+        self.calls.append("hover")
+        self.telem.stick_active = False
+        return "OK"
+
+    def stop_stream(self):
+        self.calls.append("stop_stream")
+
+
+def stick_wait(link, script):
+    """wait() that runs each phase for a fixed number of 20 ms steps; script(phase, step, link) may edit telem."""
+    phase = [0]
+
+    def wait(pred, timeout, emergency_at=2):
+        n = int(round(timeout / 0.02))
+        for i in range(n):
+            script(phase[0], i, link)
+            if pred(link.telem):
+                phase[0] += 1
+                return "ok"
+        phase[0] += 1
+        return "timeout"
+    return wait
+
+
+def stick_args(**kw):
+    return SimpleNamespace(**{**dict(stick_s=1.0, stick_tilt=10.0), **kw})
+
+
+def test_stick_hovers_on_sticks_then_gives_position_hold_back():
+    link, cmd = StickLink(), {"phase": "", "sticks": ""}
+    r = fly_hover.stick(stick_args(), link, stick_wait(link, lambda *_: None), lambda t: False, cmd)
+    assert r == "stick complete"
+    assert len(link.sticks) == 50                                # 1 s at 50 Hz
+    assert all(abs(s[0] - 0.5) < 1e-6 and s[1:] == (0.0, 0.0, 0.0) for s in link.sticks)   # 0.336 N / 0.672 N
+    assert link.calls == ["hover"] and cmd["phase"] == "" and cmd["sticks"] == ""
+
+
+def test_stick_reacts_to_the_telemetry_while_it_has_the_sticks():
+    link = StickLink()
+
+    def script(phase, i, link):
+        if phase == 1 and i >= 10:
+            link.telem.vel = [0.2, 0.0, 0.1]                     # drifting forward and sinking
+    fly_hover.stick(stick_args(), link, stick_wait(link, script), lambda t: False, {"phase": "", "sticks": ""})
+    thr, roll, pitch, yaw = link.sticks[-1]
+    assert thr > 0.5 and pitch > 0.05 and roll == 0.0
+
+
+def test_stick_ends_when_the_vehicle_refuses_stick_mode():
+    link = StickLink()
+
+    def script(phase, i, link):
+        if phase == 1 and i == 5:
+            link.telem.stick_inhibit = True
+    r = fly_hover.stick(stick_args(), link, stick_wait(link, script), lambda t: False, {"phase": "", "sticks": ""})
+    assert r.startswith("stick mode ended by the vehicle") and link.calls == ["hover"]
+
+
+def test_stick_ends_at_a_guard_and_hands_back_first():
+    link = StickLink()
+    n = [0]
+
+    def bad(t):
+        n[0] += 1
+        bad.reason = "drift 0.60 m"
+        return n[0] > 60                                         # 50 steps of averaging, then 10 of sticks
+    r = fly_hover.stick(stick_args(), link, stick_wait(link, lambda *_: None), bad, {"phase": "", "sticks": ""})
+    assert r == "early land: drift 0.60 m" and len(link.sticks) == 10 and link.calls == ["hover"]
+
+
+def test_stick_args():
+    a = fly_hover.parse_args(["--port", "x", "--scenario", "stick"])
+    assert a.stick_s == 2.0 and a.stick_tilt == 10.0

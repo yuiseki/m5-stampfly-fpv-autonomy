@@ -24,6 +24,7 @@ from sfa.flight import Row, summarize  # noqa: E402
 from sfa.heading import hold_rate  # noqa: E402
 from sfa.mission import Path, UTurn, plan_legs  # noqa: E402
 from sfa.link import Link  # noqa: E402
+from sfa.sticks import StickHold, hover_throttle  # noqa: E402
 from sfa.vizserver import Feed, VizServer  # noqa: E402
 
 ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
@@ -38,14 +39,17 @@ def parse_args(argv=None):
     ap.add_argument("--max-drift", type=float, default=0.5, help="[m] land if the estimate moves this far")
     ap.add_argument("--min-bat", type=float, default=3.4, help="[V] land below this")
     ap.add_argument("--i-have-approval", action="store_true")
-    ap.add_argument("--scenario", choices=["hover", "velfs", "uturn", "path"], default="hover",
-                    help="velfs: hold, VEL (--vx forward, --vy right), stop, then go silent (link failsafe must hover, then land)")
+    ap.add_argument("--scenario", choices=["hover", "velfs", "uturn", "path", "stick"], default="hover",
+                    help="stick: hold, then the host hovers the vehicle on Angle-mode sticks for --stick-s (STABILIZE; "
+                         "sfa.sticks.StickHold on the telemetry), then position hold again; velfs: hold, VEL (--vx forward, --vy right), stop, then go silent (link failsafe must hover, then land)")
     ap.add_argument("--distance", type=float, default=0.5,
                     help="[m] uturn: out this far along the start heading, turn 180 deg clockwise, come back")
     ap.add_argument("--pos-tol", type=float, default=0.08, help="[m] uturn, path: a point counts as reached within this")
     ap.add_argument("--plan", dest="plan_file",
                     help="path: flight plan JSON, e.g. plans/a_to_b_hover.json "
                          '{"legs": [{"go": 0.9}, {"turn": 88}], "end_hold": 3}; copied next to the flight CSV')
+    ap.add_argument("--stick-s", type=float, default=2.0, help="[s] stick: how long the host has the sticks")
+    ap.add_argument("--stick-tilt", type=float, default=10.0, help="[deg] stick: tilt limit of the host's hover")
     ap.add_argument("--vx", type=float, default=0.1, help="[m/s] forward speed for velfs")
     ap.add_argument("--vy", type=float, default=0.0, help="[m/s] rightward speed for velfs (body frame; negative = left)")
     ap.add_argument("--vel-s", type=float, default=2.0, help="[s] how long to stream VEL for velfs")
@@ -94,9 +98,11 @@ def main():
                 # the 50 Hz single IMU sample, then raw accel z over every sample since the last row and the ESKF's
                 # accel bias (the vz spikes that began with the XIAO, 2026-12-05)
                 "ax", "ay", "az", "az_avg", "az_std", "az_min", "az_max", "accel_n", "accel_bias_z",
-                "ax_avg", "ay_avg", "ax_std", "ay_std"])
+                "ax_avg", "ay_avg", "ax_std", "ay_std",
+                # stick scenario: the sticks sent (throttle, roll, pitch, yaw), "" otherwise
+                "stick_thr", "stick_roll", "stick_pitch", "stick_yaw"])
     cmd_yaw = [""]  # last VEL yaw rate sent [rad/s], "" while no VEL is streamed
-    cmd = {"phase": "", "vx": "", "vy": "", "vz": ""}  # uturn, path: mission phase and the body velocity sent
+    cmd = {"phase": "", "vx": "", "vy": "", "vz": "", "sticks": ""}  # mission phase, the body velocity or sticks sent
 
     feed = Feed(VizServer().start()) if a.viz else None
     out_lock = threading.Lock()
@@ -121,7 +127,8 @@ def main():
                     *[f"{v:.4f}" for v in f.gyro_avg], f.gyro_n,
                     *[f"{v:.3f}" for v in f.accel], f"{f.accel_z_avg:.3f}", f"{f.accel_z_std:.3f}",
                     f"{f.accel_z_min:.3f}", f"{f.accel_z_max:.3f}", f.accel_n, f"{f.accel_bias_z:.4f}",
-                    *[f"{v:.3f}" for v in f.accel_xy_avg + f.accel_xy_std]])
+                    *[f"{v:.3f}" for v in f.accel_xy_avg + f.accel_xy_std],
+                    *([f"{v:.4f}" for v in cmd["sticks"]] if cmd["sticks"] else [""] * 4)])
 
     interrupts = [0]
 
@@ -227,6 +234,8 @@ def main():
                     reason = path(a, link, wait, bad, cmd_yaw, cmd)
                 elif a.scenario == "velfs":
                     reason = velfs(a, link, wait, bad, marks, cmd_yaw)
+                elif a.scenario == "stick":
+                    reason = stick(a, link, wait, bad, cmd)
         link.mute(False)
         link.stop_stream()
         if reason == "failsafe landed":
@@ -316,6 +325,52 @@ def run_mission(name, m, link, wait, bad, cmd_yaw, cmd, end_hold, clock=time.mon
     if r == "ok":
         return "early land: " + bad.reason
     return f"{name} complete" if r == "timeout" else r
+
+
+def stick(a, link, wait, bad, cmd):
+    """Stick mode: average the hover throttle for 1 s of position hold, hover on Angle-mode sticks for stick_s
+    (sfa.sticks.StickHold on the telemetry; the vehicle is in STABILIZE), send HOVER (position hold again) and
+    watch 3 s; the caller lands. Any guard, Ctrl-C or the vehicle refusing stick mode hands back at once."""
+    thr = []
+
+    def collect(t):
+        thr.append(hover_throttle(t))
+        return bad(t)
+
+    r = wait(collect, 1.0)
+    if r == "ok":
+        return "early land: " + bad.reason
+    if r != "timeout":
+        return r
+    hold = StickHold(sum(thr) / len(thr), max_tilt_deg=a.stick_tilt)
+    print(f"STICK for {a.stick_s:g} s: hover throttle {hold.hover_thr:.3f}", flush=True)
+    refused = [False]
+
+    def step(t):  # every 20 ms from wait()
+        if t.stick_inhibit:
+            refused[0] = True
+            return True
+        if bad(t):
+            return True
+        cmd["sticks"] = hold.step(t)
+        cmd["phase"] = "stick"
+        link.set_sticks(*cmd["sticks"])
+        return False
+
+    r = wait(step, a.stick_s)
+    print("hover:", link.hover(), flush=True)                # leaves stick mode: position hold at this place
+    cmd["phase"], cmd["sticks"] = "", ""
+    if refused[0]:
+        return "stick mode ended by the vehicle (height or speed limit)"
+    if r == "ok":
+        return "early land: " + bad.reason
+    if r != "timeout":
+        return r
+    print("position hold again; holding 3 s", flush=True)
+    r = wait(bad, 3.0)
+    if r == "ok":
+        return "early land: " + bad.reason
+    return "stick complete" if r == "timeout" else r
 
 
 def velfs(a, link, wait, bad, marks, cmd_yaw):

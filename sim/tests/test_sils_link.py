@@ -1,0 +1,114 @@
+"""The stick path on the real firmware: SILS (unmodified vehicle firmware + firmware/app) driven over link frames.
+
+Skipped when build/sils-app/emu_vehicle is missing (sim/sils_app/build.sh builds it)."""
+import numpy as np
+import pytest
+
+from stampfly_fpv.sils_link import REPO, SilsVehicle, proto
+
+pytestmark = pytest.mark.skipif(not (REPO / "build" / "sils-app" / "emu_vehicle").exists(),
+                                reason="SILS app not built (sim/sils_app/build.sh)")
+FULL_THRUST_N = 0.672
+
+
+def sticks_for(v, seconds, pitch=0.0, throttle=None):
+    thr = throttle if throttle is not None else float(v.telem.thrust_n) / FULL_THRUST_N
+    for _ in range(int(round(seconds / 0.02))):
+        v.step([proto.stick(v.seq(), thr, 0.0, pitch, 0.0)], 20)
+    return thr
+
+
+@pytest.fixture()
+def flying():
+    with SilsVehicle() as v:
+        assert v.takeoff()
+        yield v
+
+
+def test_sticks_take_over_and_hover_gives_position_hold_back(flying):
+    v = flying
+    assert v.truth["mode"] == "POS_HOLD"
+    p0 = v.truth["pos"].copy()
+    thr = float(v.telem.thrust_n) / FULL_THRUST_N
+    sticks_for(v, 0.2, throttle=thr)
+    assert v.truth["mode"] == "STABILIZE" and v.telem.stick_active
+    sticks_for(v, 1.0, pitch=0.2, throttle=thr)          # pitch stick forward: the nose goes down, the vehicle forward
+    moved = v.truth["pos"] - p0
+    assert np.hypot(moved[0], moved[1]) > 0.15
+    v.step([proto.action(v.seq(), proto.ACT_HOVER)], 20)
+    v.idle(5.0)                                          # position hold swings back to where it caught the vehicle
+    assert v.truth["state"] == "FLYING" and v.truth["mode"] == "POS_HOLD" and not v.telem.stick_active
+    assert np.linalg.norm(v.truth["vel"]) < 0.2
+    assert 0.3 < -v.truth["pos"][2] < 1.3
+
+
+def test_silence_in_stick_mode_ends_in_position_hold_then_landing(flying):
+    v = flying
+    sticks_for(v, 0.4)
+    assert v.truth["mode"] == "STABILIZE"
+    for _ in range(10):                                  # 1 s without any frame
+        v.step([], 100)
+    assert v.truth["mode"] == "POS_HOLD" and v.truth["state"] == "FLYING"
+    for _ in range(80):                                  # the link failsafe lands after 2 s of silence
+        v.step([], 100)
+        if v.truth["state"] not in ("FLYING", "LANDING"):
+            break
+    assert v.truth["state"] not in ("FLYING", "LANDING") and -v.truth["pos"][2] < 0.1
+
+
+def test_too_fast_ends_stick_mode_until_hover(flying):
+    v = flying
+    thr = float(v.telem.thrust_n) / FULL_THRUST_N
+    for _ in range(150):                                 # full forward stick until the guard (2 m/s estimated) trips
+        v.step([proto.stick(v.seq(), thr * 1.1, 0.0, 0.8, 0.0)], 20)
+        if v.telem.stick_inhibit:
+            break
+    assert v.telem.stick_inhibit and not v.telem.stick_active
+    assert np.hypot(*v.truth["vel"][:2]) < 2.6
+    sticks_for(v, 0.3, pitch=0.8)                        # refused
+    assert v.truth["mode"] == "POS_HOLD"
+    v.step([proto.action(v.seq(), proto.ACT_HOVER)], 20)
+    v.idle(0.3)
+    assert not v.telem.stick_inhibit and v.truth["state"] == "FLYING"
+
+
+def test_land_and_take_off_again_after_stick_mode(flying):
+    v = flying
+    sticks_for(v, 0.4)
+    v.step([proto.action(v.seq(), proto.ACT_LAND)], 20)
+    for _ in range(100):
+        v.idle(0.1)
+        if v.truth["state"] not in ("FLYING", "LANDING"):
+            break
+    assert v.truth["state"] not in ("FLYING", "LANDING")
+    v.idle(2.0)
+    v.step([proto.action(v.seq(), proto.ACT_TAKEOFF)], 100)
+    for _ in range(120):
+        v.idle(0.1)
+        if v.truth["state"] == "FLYING":
+            break
+    assert v.truth["state"] == "FLYING" and v.truth["mode"] == "POS_HOLD"
+
+
+def test_host_stick_hold_keeps_the_place_and_height():
+    """sfa.sticks.StickHold on the telemetry, with SILS sensor noise (n2): 10 s in STABILIZE at the same place and
+    height, then position hold takes the vehicle back."""
+    from sfa.sticks import StickHold, hover_throttle
+    with SilsVehicle(noise="n2") as v:
+        assert v.takeoff()
+        thr = []
+        for _ in range(50):
+            v.step([proto.ping(v.seq(), 0)], 20)
+            thr.append(hover_throttle(v.telem))
+        hold = StickHold(float(np.mean(thr)))
+        p0 = v.truth["pos"].copy()
+        worst_xy = worst_z = 0.0
+        for _ in range(500):
+            v.step([proto.stick(v.seq(), *hold.step(v.telem))], 20)
+            d = v.truth["pos"] - p0
+            worst_xy, worst_z = max(worst_xy, float(np.hypot(d[0], d[1]))), max(worst_z, abs(float(d[2])))
+        assert v.truth["mode"] == "STABILIZE" and v.telem.stick_active
+        assert worst_xy < 0.3 and worst_z < 0.12, (worst_xy, worst_z)
+        v.step([proto.action(v.seq(), proto.ACT_HOVER)], 20)
+        v.idle(2.0)
+        assert v.truth["state"] == "FLYING" and v.truth["mode"] == "POS_HOLD"
