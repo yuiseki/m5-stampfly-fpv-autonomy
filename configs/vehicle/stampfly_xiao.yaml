@@ -1,0 +1,16 @@
+# M5 StampFly + XIAO ESP32-S3 Sense (FPV). NOTHING here is measured on this vehicle.
+# The mass, centre of mass and inertia after adding the XIAO are unmeasured: the values are the stock model
+# moved by a rough estimate, and the domain randomisation (configs/default.yaml randomize.*) is centred on
+# them with wide ranges. Do not read them as the vehicle's properties.
+#
+# Estimate for the mass (inference, not a measurement): in the author's earlier flights with the XIAO (not published) the firmware's
+# learned hover correction settled at hover.thrust_corr 1.21 (relative to 37 g), against 1.12 for the stock
+# vehicle (pid_controller.hpp). If all of that came from mass: 37 g * 1.21 / 1.12 = 40 g.
+base: stampfly_37g.yaml
+name: stampfly_xiao_unmeasured
+mass: 0.040                      # [kg] ESTIMATE (see above). Range in randomize.mass
+inertia: [1.30e-5, 1.75e-5, 2.45e-5]  # [kg m^2] GUESS: stock + a 3 g point mass 25 mm ahead of and 10 mm above the centre
+com_offset: [0.002, 0.0, -0.001] # [m] GUESS (FRD): ~3 g at ~27 mm ahead, ~10 mm up, on 40 g
+camera:
+  position: [0.025, 0.0, -0.012] # [m] GUESS: lens relative to the motor plane centre (FRD)
+  # the tilt of the optical axis is camera.pitch_deg in configs/default.yaml

@@ -1,0 +1,357 @@
+"""Gate-flight environment in JAX (functional, vmap/jit friendly).
+
+Time structure (all explicit, all tested in tests/test_timing.py):
+  policy step   = action_period (20 ms, 50 Hz) = n_ctrl control ticks
+  control tick  = 1 / control_hz (2.5 ms): one firmware ControlTask cycle (STABILIZE)
+  physics step  = control tick / physics_substeps
+  control delay : the firmware at tick k uses the sticks the host sent at tick k - control_delay_ticks
+                  (a ring buffer of sent sticks; zero-order hold between 50 Hz packets, as the firmware does)
+  motor delay   : extra duty -> motor transport delay (ring buffer of duties, SILS-style), then the rotor ODE
+                  (the spool-up lag comes from the SILS motor model itself)
+  camera        : frames captured at t_k = phase + k / fps; frame k arrives at t_k + latency + |N(0, jitter)|,
+                  or never (probability frame_drop). The observation at time t is the latest-captured frame that
+                  has arrived by t (latest-frame handoff, as the host forwarder delivers them). The env records the
+                  pose at every control tick so the renderer can draw the scene as it was at t_k (and across the
+                  exposure for motion blur).
+Rendering is not done here (teacher training needs none); frame_info() gives which frame the policy sees
+and the poses to draw.
+"""
+import jax
+import jax.numpy as jnp
+import numpy as np
+from flax import struct
+
+from . import course as C
+from . import vehicle as V
+
+STICK_RING = 16          # >= max control delay ticks + 1 (30 ms = 12 ticks)
+DUTY_RING = 4            # motor transport delay up to 3 ticks (7.5 ms)
+POSE_RING = 96           # 240 ms of poses at 400 Hz (latency + jitter + a few dropped frames + exposure)
+FRAME_CANDIDATES = 8
+VBAT_TICKS = 40          # firmware battery voltage refresh: PowerTask / INA3221 at 10 Hz (config.hpp)
+
+
+@struct.dataclass
+class Domain:
+    vp: V.VehicleParams
+    control_delay_ticks: jnp.ndarray
+    motor_delay_ticks: jnp.ndarray
+    cam_latency: jnp.ndarray
+    cam_jitter: jnp.ndarray
+    frame_drop: jnp.ndarray
+    cam_phase: jnp.ndarray
+    cam_pitch: jnp.ndarray       # [rad], negative = optical axis below the body x axis
+    cam_roll: jnp.ndarray
+    cam_pos: jnp.ndarray         # (3,) FRD
+    fov_scale: jnp.ndarray
+    exposure: jnp.ndarray
+    brightness: jnp.ndarray
+    contrast: jnp.ndarray
+    noise_std: jnp.ndarray
+    hover_thr: jnp.ndarray       # throttle stick that hovers this vehicle (privileged; reward reference)
+
+
+@struct.dataclass
+class EnvState:
+    body: V.Body
+    fw: V.FwState
+    tick: jnp.ndarray            # control ticks since reset
+    stick_ring: jnp.ndarray      # (STICK_RING, 4) sticks sent at each tick (index tick % STICK_RING)
+    duty_ring: jnp.ndarray       # (DUTY_RING, 4)
+    pose_ring: jnp.ndarray       # (POSE_RING, 7) pos + quat after each tick
+    gate: jnp.ndarray            # index of the next gate
+    prev_action: jnp.ndarray     # (4,) last sticks
+    act_hist: jnp.ndarray        # (H, 4) previous sticks, newest first
+    prev_dist: jnp.ndarray
+    done: jnp.ndarray
+    outcome: jnp.ndarray         # 0 running, 1 success, 2 collision, 3 missed gate, 4 flip, 5 timeout
+    gate_err: jnp.ndarray        # (MAX_GATES,) distance from the gate centre at each pass (nan if not passed)
+    pass_time: jnp.ndarray
+    vbat: jnp.ndarray            # terminal voltage now (plant)
+    vbat_fw: jnp.ndarray         # what the firmware divides by: INA3221 sample held for 100 ms (PowerTask 10 Hz)
+    key: jnp.ndarray
+    domain: Domain
+    course: C.Course
+
+
+OUTCOMES = ["running", "success", "collision", "missed_gate", "flip", "timeout"]
+
+
+class Env:
+    def __init__(self, cfg, randomize=False):
+        self.cfg = cfg
+        self.randomize = randomize
+        t = cfg["timing"]
+        self.ctrl_dt = 1.0 / t["control_hz"]
+        self.n_sub = int(t["physics_substeps"])
+        self.n_ctrl = int(round(t["action_period"] / self.ctrl_dt))
+        assert abs(self.n_ctrl * self.ctrl_dt - t["action_period"]) < 1e-9, "action period must be whole ticks"
+        self.fps = float(t["camera_fps"])
+        self.vp0 = V.params_from_config(cfg["vehicle"])
+        self.cc = cfg["course"]
+        self.rc = cfg["randomize"]
+        self.rw = cfg["reward"]
+        self.radius = float(cfg["vehicle_radius"])
+        self.H = int(cfg["action"]["history"])
+        self.boxes = C.gate_boxes(self.cc)
+        self.room = jnp.asarray(self.cc["room"], jnp.float32)
+        self.half = self.cc["gate_inner"] / 2
+        self.max_steps = int(round(self.cc["episode_time"] * self.cc["num_gates"] / t["action_period"]))
+
+    # ------------------------------------------------------------------------------------------ domain
+    def nominal_domain(self):
+        t, cam = self.cfg["timing"], self.cfg["camera"]
+        vp = self.vp0
+        return Domain(
+            vp=vp, control_delay_ticks=jnp.asarray(int(round(t["control_delay"] / self.ctrl_dt))),
+            motor_delay_ticks=jnp.asarray(int(round(self.cfg["vehicle"]["motor"]["transport_delay"] / self.ctrl_dt))),
+            cam_latency=jnp.asarray(t["camera_latency"], jnp.float32),
+            cam_jitter=jnp.asarray(t["camera_latency_jitter"], jnp.float32),
+            frame_drop=jnp.asarray(t["frame_drop"], jnp.float32), cam_phase=jnp.asarray(0.0, jnp.float32),
+            cam_pitch=jnp.asarray(np.radians(cam["pitch_deg"]), jnp.float32), cam_roll=jnp.asarray(0.0, jnp.float32),
+            cam_pos=jnp.asarray(self.cfg["vehicle"]["camera"]["position"], jnp.float32),
+            fov_scale=jnp.asarray(1.0, jnp.float32), exposure=jnp.asarray(t["exposure"], jnp.float32),
+            brightness=jnp.asarray(1.0, jnp.float32), contrast=jnp.asarray(1.0, jnp.float32),
+            noise_std=jnp.asarray(0.01, jnp.float32), hover_thr=V.hover_throttle(vp))
+
+    def sample_domain(self, key):
+        r = self.rc
+        k = iter(jax.random.split(key, 32))
+        u = lambda lo, hi, shape=(): jax.random.uniform(next(k), shape, minval=lo, maxval=hi)  # noqa: E731
+        vp = self.vp0
+        com0 = vp.com
+        vp = vp.replace(
+            mass=u(*r["mass"]),
+            com=com0 + jnp.concatenate([u(-r["com_xy"], r["com_xy"], (2,)), u(-r["com_z"], r["com_z"], (1,))]),
+            inertia=vp.inertia * u(*r["inertia_scale"], (3,)),
+            eta=u(*r["thrust_efficiency"]),
+            v_oc=u(*r["battery_voltage"]), r_int=u(*r["battery_resistance"]),
+            j=vp.j * u(*r["motor_tau_scale"]),
+            drag_xy=u(*r["drag_kxy"]), drag_z=u(*r["drag_kxy"]) * 0.5,
+            gyro_noise=u(0.0, r["gyro_noise"]),
+            att_bias=jnp.radians(u(-r["attitude_bias_deg"], r["attitude_bias_deg"], (2,))))
+        nd = self.nominal_domain()
+        return nd.replace(
+            vp=vp,
+            control_delay_ticks=jnp.round(u(*r["control_delay"]) / self.ctrl_dt).astype(jnp.int32),
+            motor_delay_ticks=jnp.round(u(*r["motor_transport_delay"]) / self.ctrl_dt).astype(jnp.int32),
+            cam_latency=u(*r["camera_latency"]), frame_drop=u(*r["frame_drop"]),
+            cam_phase=u(0.0, 1.0 / self.fps),
+            cam_pitch=jnp.radians(u(*r["camera_pitch_deg"])),
+            cam_roll=jnp.radians(u(-r["camera_roll_deg"], r["camera_roll_deg"])),
+            cam_pos=nd.cam_pos + u(-0.005, 0.005, (3,)),
+            fov_scale=u(*r["fov_scale"]), exposure=u(*r["exposure"]), brightness=u(*r["brightness"]),
+            contrast=u(*r["contrast"]), noise_std=u(*r["noise_std"]),
+            hover_thr=V.hover_throttle(vp))
+
+    # ------------------------------------------------------------------------------------------ reset
+    def reset(self, key):
+        kd, kc, ks = jax.random.split(key, 3)
+        dom = self.sample_domain(kd) if self.randomize else self.nominal_domain()
+        crs = C.sample(kc, self.cc, self.randomize, self.rc)
+        vp = dom.vp
+        q = V.euler_to_quat(0.0, 0.0, crs.start_yaw)
+        v_h = V.hover_voltage(vp)
+        d_h = V.hover_duty(vp, v_h)
+        w_h = V.steady_omega(vp, d_h, v_h)
+        body = V.Body(crs.start_pos, jnp.zeros(3), q, jnp.zeros(3), jnp.full(4, w_h))
+        hover = jnp.array([dom.hover_thr, 0.0, 0.0, 0.0])
+        pose = jnp.concatenate([crs.start_pos, q])
+        d0 = jnp.linalg.norm(crs.pos[0] - crs.start_pos)
+        # the vehicle was hovering before the episode: the rate loops' integrators already hold the torque that
+        # the centre-of-mass offset needs (thrust mg/4 at each rotor, about the CoM)
+        f = jnp.array([0.0, 0.0, -vp.mass * V.G / 4])
+        tau = jnp.sum(jnp.cross(V.rotor_positions(vp) - vp.com, jnp.tile(f, (4, 1))), axis=0)
+        fw = V.fw_init(crs.start_yaw)
+        fw = fw.replace(pid=fw.pid.replace(integral=fw.pid.integral.at[2:4].set(-tau[:2])))
+        return EnvState(
+            body=body, fw=fw, tick=jnp.asarray(0), stick_ring=jnp.tile(hover, (STICK_RING, 1)),
+            duty_ring=jnp.full((DUTY_RING, 4), d_h), pose_ring=jnp.tile(pose, (POSE_RING, 1)),
+            gate=jnp.asarray(0), prev_action=hover, act_hist=jnp.tile(hover, (self.H, 1)), prev_dist=d0,
+            done=jnp.asarray(False), outcome=jnp.asarray(0), gate_err=jnp.full(C.MAX_GATES, jnp.nan),
+            pass_time=jnp.asarray(jnp.nan), vbat=v_h, vbat_fw=v_h, key=ks, domain=dom, course=crs)
+
+    # ------------------------------------------------------------------------------------------ actions
+    @staticmethod
+    def action_to_sticks(a):
+        """Policy output in [-1, 1]^4 -> sticks as the firmware reads them: throttle [0, 1] = (a0 + 1) / 2,
+        roll / pitch / yaw = a1..a3 in [-1, 1] (pitch +: nose up, firmware convention)."""
+        a = jnp.clip(a, -1.0, 1.0)
+        return jnp.concatenate([(a[:1] + 1.0) * 0.5, a[1:]])
+
+    @staticmethod
+    def sticks_to_action(s):
+        return jnp.concatenate([s[:1] * 2.0 - 1.0, s[1:]])
+
+    # ------------------------------------------------------------------------------------------ dynamics
+    def _tick(self, s, sticks):
+        dom, vp = s.domain, s.domain.vp
+        i = s.tick
+        ring = s.stick_ring.at[i % STICK_RING].set(sticks)
+        used = ring[(i - dom.control_delay_ticks) % STICK_RING]
+        k = jax.random.fold_in(s.key, i)
+        e = V.quat_to_euler(s.body.quat) + jnp.concatenate([vp.att_bias, jnp.zeros(1)])
+        gyro = s.body.omega + vp.gyro_noise * jax.random.normal(k, (3,))
+        vbat_fw = jnp.where(i % VBAT_TICKS == 0, s.vbat, s.vbat_fw)
+        fw, duty, _ = V.firmware_step(vp, s.fw, used, e, gyro, vbat_fw, self.ctrl_dt)
+        dring = s.duty_ring.at[i % DUTY_RING].set(duty)
+        duty_m = dring[(i - dom.motor_delay_ticks) % DUTY_RING]
+        b = s.body
+        v = s.vbat
+        for _ in range(self.n_sub):
+            b, v = V.body_step(vp, b, duty_m, self.ctrl_dt / self.n_sub, v)
+        pring = s.pose_ring.at[(i + 1) % POSE_RING].set(jnp.concatenate([b.pos, b.quat]))
+        return s.replace(body=b, fw=fw, tick=i + 1, stick_ring=ring, duty_ring=dring, pose_ring=pring, vbat=v, vbat_fw=vbat_fw), used
+
+    def _collides(self, pos, crs):
+        r = self.radius
+        lo = jnp.array([-self.room[0] / 2, -self.room[1] / 2, -self.room[2]])
+        hi = jnp.array([self.room[0] / 2, self.room[1] / 2, 0.0])
+        wall = jnp.any(pos - r < lo) | jnp.any(pos + r > hi)
+
+        def gate_hit(gp, gy):
+            pl = C.gate_rot(gy).T @ (pos - gp)
+            bx = C.boxes_for(self.boxes, gp[2])
+            q = jnp.clip(pl, bx[:, 0], bx[:, 1])
+            return jnp.any(jnp.linalg.norm(pl - q, axis=1) < r)
+        used = jnp.arange(C.MAX_GATES) < crs.num
+        hits = jax.vmap(gate_hit)(crs.pos, crs.yaw) & used
+        return wall | jnp.any(hits)
+
+    def step(self, s, action):
+        """One policy step. action in [-1, 1]^4. Returns (state, reward, done, info). Once done, the state is
+        frozen (reward 0)."""
+        sticks = self.action_to_sticks(action)
+        s0 = s
+
+        def body(c, _):
+            c, used = self._tick(c, sticks)
+            return c, used
+        s1, used_seq = jax.lax.scan(body, s, None, length=self.n_ctrl)
+        crs = s1.course
+        g = jnp.minimum(s1.gate, crs.num - 1)
+        gp, gy = crs.pos[g], crs.yaw[g]
+        Rg = C.gate_rot(gy)
+        p0 = Rg.T @ (s0.body.pos - gp)
+        p1 = Rg.T @ (s1.body.pos - gp)
+        crossed_fwd = (p0[0] < 0) & (p1[0] >= 0)
+        crossed_back = (p0[0] >= 0) & (p1[0] < 0)
+        f = jnp.clip(-p0[0] / jnp.maximum(p1[0] - p0[0], 1e-6), 0.0, 1.0)
+        pc = p0 + f * (p1 - p0)
+        inside = (jnp.abs(pc[1]) < self.half) & (jnp.abs(pc[2]) < self.half)
+        passed = crossed_fwd & inside
+        missed = (crossed_fwd & ~inside & (jnp.abs(pc[1]) < 1.5) & (jnp.abs(pc[2]) < 1.5)) | \
+                 (crossed_back & inside)
+        err = jnp.sqrt(pc[1] ** 2 + pc[2] ** 2)
+        gate_err = jnp.where(passed, s1.gate_err.at[g].set(err), s1.gate_err)
+        gate = s1.gate + passed.astype(jnp.int32)
+        success = gate >= crs.num
+        t_now = s1.tick * self.ctrl_dt
+        pass_time = jnp.where(success & ~s0.done, t_now, s1.pass_time)
+        collided = self._collides(s1.body.pos, crs)
+        e = V.quat_to_euler(s1.body.quat)
+        flipped = (jnp.abs(e[0]) > 1.4) | (jnp.abs(e[1]) > 1.4)
+        timeout = t_now >= self.cc["episode_time"] * crs.num - 1e-6
+        outcome = jnp.select([success, collided, missed, flipped, timeout], [1, 2, 3, 4, 5], 0)
+        done = outcome > 0
+        # reward
+        gn = jnp.minimum(gate, crs.num - 1)
+        dist = jnp.linalg.norm(crs.pos[gn] - s1.body.pos)
+        prev_d = jnp.where(passed, jnp.linalg.norm(crs.pos[gn] - s0.body.pos), s0.prev_dist)
+        rw = self.rw
+        R = V.quat_to_rot(s1.body.quat)
+        axis = R @ self.cam_axis_body(s1.domain)
+        to_gate = crs.pos[gn] - s1.body.pos
+        cosang = axis @ to_gate / (jnp.linalg.norm(to_gate) + 1e-6)
+        hover = jnp.array([s1.domain.hover_thr, 0.0, 0.0, 0.0])
+        r = (rw["progress"] * (prev_d - dist)
+             + rw["gate_pass"] * passed * (1.0 - err / self.half)
+             - rw["crash"] * ((outcome >= 2) & (outcome <= 4))
+             + rw["perception"] * cosang
+             - rw["action"] * jnp.sum((sticks - hover) ** 2)
+             - rw["action_rate"] * jnp.sum((sticks - s0.prev_action) ** 2)
+             - rw["body_rate"] * jnp.sum(s1.body.omega ** 2))
+        new = s1.replace(gate=gate, prev_action=sticks,
+                         act_hist=jnp.concatenate([sticks[None], s1.act_hist[:-1]]), prev_dist=dist,
+                         done=done, outcome=outcome, gate_err=gate_err, pass_time=pass_time)
+        new = jax.tree.map(lambda a, b: jnp.where(s0.done, a, b), s0, new)
+        r = jnp.where(s0.done, 0.0, r)
+        info = dict(passed=passed & ~s0.done, sticks_used=used_seq, outcome=new.outcome, cosang=cosang)
+        return new, r, new.done, info
+
+    # ------------------------------------------------------------------------------------------ camera
+    @staticmethod
+    def cam_axis_body(dom):
+        """Optical axis in the body frame: body x tilted by cam_pitch (negative = down, i.e. +z FRD)."""
+        return jnp.array([jnp.cos(dom.cam_pitch), 0.0, -jnp.sin(dom.cam_pitch)])
+
+    @staticmethod
+    def cam_rot_body(dom):
+        """Camera (x right, y down, z forward) -> body FRD."""
+        cp, sp = jnp.cos(dom.cam_pitch), jnp.sin(dom.cam_pitch)
+        fwd = jnp.array([cp, 0.0, -sp])
+        right0 = jnp.array([0.0, 1.0, 0.0])
+        down0 = jnp.cross(fwd, right0)
+        cr, sr = jnp.cos(dom.cam_roll), jnp.sin(dom.cam_roll)
+        right = cr * right0 + sr * down0
+        down = jnp.cross(fwd, right)
+        return jnp.stack([right, down, fwd], axis=1)
+
+    def frame_latency(self, s, k):
+        kk = jax.random.fold_in(jax.random.fold_in(s.key, 7919), k)
+        k1, k2 = jax.random.split(kk)
+        lat = s.domain.cam_latency + s.domain.cam_jitter * jnp.abs(jax.random.normal(k1))
+        dropped = jax.random.uniform(k2) < s.domain.frame_drop
+        return lat, dropped
+
+    def frame_info(self, s):
+        """The frame the policy sees now: latest-captured frame that has arrived. Returns dict with the frame
+        index (-1 if none yet), capture time, arrival time, age at the policy (now - capture) and the
+        pose ring offsets (ticks back from now) of the capture instant and of the exposure start."""
+        dom = s.domain
+        t = s.tick * self.ctrl_dt
+        k_last = jnp.floor((t - dom.cam_phase) * self.fps).astype(jnp.int32)
+        ks = k_last - jnp.arange(FRAME_CANDIDATES)
+        tk = dom.cam_phase + ks / self.fps
+        lat, dropped = jax.vmap(lambda k: self.frame_latency(s, k))(ks)
+        ok = (ks >= 0) & ~dropped & (tk + lat <= t + 1e-9)
+        j = jnp.argmax(ok)                 # first True = latest captured
+        have = jnp.any(ok)
+        k = jnp.where(have, ks[j], -1)
+        cap = jnp.where(have, tk[j], 0.0)
+        back = jnp.clip(jnp.round((t - cap) / self.ctrl_dt).astype(jnp.int32), 0, POSE_RING - 1)
+        back_e = jnp.clip(back + jnp.round(dom.exposure / self.ctrl_dt).astype(jnp.int32), 0, POSE_RING - 1)
+        return dict(k=k, capture=cap, arrival=jnp.where(have, tk[j] + lat[j], 0.0), age=t - cap,
+                    back=back, back_exposure=back_e, have=have)
+
+    def pose_back(self, s, back):
+        """Pose (pos, quat) `back` ticks before now, from the ring (clipped to the episode start)."""
+        b = jnp.minimum(back, s.tick)
+        p = s.pose_ring[(s.tick - b) % POSE_RING]
+        return p[:3], p[3:]
+
+    # ------------------------------------------------------------------------------------------ observations
+    def privileged_obs(self, s):
+        """Teacher observation: true state relative to the current gate (no delay), the next gate, the previous
+        sticks, and the domain parameters a teacher may use (it is privileged)."""
+        crs = s.course
+        g = jnp.minimum(s.gate, crs.num - 1)
+        g2 = jnp.minimum(g + 1, crs.num - 1)
+        Rg = C.gate_rot(crs.yaw[g])
+        rel = Rg.T @ (s.body.pos - crs.pos[g])
+        vel = Rg.T @ s.body.vel
+        Rb = V.quat_to_rot(s.body.quat)
+        rot = (Rg.T @ Rb)[:, :2].reshape(-1)       # first two columns of the relative rotation
+        nxt = Rg.T @ (crs.pos[g2] - crs.pos[g])
+        dyaw = crs.yaw[g2] - crs.yaw[g]
+        last = (g2 == g).astype(jnp.float32)
+        dom = s.domain
+        priv = jnp.array([dom.hover_thr - 0.55, dom.control_delay_ticks * self.ctrl_dt * 10,
+                          (dom.vp.mass - 0.04) * 50, dom.vp.eta - 1.0])
+        h = s.body.pos[2]
+        return jnp.concatenate([rel, vel, rot, s.body.omega * 0.2, nxt * 0.5, jnp.array([jnp.sin(dyaw),
+                                jnp.cos(dyaw), last, h]),
+                                self.sticks_to_action(s.act_hist.T).T.reshape(-1), priv])
+
+    def priv_dim(self):
+        return 3 + 3 + 6 + 3 + 3 + 4 + 4 * self.H + 4

@@ -1,0 +1,37 @@
+# Stock M5 StampFly (no XIAO), as modelled by StampFly Ecosystem.
+# Every value is copied from the ecosystem, with its source. They are the ecosystem's model of the stock
+# vehicle, not a measurement of the FPV vehicle; see stampfly_xiao.yaml for that.
+#
+# Sources (StampFly Ecosystem, MIT):
+#   P = control/models/stampfly_physical.yaml (SSOT) -> simulator/sils/plant/generated_params.hpp
+#   F = firmware/vehicle/components/... (path given per value)
+name: stampfly_37g
+mass: 0.037                      # [kg] P MASS
+inertia: [1.15e-5, 1.53e-5, 2.26e-5]  # [kg m^2] P IXX IYY IZZ (FRD body axes)
+com_offset: [0.0, 0.0, 0.0]      # [m] centre of mass relative to the motor plane centre (FRD)
+arm: 0.023                       # [m] P ARM_OFFSET; motors at (+-arm, +-arm)
+motor:                           # SILS plant motor ODE (simulator/sils/plant/plant.cpp omegaDot)
+  ke: 5.905e-4                   # [V s/rad] P KE
+  kt: 5.905e-4                   # [N m/A] P KT
+  cq: 3.38e-11                   # [N m/(rad/s)^2] P CQ
+  ct: 7.6e-9                     # [N/(rad/s)^2] P CT (plant)
+  j: 1.54e-8                     # [kg m^2] P J (rotor + propeller)
+  i0a: 0.0443                    # [A] P I0A
+  i0b: 2.915e-9                  # [A/(rad/s)^2] P I0B
+  thrust_efficiency: 0.976       # P THRUST_EFFICIENCY (eta); T = eta * ct * w^2
+  rout_table: plant              # R_out(D) table from generated_params.hpp (stampfly_fpv/params_ecosystem.py)
+  transport_delay: 0.0           # [s] extra duty->motor delay (SILS ring buffer; 0 = off as in SILS default)
+firmware_curve:                  # what the firmware assumes when it turns thrust into duty (F sf_actuator/actuator.cpp)
+  ct_gauge: 1.0e-8               # MOTOR_CT
+  kappa: 4.10e-3                 # [m] KAPPA (torque/thrust)
+  am: 6.0368e-8                  # V = am w^2 + bm w + cm
+  bm: 6.699042e-4
+  cm: 0.0153
+battery:
+  voltage: 3.87                  # [V] SILS throttle sweep voltage (scenarios/acro_flight.scn header)
+  internal_resistance: 0.1       # [ohm] plant.hpp batt_r_int; the closed-loop emu turns the sag model on
+drag:                            # linear body drag (rotor drag); not in the SILS plant (unidentified)
+  kxy: 0.0                       # [N/(m/s)]
+  kz: 0.0
+camera:                          # the stock vehicle has none; the XIAO mount guess, so that FPV policies can be
+  position: [0.025, 0.0, -0.012] # run on this model for the SILS comparison (stampfly_xiao.yaml overrides it)

@@ -1,0 +1,17 @@
+{
+ "teacher": "checkpoints/teacher/teacher.pkl",
+ "out": "checkpoints/student",
+ "iters": 40,
+ "num_envs": 256,
+ "steps": 64,
+ "buffer": 150000,
+ "grad_steps": 250,
+ "batch": 256,
+ "beta_iters": 15,
+ "seed": 0,
+ "overrides": [
+  "course.num_gates=3",
+  "course.room=[9.0,7.0,2.4]",
+  "course.random_num_gates=true"
+ ]
+}

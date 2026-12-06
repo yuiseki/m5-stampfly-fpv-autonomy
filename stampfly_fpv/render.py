@@ -1,0 +1,163 @@
+"""Synthetic FPV images: a JAX ray caster for a textured room and the gates, through the XIAO camera model
+(VGA intrinsics with k1/k2 radial distortion, mounting pitch/roll and position), plus two degradation paths:
+
+  surrogate (training, JAX, policy resolution): blur across the exposure (two poses), brightness / contrast,
+      sensor noise, 8-bit quantisation. Cheap enough to run inside the vmapped rollout.
+  true (evaluation and visualisation, numpy + OpenCV): VGA render averaged over sub-poses across the exposure,
+      brightness / contrast / noise at VGA, JPEG encode/decode at libjpeg quality 75 (= XIAO q8, measured from
+      its DQT), then area downsampling to the policy resolution, as the host would do.
+"""
+import cv2
+import jax
+import jax.numpy as jnp
+import numpy as np
+
+from . import course as C
+from . import vehicle as V
+
+GATE_RGB = jnp.array([1.0, 0.42, 0.08])
+POST_RGB = jnp.array([0.25, 0.25, 0.27])
+WALL_RGB = jnp.array([[0.70, 0.74, 0.80], [0.80, 0.76, 0.66], [0.66, 0.78, 0.70], [0.82, 0.72, 0.74]])
+FLOOR_A, FLOOR_B = jnp.array([0.52, 0.40, 0.28]), jnp.array([0.40, 0.30, 0.21])
+CEIL_RGB = jnp.array([0.86, 0.86, 0.84])
+
+
+def undistort_points(xd, yd, k1, k2, iters=20):
+    x, y = xd.copy(), yd.copy()
+    for _ in range(iters):
+        r2 = x * x + y * y
+        f = 1 + k1 * r2 + k2 * r2 * r2
+        x, y = xd / f, yd / f
+    return x, y
+
+
+def pixel_rays(cam, width, height, ss=1):
+    """Normalised undistorted image coordinates (N, 2) for the pixel centres of a width x height image that is
+    the area-downsample of the sensor image (cam: cfg['camera']), with ss x ss supersamples per pixel.
+    Row-major (y, x, sub)."""
+    sx, sy = cam["width"] / width, cam["height"] / height
+    offs = (np.arange(ss) + 0.5) / ss
+    u = (np.arange(width)[:, None] + offs[None]).reshape(-1) * sx - 0.5
+    v = (np.arange(height)[:, None] + offs[None]).reshape(-1) * sy - 0.5
+    uu, vv = np.meshgrid(u, v)
+    xd = (uu - cam["cx"]) / cam["fx"]
+    yd = (vv - cam["cy"]) / cam["fy"]
+    x, y = undistort_points(xd, yd, cam["k1"], cam["k2"])
+    if ss > 1:   # reorder so that the ss x ss samples of a pixel are contiguous
+        x = x.reshape(height, ss, width, ss).transpose(0, 2, 1, 3).reshape(-1)
+        y = y.reshape(height, ss, width, ss).transpose(0, 2, 1, 3).reshape(-1)
+    return jnp.asarray(np.stack([x.reshape(-1), y.reshape(-1)], 1), jnp.float32)
+
+
+def _room_hit(o, d, room):
+    lo = jnp.array([-room[0] / 2, -room[1] / 2, -room[2]])
+    hi = jnp.array([room[0] / 2, room[1] / 2, 0.0])
+    dd = jnp.where(jnp.abs(d) < 1e-9, 1e-9, d)
+    t = jnp.where(dd > 0, (hi - o) / dd, (lo - o) / dd)
+    ax = jnp.argmin(t, axis=-1)
+    return jnp.min(t, axis=-1), ax
+
+
+def _box_hits(o, d, bmin, bmax):
+    """o, d: (N, 3) local rays; bmin/bmax: (B, 3). Returns t (N, B) (inf if no hit) and the hit axis."""
+    dd = jnp.where(jnp.abs(d) < 1e-9, 1e-9, d)[:, None]
+    t1 = (bmin[None] - o[:, None]) / dd
+    t2 = (bmax[None] - o[:, None]) / dd
+    tn = jnp.minimum(t1, t2)
+    tf = jnp.maximum(t1, t2)
+    tnear = jnp.max(tn, -1)
+    tfar = jnp.min(tf, -1)
+    hit = (tfar >= jnp.maximum(tnear, 0.0)) & (tnear > 1e-4)
+    return jnp.where(hit, tnear, jnp.inf), jnp.argmax(tn, -1)
+
+
+def render_rays(xy, pos, quat, dom, crs, boxes, room, light=1.0):
+    """Colours (N, 3) in [0, 1] (linear, before exposure effects) for normalised camera coordinates xy."""
+    R = V.quat_to_rot(quat)
+    Rcb = _cam_rot_body(dom)
+    o = pos + R @ (dom.cam_pos - dom.vp.com)
+    dc = jnp.concatenate([xy / dom.fov_scale, jnp.ones((xy.shape[0], 1))], 1)
+    dc = dc / jnp.linalg.norm(dc, axis=1, keepdims=True)
+    d = dc @ (R @ Rcb).T
+    t_room, ax = _room_hit(o, d, room)
+    p = o + t_room[:, None] * d
+    # room texture
+    sgn = jnp.take_along_axis(d, ax[:, None], 1)[:, 0] > 0
+    floor = (ax == 2) & sgn
+    ceil = (ax == 2) & ~sgn
+    wall_id = jnp.where(ax == 0, jnp.where(sgn, 0, 2), jnp.where(sgn, 1, 3))
+    along = jnp.where(ax == 0, p[:, 1], p[:, 0])
+    stripe = (jnp.mod(along, 0.8) < 0.08)
+    base = p[:, 2] > -0.10
+    band = jnp.abs(p[:, 2] + 1.25) < 0.04
+    wall = WALL_RGB[wall_id] * jnp.where(stripe | band, 0.6, 1.0)[:, None]
+    wall = jnp.where(base[:, None], jnp.array([0.2, 0.2, 0.22]), wall)
+    chk = (jnp.floor(p[:, 0] / 0.5) + jnp.floor(p[:, 1] / 0.5)).astype(jnp.int32) % 2 == 0
+    fl = jnp.where(chk[:, None], FLOOR_A, FLOOR_B)
+    panel = (jnp.mod(p[:, 0], 1.2) < 0.5) & (jnp.mod(p[:, 1], 1.2) < 0.5)
+    ce = CEIL_RGB * jnp.where(panel, 1.15, 1.0)[:, None]
+    col = jnp.where(floor[:, None], fl, jnp.where(ceil[:, None], ce, wall))
+    shade = jnp.where(floor, 1.0, jnp.where(ceil, 0.75, 0.85))
+    col = col * shade[:, None]
+    # gates
+    used = jnp.arange(C.MAX_GATES) < crs.num
+
+    def per_gate(gp, gy):
+        Rg = C.gate_rot(gy)
+        bx = C.boxes_for(boxes, gp[2])
+        t, axis = _box_hits(jnp.broadcast_to((o - gp) @ Rg, d.shape), d @ Rg, bx[:, 0], bx[:, 1])
+        return t, axis
+    tg, axg = jax.vmap(per_gate)(crs.pos, crs.yaw)           # (G, N, B)
+    tg = jnp.where(used[:, None, None], tg, jnp.inf)
+    tg = jnp.transpose(tg, (1, 0, 2)).reshape(d.shape[0], -1)
+    axg = jnp.transpose(axg, (1, 0, 2)).reshape(d.shape[0], -1)
+    j = jnp.argmin(tg, 1)
+    t_gate = jnp.min(tg, 1)
+    is_post = (j % boxes.shape[0]) == 4
+    gax = jnp.take_along_axis(axg, j[:, None], 1)[:, 0]
+    gshade = jnp.where(gax == 0, 1.0, jnp.where(gax == 2, 0.75, 0.6))
+    gcol = jnp.where(is_post[:, None], POST_RGB, GATE_RGB) * gshade[:, None]
+    hit_gate = t_gate < t_room
+    col = jnp.where(hit_gate[:, None], gcol, col)
+    depth = jnp.where(hit_gate, t_gate, t_room)
+    return jnp.clip(col * light, 0.0, 1.0), depth
+
+
+def _cam_rot_body(dom):
+    cp, sp = jnp.cos(dom.cam_pitch), jnp.sin(dom.cam_pitch)
+    fwd = jnp.array([cp, 0.0, -sp])
+    right0 = jnp.array([0.0, 1.0, 0.0])
+    down0 = jnp.cross(fwd, right0)
+    cr, sr = jnp.cos(dom.cam_roll), jnp.sin(dom.cam_roll)
+    right = cr * right0 + sr * down0
+    down = jnp.cross(fwd, right)
+    return jnp.stack([right, down, fwd], axis=1)
+
+
+def render_image(xy, w, h, ss, pos, quat, dom, crs, boxes, room):
+    col, _ = render_rays(xy, pos, quat, dom, crs, boxes, room)
+    return col.reshape(h, w, ss * ss, 3).mean(2)
+
+
+# ------------------------------------------------------------------------------------------ degradation
+def surrogate(img_a, img_b, dom, key):
+    """Training-time degradation at policy resolution. img_a: capture pose, img_b: exposure start pose."""
+    img = 0.5 * (img_a + img_b)
+    img = (img * dom.brightness - 0.5) * dom.contrast + 0.5
+    img = img + dom.noise_std * jax.random.normal(key, img.shape)
+    return jnp.round(jnp.clip(img, 0.0, 1.0) * 255.0) / 255.0
+
+
+def true_pipeline(vga_subframes, brightness, contrast, noise_std, out_wh, quality=75, rng=None):
+    """Evaluation-time degradation. vga_subframes: (M, 480, 640, 3) float renders across the exposure.
+    Returns (degraded policy-size image float [0,1], the decoded VGA JPEG uint8, jpeg byte size)."""
+    rng = np.random.default_rng(0) if rng is None else rng
+    img = np.asarray(vga_subframes).mean(0)
+    img = (img * brightness - 0.5) * contrast + 0.5
+    img = img + noise_std * rng.standard_normal(img.shape)
+    u8 = (np.clip(img, 0, 1) * 255 + 0.5).astype(np.uint8)
+    ok, buf = cv2.imencode(".jpg", cv2.cvtColor(u8, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_JPEG_QUALITY, quality])
+    assert ok
+    dec = cv2.cvtColor(cv2.imdecode(buf, cv2.IMREAD_COLOR), cv2.COLOR_BGR2RGB)
+    small = cv2.resize(dec, out_wh, interpolation=cv2.INTER_AREA)
+    return small.astype(np.float32) / 255.0, dec, len(buf)

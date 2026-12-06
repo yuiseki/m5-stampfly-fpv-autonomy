@@ -1,0 +1,66 @@
+"""Step 3: train the privileged teacher with PPO on randomised domains and 1-3 gate courses.
+
+  python scripts/train_teacher.py --steps 60e6 --out checkpoints/teacher
+"""
+import argparse
+import csv
+import json
+import pickle
+import time
+from pathlib import Path
+
+import jax
+import numpy as np
+
+from stampfly_fpv import config, ppo
+from stampfly_fpv.env import Env
+
+PPO = dict(num_envs=1024, num_steps=64, epochs=4, minibatches=8, gamma=0.99, lam=0.95, clip=0.2, lr=3e-4,
+           ent=0.0, vf=0.5, max_grad_norm=0.5, updates_per_call=10)
+TRAIN_OVERRIDES = ["course.num_gates=3", "course.room=[9.0,7.0,2.4]", "course.random_num_gates=true"]
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--steps", type=float, default=60e6)
+    ap.add_argument("--out", default="checkpoints/teacher")
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--nominal", action="store_true", help="train without domain randomisation")
+    args = ap.parse_args()
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    cfg = config.load(overrides=TRAIN_OVERRIDES)
+    env = Env(cfg, randomize=not args.nominal)
+    net, init, train = ppo.make_train(env, PPO)
+    r = init(jax.random.PRNGKey(args.seed))
+    per_call = PPO["num_envs"] * PPO["num_steps"] * PPO["updates_per_call"]
+    calls = int(np.ceil(args.steps / per_call))
+    (out / "config.json").write_text(json.dumps(dict(ppo=PPO, overrides=TRAIN_OVERRIDES, randomize=not args.nominal,
+                                                     seed=args.seed, steps=calls * per_call), indent=1))
+    f = open(out / "train_log.csv", "w", newline="")
+    w = None
+    t0 = time.time()
+    for c in range(calls):
+        r, st = train(r)
+        st = {k: np.asarray(v) for k, v in st.items()}
+        ep = st["episodes"].sum()
+        row = dict(env_steps=(c + 1) * per_call, wall_s=round(time.time() - t0, 1),
+                   reward=float(st["reward"].mean()), episodes=int(ep),
+                   success=float(st["success"].sum() / max(ep, 1)), collision=float(st["collision"].sum() / max(ep, 1)),
+                   missed=float(st["missed"].sum() / max(ep, 1)), flip=float(st["flip"].sum() / max(ep, 1)),
+                   timeout=float(st["timeout"].sum() / max(ep, 1)), gates_per_ep=float(st["gates"].sum() / max(ep, 1)),
+                   value_loss=float(st["vl"].mean()), action_std=float(st["std"][-1]))
+        if w is None:
+            w = csv.DictWriter(f, fieldnames=list(row))
+            w.writeheader()
+        w.writerow(row)
+        f.flush()
+        print(" ".join(f"{k}={v:.3g}" if isinstance(v, float) else f"{k}={v}" for k, v in row.items()), flush=True)
+        if (c + 1) % 10 == 0 or c == calls - 1:
+            with open(out / "teacher.pkl", "wb") as fp:
+                pickle.dump(dict(params=jax.device_get(r.ts.params), norm=jax.device_get(r.norm)), fp)
+    print("== done ==", flush=True)
+
+
+if __name__ == "__main__":
+    main()
