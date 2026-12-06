@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ctext y='26' font-size='26'%3E%F0%9F%9A%81%3C/text%3E%3C/svg%3E" />
+    <title>StampFly ビジュアライザー</title>
+    <style>
+      :root { color-scheme: dark; }
+      * { box-sizing: border-box; }
+      html, body { height: 100%; margin: 0; background: #0e1116; }
+      body { font-family: ui-monospace, "DejaVu Sans Mono", monospace; color: #dfe4ec; }
+      #app { position: fixed; inset: 0; }
+      #app canvas { display: block; width: 100%; height: 100%; }
+      #hud, #log {
+        position: fixed; padding: 12px 14px; border-radius: 8px;
+        background: rgba(14, 17, 22, 0.82); border: 1px solid #2a3442;
+        font-size: 13px; line-height: 1.7; white-space: pre; pointer-events: none;
+      }
+      #hud { top: 16px; left: 16px; min-width: 260px; }
+      #log { bottom: 16px; left: 16px; max-width: 60vw; white-space: normal; font-size: 12px; color: #9fb0c6; }
+      #log:empty { display: none; }
+      #legend {
+        position: fixed; top: 16px; right: 16px; padding: 12px 14px; border-radius: 8px;
+        background: rgba(14, 17, 22, 0.82); border: 1px solid #2a3442; font-size: 12px; line-height: 1.8;
+      }
+      .ok { color: #6ee7a8; } .ng { color: #ff8a8a; }
+      button {
+        font: inherit; font-size: 12px; color: #dfe4ec; background: #1b2430;
+        border: 1px solid #33465c; border-radius: 6px; padding: 5px 9px; cursor: pointer;
+      }
+      button:hover { background: #24344a; }
+      button:active { background: #2d4159; }
+      .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+    <div id="hud">起動中...</div>
+    <div id="legend">
+      <div><span class="sw" style="background:#ff5252"></span>赤い矢印 = 機首 (モデル +X)</div>
+      <div><span class="sw" style="background:#4caf50"></span>緑の球 = 右 (モデル +Z)</div>
+      <div><span class="sw" style="background:#4f7fff"></span>青い三角 = 基準方位 (yaw 0)</div>
+      <div style="margin-top:10px">
+        <button id="zeroYaw" type="button">いまの向きを正面にする (Z)</button>
+        <button id="clearYaw" type="button">解除 (X)</button>
+      </div>
+      <div style="margin-top:8px;color:#8ea0b8">ドラッグで視点回転 / ホイールで拡大</div>
+    </div>
+    <div id="log"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,4 @@
+[submodule "ecosystem"]
+	path = ecosystem
+	url = https://github.com/M5Fly-kanazawa/stampfly_ecosystem.git
+	ignore = dirty

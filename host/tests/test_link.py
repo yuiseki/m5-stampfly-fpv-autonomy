@@ -1,0 +1,236 @@
+"""Link (host/sfa/link.py) against a fake serial port: no hardware."""
+import os
+import struct
+import sys
+import threading
+import time
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from sfa import proto  # noqa: E402
+from sfa.link import Link  # noqa: E402
+
+
+class FakePort:
+    """Serial-like: write() records host->bridge bytes, read() returns what the test pushes."""
+
+    def __init__(self):
+        self.written = bytearray()
+        self.rx = bytearray()
+        self.cv = threading.Condition()
+        self.closed = False
+
+    def write(self, b):
+        with self.cv:
+            self.written += b
+        return len(b)
+
+    def read(self, n=1):
+        with self.cv:
+            if not self.rx:
+                self.cv.wait(0.02)
+            out, self.rx = bytes(self.rx[:n]), self.rx[n:]
+            return out
+
+    def push(self, frame):
+        with self.cv:
+            self.rx += proto.cobs_encode(frame) + b"\x00"
+            self.cv.notify_all()
+
+    def close(self):
+        self.closed = True
+
+    def frames(self):
+        with self.cv:
+            return proto.Deframer().feed(bytes(self.written))
+
+
+def telem(seq=1, state=5, flags=proto.TF_FLYING | proto.TF_ARMED, last_cmd_seq=0):
+    body = proto.MAGIC + bytes([proto.VERSION, proto.T_TELEM]) + proto._TELEM.pack(
+        seq, 1000, state, 3, flags, 80, 3900, last_cmd_seq, 5, *([0.0] * 15), 300, 0, 0, 0, 0, -50,
+        0, 0, 0, 0.0, 0.0, 0.0, 0.0, 0, 0, 0, 0, 0.0, 0.0, 0, 0.0, 0.0, 0.0, 0.0, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0)[:-2]
+    return body + struct.pack("<H", proto.crc16(body))
+
+
+def ack(ref_type, ref_seq, result=0):
+    body = proto.MAGIC + bytes([proto.VERSION, proto.T_ACK]) + struct.pack("<HBHB", 0, ref_type, ref_seq, result)
+    return body + struct.pack("<H", proto.crc16(body))
+
+
+def wait_for(pred, timeout=1.0):
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < timeout:
+        if pred():
+            return True
+        time.sleep(0.005)
+    return False
+
+
+def test_latest_telemetry_is_kept():
+    port = FakePort()
+    with Link(port) as link:
+        port.push(telem(seq=1))
+        port.push(telem(seq=2, state=4))
+        assert wait_for(lambda: link.telem is not None and link.telem.seq == 2)
+        assert link.telem.state_name == "TAKEOFF"
+        assert link.telem_age() < 0.5
+
+
+def test_action_waits_for_its_ack():
+    port = FakePort()
+    with Link(port) as link:
+        def responder():
+            assert wait_for(lambda: any(proto.parse(f).type == "action" for f in port.frames()))
+            f = next(proto.parse(f) for f in port.frames() if proto.parse(f).type == "action")
+            port.push(ack(proto.T_ACTION, f.seq, 0))
+        threading.Thread(target=responder, daemon=True).start()
+        assert link.takeoff(timeout=1.0) == "ok"
+
+
+def test_action_reports_timeout_without_ack():
+    port = FakePort()
+    with Link(port) as link:
+        assert link.land(timeout=0.1) == "timeout"
+
+
+def test_velocity_streams_at_50hz_and_stops_on_hold():
+    port = FakePort()
+    with Link(port) as link:
+        link.set_velocity(0.2, 0.0, 0.0, 0.0)
+        time.sleep(0.5)
+        vels = [proto.parse(f) for f in port.frames() if proto.parse(f).type == "vel"]
+        assert 20 <= len(vels) <= 30, len(vels)
+        assert abs(vels[-1].vx - 0.2) < 1e-6  # float32 on the wire
+        assert all(b.seq != a.seq for a, b in zip(vels, vels[1:]))
+        link.stop_stream()
+        n = len([f for f in port.frames() if proto.parse(f).type == "vel"])
+        time.sleep(0.2)
+        assert len([f for f in port.frames() if proto.parse(f).type == "vel"]) == n
+
+
+def test_heartbeat_keeps_the_link_alive_without_a_velocity_stream():
+    """While nothing is streamed the host still pings at >= 10 Hz, so the vehicle's 0.3 s hover never triggers."""
+    port = FakePort()
+    with Link(port, heartbeat_hz=20) as link:
+        time.sleep(0.5)
+        pings = [proto.parse(f) for f in port.frames() if proto.parse(f).type == "ping"]
+        assert len(pings) >= 8
+        del link
+
+
+def test_emergency_is_sent_even_when_streaming():
+    port = FakePort()
+    with Link(port) as link:
+        link.set_velocity(0.1, 0, 0, 0)
+        link.emergency(timeout=0.05)
+        acts = [proto.parse(f) for f in port.frames() if proto.parse(f).type == "action"]
+        assert acts and acts[-1].action == proto.ACT_EMERGENCY
+        # streaming stops: an emergency must not be followed by more velocity commands
+        n = len([f for f in port.frames() if proto.parse(f).type == "vel"])
+        time.sleep(0.15)
+        assert len([f for f in port.frames() if proto.parse(f).type == "vel"]) == n
+
+
+def test_close_stops_threads():
+    port = FakePort()
+    link = Link(port)
+    link.close()
+    assert port.closed
+
+
+class BlockingPort(FakePort):
+    """Like pyserial: read(n) waits until n bytes are buffered or the timeout passes; in_waiting is what is buffered."""
+
+    def __init__(self, timeout=0.5):
+        super().__init__()
+        self.timeout = timeout
+
+    @property
+    def in_waiting(self):
+        with self.cv:
+            return len(self.rx)
+
+    def read(self, n=1):
+        with self.cv:
+            self.cv.wait_for(lambda: len(self.rx) >= n, self.timeout)
+            out, self.rx = bytes(self.rx[:n]), self.rx[n:]
+            return out
+
+
+def test_a_frame_is_delivered_without_waiting_for_the_read_timeout():
+    # Found on hardware 2026-12-04: read(256) held each ~100-byte frame until the 20 ms timeout, so every
+    # ping measured 20 ms. A short frame must reach the caller long before the port timeout.
+    port = BlockingPort(timeout=0.5)
+    with Link(port) as link:
+        time.sleep(0.05)
+        t0 = time.monotonic()
+        port.push(telem(seq=7))
+        assert wait_for(lambda: link.telem is not None and link.telem.seq == 7, timeout=1.0)
+        assert time.monotonic() - t0 < 0.1
+
+
+def test_on_telem_sees_every_frame_in_order():
+    seen = []
+    port = FakePort()
+    with Link(port, on_telem=lambda f: seen.append(f.seq)) as link:
+        for s in (1, 2, 4):
+            port.push(telem(seq=s))
+        assert wait_for(lambda: len(seen) == 3)
+        assert seen == [1, 2, 4] and link.telem.seq == 4
+
+
+def test_bench_sends_the_frame_and_waits_for_its_ack():
+    port = FakePort()
+    with Link(port) as link:
+        def answer():
+            assert wait_for(lambda: any(f[3] == proto.T_BENCH for f in port.frames()))
+            f = next(f for f in port.frames() if f[3] == proto.T_BENCH)
+            seq, motor, duty, ms = struct.unpack("<HBBH", f[4:10])
+            assert (motor, duty, ms) == (proto.BENCH_ALL, 30, 20000)
+            port.push(ack(proto.T_BENCH, seq))
+        th = threading.Thread(target=answer)
+        th.start()
+        assert link.bench(proto.BENCH_ALL, 30, 20.0) == "ok"
+        th.join()
+
+
+def test_mute_stops_every_transmission_and_unmute_resumes():
+    # the link-loss test on hardware: the host goes silent (no VEL, no heartbeat) while telemetry keeps arriving
+    port = FakePort()
+    with Link(port, heartbeat_hz=20) as link:
+        link.set_velocity(0.1, 0, 0, 0)
+        time.sleep(0.1)
+        link.mute(True)
+        time.sleep(0.05)
+        n0 = len(port.frames())
+        port.push(telem(seq=3))
+        time.sleep(0.3)
+        assert len(port.frames()) == n0                  # nothing sent while muted
+        assert wait_for(lambda: link.telem is not None and link.telem.seq == 3)  # but still receiving
+        link.mute(False)
+        assert wait_for(lambda: len(port.frames()) > n0)
+
+
+def test_a_corrupt_frame_is_skipped_and_reading_goes_on():
+    port = FakePort()
+    with Link(port) as link:
+        bad = bytearray(telem(seq=1))
+        bad[-1] ^= 0xFF  # CRC mismatch
+        port.push(bytes(bad))
+        port.push(telem(seq=2))
+        assert wait_for(lambda: link.telem is not None and link.telem.seq == 2)
+
+
+def test_an_exception_in_on_telem_does_not_stop_reading():
+    seen = []
+
+    def cb(f):
+        seen.append(f.seq)
+        if f.seq == 1:
+            raise RuntimeError("viewer bug")
+
+    port = FakePort()
+    with Link(port, on_telem=cb) as link:
+        port.push(telem(seq=1))
+        port.push(telem(seq=2))
+        assert wait_for(lambda: seen == [1, 2])
+        assert link.telem.seq == 2 and link.callback_errors == 1

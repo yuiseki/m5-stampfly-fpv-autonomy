@@ -1,5 +1,18 @@
-*.egg-info/
+# secrets and per-person settings
+local.env
+firmware/xiao/main/secrets.h
+# firmware builds
+build/
+firmware/*/managed_components/
+firmware/*/sdkconfig.old
+# python
 .venv/
 __pycache__/
-logs/
-runs/
+*.pyc
+*.egg-info/
+# sim outputs that are not results
+sim/logs/
+sim/runs/
+# viz
+viz/node_modules/
+viz/dist/

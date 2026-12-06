@@ -1,0 +1,15 @@
+Experiment (2026-12-05): BMI270 accelerometer range +-16 g instead of +-8 g. Applied by
+scripts/build.sh vehicle --acc16g to a copy of the upstream tree under build/, never to the submodule.
+If the vibration offset of the accelerometer z comes from saturation before the BMI270's digital filter
+and that saturation follows the range setting, the offset should shrink with twice the headroom.
+--- a/firmware/vehicle/components/sf_hal_bmi270/include/bmi270_wrapper.hpp
++++ b/firmware/vehicle/components/sf_hal_bmi270/include/bmi270_wrapper.hpp
+@@ -115,7 +115,7 @@
+             config.skip_bus_init = false;
+ 
+             // Default sensor settings for drone control
+-            config.accel_range = BMI270_ACC_RANGE_8G;
++            config.accel_range = BMI270_ACC_RANGE_16G;
+             config.gyro_range = BMI270_GYR_RANGE_2000DPS;
+             config.accel_odr = BMI270_ACC_ODR_1600HZ;
+             config.gyro_odr = BMI270_GYR_ODR_1600HZ;
