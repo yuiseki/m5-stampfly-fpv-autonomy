@@ -8,15 +8,25 @@
 #   scripts/flash.sh xiao                XIAO_MAC
 #   VEHICLE_BUILD=build/vehicle-acc8g scripts/flash.sh vehicle   another build of the vehicle
 #   PORT=/dev/cu.usbmodem1101 scripts/flash.sh bridge            give the port directly (e.g. macOS)
+#   ESPTOOL=~/venv/bin/esptool scripts/flash.sh xiao             a given esptool
 # Unplug the StampFly's USB cable again before flying.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 [ -f "$ROOT/local.env" ] || { echo "copy local.env.example to local.env and fill in the MACs"; exit 2; }
 # shellcheck disable=SC1091
 source "$ROOT/local.env"
-IDF_PATH="${IDF_PATH:-$HOME/esp/esp-idf-v5.5.2}"
-# shellcheck disable=SC1091
-source "$IDF_PATH/export.sh" >/dev/null 2>&1
+# esptool: $ESPTOOL if set, else ESP-IDF's (IDF_PATH), else esptool on PATH (pip install esptool). Flashing only needs
+# esptool and the build output, so it can run on another computer than the one that built.
+if [ -z "${ESPTOOL:-}" ]; then
+  IDF_PATH="${IDF_PATH:-$HOME/esp/esp-idf-v5.5.2}"
+  if [ -f "$IDF_PATH/export.sh" ]; then
+    # shellcheck disable=SC1091
+    source "$IDF_PATH/export.sh" >/dev/null 2>&1
+    ESPTOOL=esptool.py
+  else
+    ESPTOOL=esptool
+  fi
+fi
 lc() { echo "$1" | tr "[:upper:]" "[:lower:]"; }
 by_id() { echo "/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_$(echo "$1" | tr "[:lower:]" "[:upper:]")-if00"; }
 target="${1:-}"
@@ -37,7 +47,7 @@ if command -v fuser >/dev/null && fuser "$DEV" >/dev/null 2>&1; then
   echo "FLASH FAILED: $DEV is open in another program (close the monitor or the link first)"; exit 4
 fi
 cd "$B"
-E=(esptool.py --chip esp32s3 --port "$DEV" -b 921600)
+E=($ESPTOOL --chip esp32s3 --port "$DEV" -b 921600)
 if [ "$target" = vehicle ] && [ "${2:-}" = "--erase" ]; then "${E[@]}" erase_flash; fi
 # shellcheck disable=SC2046
 "${E[@]}" --before default_reset --after hard_reset write_flash $(tr '\n' ' ' < flash_args)
