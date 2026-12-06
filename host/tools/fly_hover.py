@@ -49,6 +49,8 @@ def parse_args(argv=None):
                     help="path: flight plan JSON, e.g. plans/a_to_b_hover.json "
                          '{"legs": [{"go": 0.9}, {"turn": 88}], "end_hold": 3}; copied next to the flight CSV')
     ap.add_argument("--stick-s", type=float, default=2.0, help="[s] stick: how long the host has the sticks")
+    ap.add_argument("--stick-move", type=float, default=0.0,
+                    help="[m] stick: after 1 s on sticks shift the hold's target this far forward")
     ap.add_argument("--stick-tilt", type=float, default=10.0, help="[deg] stick: tilt limit of the host's hover")
     ap.add_argument("--vx", type=float, default=0.1, help="[m/s] forward speed for velfs")
     ap.add_argument("--vy", type=float, default=0.0, help="[m/s] rightward speed for velfs (body frame; negative = left)")
@@ -344,7 +346,7 @@ def stick(a, link, wait, bad, cmd):
         return r
     hold = StickHold(sum(thr) / len(thr), max_tilt_deg=a.stick_tilt)
     print(f"STICK for {a.stick_s:g} s: hover throttle {hold.hover_thr:.3f}", flush=True)
-    refused = [False]
+    refused, n = [False], [0]
 
     def step(t):  # every 20 ms from wait()
         if t.stick_inhibit:
@@ -352,6 +354,10 @@ def stick(a, link, wait, bad, cmd):
             return True
         if bad(t):
             return True
+        n[0] += 1
+        if n[0] == 51 and getattr(a, "stick_move", 0.0):         # after 1 s on sticks
+            hold.move(a.stick_move, t.att[2])
+            print(f"target {a.stick_move:+.2f} m forward", flush=True)
         cmd["sticks"] = hold.step(t)
         cmd["phase"] = "stick"
         link.set_sticks(*cmd["sticks"])

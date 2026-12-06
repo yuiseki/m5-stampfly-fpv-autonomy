@@ -54,6 +54,11 @@ class StickHold:
         self.max_thr_up, self.max_thr_down = max_thr_up, max_thr_down
         self.target = None      # (x, y, z) in the telemetry's frame (NED)
 
+    def move(self, forward_m, yaw):
+        """Shift the target forward_m along the heading yaw [rad]; the hold then flies there (tilt-limited)."""
+        tx, ty, tz = self.target
+        self.target = (tx + forward_m * math.cos(yaw), ty + forward_m * math.sin(yaw), tz)
+
     def step(self, telem):
         """Sticks (throttle, roll, pitch, yaw) for this telemetry frame."""
         x, y, z = telem.pos

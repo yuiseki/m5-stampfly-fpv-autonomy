@@ -9,7 +9,7 @@ cd sim
 ```sh
 uv venv --python 3.12 .venv
 uv pip install --python .venv/bin/python "jax[cpu]" flax optax numpy pyyaml opencv-python-headless \
-    matplotlib pytest imageio imageio-ffmpeg
+    matplotlib pytest imageio imageio-ffmpeg pyserial
 uv pip install --python .venv/bin/python -e .
 ```
 

@@ -317,3 +317,10 @@ def test_stick_ends_at_a_guard_and_hands_back_first():
 def test_stick_args():
     a = fly_hover.parse_args(["--port", "x", "--scenario", "stick"])
     assert a.stick_s == 2.0 and a.stick_tilt == 10.0
+
+
+def test_stick_move_shifts_the_target_forward_after_one_second():
+    link = StickLink()
+    fly_hover.stick(stick_args(stick_s=2.0, stick_move=0.3), link, stick_wait(link, lambda *_: None),
+                    lambda t: False, {"phase": "", "sticks": ""})
+    assert all(s[2] == 0.0 for s in link.sticks[:50]) and all(s[2] < -0.05 for s in link.sticks[50:])

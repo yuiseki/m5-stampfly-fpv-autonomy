@@ -84,3 +84,12 @@ def test_the_yaw_stick_stays_centred():
     h = StickHold(0.5)
     h.step(telem(att=(0, 0, 1.0)))
     assert h.step(telem(att=(0, 0, 1.3)))[3] == 0.0          # STABILIZE holds the heading with a centred stick
+
+
+def test_move_shifts_the_target_along_the_heading():
+    h = StickHold(0.5)
+    h.step(telem(pos=(1.0, 2.0, -0.5), att=(0, 0, math.pi / 2)))
+    h.move(0.3, math.pi / 2)                                   # heading +y: forward is +y
+    assert abs(h.target[0] - 1.0) < 1e-9 and abs(h.target[1] - 2.3) < 1e-9 and h.target[2] == -0.5
+    thr, roll, pitch, yaw = h.step(telem(pos=(1.0, 2.0, -0.5), att=(0, 0, math.pi / 2)))
+    assert pitch < -0.05 and roll == 0.0                        # nose down: towards the target ahead
