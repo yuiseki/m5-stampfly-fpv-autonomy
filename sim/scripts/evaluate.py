@@ -29,6 +29,7 @@ CONDITIONS = {
     # 12 gates in a closed loop (30 deg between gates), 2 laps = 24 passes; 3 s per gate before the timeout
     "circuit12_nominal": (CIRCUIT12, False, 105),
     "circuit12_randomised": (CIRCUIT12, True, 106),
+    "circuit12_oval_randomised": (CIRCUIT12 + ["course.circuit_oval=0.3"], True, 107),   # ovals: uneven turns and spacing
 }
 
 
