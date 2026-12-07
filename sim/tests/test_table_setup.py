@@ -80,7 +80,7 @@ def test_frame_and_table_colours(env):
     col, depth = _ray_colour(env, dom, crs, bar)
     assert depth == pytest.approx(np.linalg.norm(bar - (gp - 1.5 * R[:, 0])), abs=0.03)
     assert np.allclose(col, np.asarray(cc["gate_rgb"]), atol=1e-4)    # facing the frame: shade 1
-    edge = gp + R @ np.array([-cc["table"]["top"] / 2, 0.0, cc["gate_height"] - cc["table"]["height"] + 0.01])
+    edge = gp + R @ np.array([-cc["table"]["top"] / 2, 0.0, C.gate_centre_height(cc) - cc["table"]["height"] + 0.01])
     col, _ = _ray_colour(env, dom, crs, edge)                           # the table top's front edge
     assert np.allclose(col, np.asarray(cc["table_rgb"]), atol=1e-4)
 
@@ -191,3 +191,17 @@ def test_default_still_ends_on_the_last_gate(env):
     s = _put_before_gate(env, env.reset(jax.random.PRNGKey(1)), -0.004, 0.5)
     s, r, d, info = env.step(s, env.sticks_to_action(s.prev_action))
     assert bool(info["passed"]) and bool(d) and int(s.outcome) == 1
+
+
+@pytest.mark.parametrize("inner", [0.19, 0.40, 0.60])
+def test_the_table_top_is_at_its_height_whatever_the_gate_size(inner):
+    """The frame stands on the table: the opening's centre follows from the table's height and the frame's size."""
+    cfg = config.load(overrides=SETUP + [f"course.gate_inner={inner}"])
+    cc, t = cfg["course"], cfg["course"]["table"]
+    assert C.gate_centre_height(cc) == pytest.approx(t["height"] + inner / 2 + cc["gate_border"])
+    s = Env(cfg).reset(jax.random.PRNGKey(0))
+    gz = float(s.course.pos[0, 2])                                       # world z (NED) of the opening's centre
+    assert -gz == pytest.approx(C.gate_centre_height(cc), abs=cc["gate_height_jitter"] + 1e-6)
+    bx = np.asarray(C.boxes_for(C.gate_boxes(cc), gz))
+    assert gz + bx[4, 0, 2] == pytest.approx(-t["height"], abs=1e-6)     # the top's upper surface
+    assert gz + bx[5, 1, 2] == pytest.approx(0.0, abs=1e-6)              # the legs reach the floor

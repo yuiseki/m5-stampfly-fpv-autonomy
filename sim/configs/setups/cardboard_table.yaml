@@ -11,7 +11,7 @@ course:
   gate_inner: 0.40
   gate_border: 0.05
   gate_depth: 0.01              # [m] corrugated board, with a margin
-  gate_height: 0.77             # [m] centre of the opening above the floor (table 0.52 + border 0.05 + 0.20)
+  gate_height: 0.77             # [m] not used on a table: the centre is table.height + gate_inner/2 + gate_border
   gate_height_jitter: 0.01      # [m] +- when randomised (the table fixes the height)
   gate_stand: table
   table:

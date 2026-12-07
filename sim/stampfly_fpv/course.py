@@ -66,6 +66,14 @@ def gate_boxes(cfg_course):
     raise ValueError(f"unknown gate_stand {stand!r}")
 
 
+def gate_centre_height(cc):
+    """Height of the opening's centre above the floor [m]: course.gate_height, except on a table, where the frame
+    stands on the top and the centre follows from the table's height and the frame's size."""
+    if cc.get("gate_stand", "post") == "table":
+        return cc["table"]["height"] + cc["gate_inner"] / 2 + cc["gate_border"]
+    return cc["gate_height"]
+
+
 def box_kinds(n_boxes):
     """Surface of each box by index (the layouts of gate_boxes): 0 frame, 1 post or leg (metal), 2 table top."""
     return {5: (0, 0, 0, 0, 1), 7: (0, 0, 0, 0, 2, 1, 1)}[n_boxes]
@@ -192,7 +200,7 @@ def sample(key, cc, randomize=False, rc=None):
     lim = room[:2] / 2 - margin
     xy = jnp.clip(xy - centre, -lim, lim)
     start_xy = jnp.clip(start_xy - centre, -lim, lim)
-    gz = -jnp.full((MAX_GATES,), cc["gate_height"]) + (u(k[6], -1.0, 1.0, (MAX_GATES,)) * cc.get("gate_height_jitter", 0.15) if randomize else 0.0)
+    gz = -jnp.full((MAX_GATES,), gate_centre_height(cc)) + (u(k[6], -1.0, 1.0, (MAX_GATES,)) * cc.get("gate_height_jitter", 0.15) if randomize else 0.0)
     pos = jnp.concatenate([xy, gz[:, None]], 1)
     sh = -u(k[7], cc["start_height"][0], cc["start_height"][1])
     syaw = jnp.arctan2(xy[0, 1] - start_xy[1], xy[0, 0] - start_xy[0]) + \
@@ -237,7 +245,7 @@ def sample_circuit(key, cc, randomize=False, rc=None):
     xy = xy + u(k[7], -jit_xy, jit_xy, (n, 2))
     xy = jnp.clip(xy, -lim, lim)
     start_xy = jnp.clip(start_xy, -lim, lim)
-    gz = -jnp.full((n,), cc["gate_height"]) + (u(k[8], -1.0, 1.0, (n,)) * cc.get("gate_height_jitter", 0.15) if randomize else 0.0)
+    gz = -jnp.full((n,), gate_centre_height(cc)) + (u(k[8], -1.0, 1.0, (n,)) * cc.get("gate_height_jitter", 0.15) if randomize else 0.0)
     sh = -u(k[9], cc["start_height"][0], cc["start_height"][1])
     syaw = jnp.arctan2(xy[0, 1] - start_xy[1], xy[0, 0] - start_xy[0]) + \
         u(jax.random.fold_in(key, 99), -1.0, 1.0) * jnp.radians(cc["start_yaw_deg"])
