@@ -2,6 +2,12 @@
 
 M5 StampFly に XIAO ESP32-S3 Sense を載せて FPV 機にし、PC から ESP-NOW で飛行の指令を送って自律飛行させるための、ファームウェア、PC 側の道具、シミュレーション環境です。
 
+| XIAO ESP32-S3 Sense を載せた StampFly | シミュレーションの中で、生徒方策 (FPV の画像だけで飛ぶ) がゲートを周回する |
+|---|---|
+| <img src="docs/images/hardware/xiao-on-stampfly-oblique.png" width="360" alt="XIAO ESP32-S3 Sense を載せた M5 StampFly"> | <img src="docs/images/sim/student-circuit.gif" width="480" alt="シミュレーションの中で 12 ゲートの周回コースを飛ぶ生徒方策"> |
+
+左は実物の機体です ([取り付けと給電](docs/hardware.md))。右はシミュレーションで、実機の飛行ではありません ([結果](docs/sim/results.md))。
+
 ```
                          ESP-NOW                                     USB シリアル
 StampFly (Ecosystem + firmware/app) <------> 中継機 ESP32-S3 (firmware/bridge) <------> PC (host/sfa)
