@@ -1,0 +1,113 @@
+"""The cardboard gate on a side table (configs/setups/cardboard_table.yaml): configuration, geometry, collision,
+colours, and that the default setup renders as before."""
+import numpy as np
+import jax
+import jax.numpy as jnp
+import pytest
+
+from stampfly_fpv import config, course as C, render as Rn, vehicle as V
+from stampfly_fpv.env import Env
+
+SETUP = ["setup=cardboard_table", "course.num_gates=1"]
+
+
+@pytest.fixture(scope="module")
+def cfg():
+    return config.load(overrides=SETUP)
+
+
+@pytest.fixture(scope="module")
+def env(cfg):
+    return Env(cfg)
+
+
+def test_setup_is_merged_and_later_overrides_win():
+    c = config.load(overrides=["setup=cardboard_table", "course.gate_border=0.07"])
+    assert c["course"]["gate_inner"] == pytest.approx(0.40)
+    assert c["course"]["gate_stand"] == "table"
+    assert c["course"]["gate_border"] == pytest.approx(0.07)
+    assert config.load()["course"]["gate_inner"] == pytest.approx(0.60)      # the default is untouched
+
+
+def test_frame_stands_on_the_table_top(cfg):
+    cc = cfg["course"]
+    t = cc["table"]
+    bx = np.asarray(C.boxes_for(C.gate_boxes(cc), -cc["gate_height"]))
+    assert bx.shape == (7, 2, 3)
+    frame_bottom = -cc["gate_height"] + bx[1, 1, 2]                 # world z (NED, floor = 0) of the frame's lower edge
+    assert frame_bottom == pytest.approx(-t["height"], abs=1e-6)
+    top = bx[4]
+    assert -cc["gate_height"] + top[0, 2] == pytest.approx(-t["height"], abs=1e-6)
+    assert np.allclose(top[1, :2] - top[0, :2], t["top"])
+    for leg in bx[5:]:                                                  # the legs reach the floor
+        assert -cc["gate_height"] + leg[1, 2] == pytest.approx(0.0, abs=1e-6)
+
+
+def test_collisions_with_the_table(env):
+    s = env.reset(jax.random.PRNGKey(0))
+    crs = s.course
+    gp, R = np.asarray(crs.pos[0]), np.asarray(C.gate_rot(crs.yaw[0]))
+    t = env.cfg["course"]["table"]
+    world = lambda u, v, z: np.array([*(gp[:2] + R[:2, :2] @ np.array([u, v])), z])  # noqa: E731
+    assert not bool(env._collides(jnp.asarray(gp), crs))                               # the opening's centre
+    assert bool(env._collides(jnp.asarray(world(0.0, 0.0, -t["height"] - 0.03)), crs))  # just above the top
+    assert bool(env._collides(jnp.asarray(world(0.0, 0.0, -t["height"] + t["thickness"] + 0.04)), crs))  # the top from below
+    s0 = t["top"] / 2 - t["leg"] / 2
+    assert bool(env._collides(jnp.asarray(world(s0, -s0, -0.25)), crs))                # a leg
+    assert not bool(env._collides(jnp.asarray(world(0.0, s0, -0.25)), crs))           # the open side, under the top
+
+
+def _ray_colour(env, dom, crs, target):
+    """Colour of the ray from 1.5 m in front of the gate towards `target` (world), white balance included."""
+    gp, R = np.asarray(crs.pos[0]), np.asarray(C.gate_rot(crs.yaw[0]))
+    eye = gp - 1.5 * R[:, 0]
+    d = target - eye
+    d = d / np.linalg.norm(d)
+    # a camera that looks along d: body x = d (level camera, no pitch, at the body origin)
+    yaw, pitch = np.arctan2(d[1], d[0]), np.arcsin(-d[2])
+    quat = V.euler_to_quat(0.0, pitch, yaw)
+    dom = dom.replace(cam_pos=dom.vp.com, cam_pitch=jnp.zeros(()), cam_roll=jnp.zeros(()), fov_scale=jnp.ones(()))
+    col, depth = Rn.render_rays(jnp.zeros((1, 2)), jnp.asarray(eye), quat, dom, crs, env.boxes, env.room)
+    return np.asarray(col[0]), float(depth[0])
+
+
+def test_frame_and_table_colours(env):
+    s = env.reset(jax.random.PRNGKey(0))
+    crs, dom = s.course, s.domain
+    gp, R = np.asarray(crs.pos[0]), np.asarray(C.gate_rot(crs.yaw[0]))
+    cc = env.cfg["course"]
+    bar = gp + R @ np.array([0.0, 0.0, -(cc["gate_inner"] / 2 + cc["gate_border"] / 2)])   # the top bar
+    col, depth = _ray_colour(env, dom, crs, bar)
+    assert depth == pytest.approx(np.linalg.norm(bar - (gp - 1.5 * R[:, 0])), abs=0.03)
+    assert np.allclose(col, np.asarray(cc["gate_rgb"]), atol=1e-4)    # facing the frame: shade 1
+    edge = gp + R @ np.array([-cc["table"]["top"] / 2, 0.0, cc["gate_height"] - cc["table"]["height"] + 0.01])
+    col, _ = _ray_colour(env, dom, crs, edge)                           # the table top's front edge
+    assert np.allclose(col, np.asarray(cc["table_rgb"]), atol=1e-4)
+
+
+def test_default_setup_keeps_its_colours():
+    e = Env(config.load(overrides=["course.num_gates=1"]))
+    d = e.nominal_domain()
+    assert np.allclose(d.gate_rgb, [1.0, 0.42, 0.08])
+    assert np.allclose(d.wb, 1.0)
+    assert float(d.floor_planks) == 0.0
+    assert e.boxes.shape == (5, 2, 3)
+    er = Env(config.load(overrides=["course.num_gates=1"]), randomize=True)
+    dr = er.sample_domain(jax.random.PRNGKey(3))
+    assert np.allclose(dr.gate_rgb, [1.0, 0.42, 0.08]) and np.allclose(dr.wb, 1.0)     # no colour jitter by default
+
+
+def test_colour_randomisation_ranges(cfg):
+    e = Env(cfg, randomize=True)
+    r = cfg["randomize"]
+    doms = jax.vmap(e.sample_domain)(jax.random.split(jax.random.PRNGKey(4), 256))
+    g = np.asarray(doms.gate_rgb) / np.asarray(cfg["course"]["gate_rgb"])
+    lo, hi = (1 - r["colour_jitter"]) * (1 - r["colour_tint"]), (1 + r["colour_jitter"]) * (1 + r["colour_tint"])
+    assert g.min() >= lo - 1e-6 and g.max() <= hi + 1e-6
+    tint = g / g.mean(1, keepdims=True)                                 # the channels of a surface move together
+    assert np.abs(tint - 1).max() < 2 * r["colour_tint"] + 1e-6
+    assert g.std() > 0.05
+    wb = np.asarray(doms.wb)
+    assert wb.min() >= 1 - r["white_balance"] - 1e-6 and wb.max() <= 1 + r["white_balance"] + 1e-6
+    planks = np.asarray(doms.floor_planks)
+    assert 0.5 < planks.mean() < 0.95                                  # mostly planks, some checker

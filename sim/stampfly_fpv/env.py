@@ -49,6 +49,14 @@ class Domain:
     contrast: jnp.ndarray
     noise_std: jnp.ndarray
     hover_thr: jnp.ndarray       # throttle stick that hovers this vehicle (privileged; reward reference)
+    gate_rgb: jnp.ndarray        # (3,) surface colours (render.py), before the white balance
+    post_rgb: jnp.ndarray        # (3,) post or table legs
+    table_rgb: jnp.ndarray       # (3,) table top
+    floor_rgb: jnp.ndarray       # (2, 3) the floor's two tones (checker squares or alternate planks)
+    wall_rgb: jnp.ndarray        # (4, 3)
+    ceil_rgb: jnp.ndarray        # (3,)
+    floor_planks: jnp.ndarray    # 1: a plank floor, 0: a checker floor
+    wb: jnp.ndarray              # (3,) per-channel gain of the camera's white balance
 
 
 @struct.dataclass
@@ -114,7 +122,38 @@ class Env:
             cam_pos=jnp.asarray(self.cfg["vehicle"]["camera"]["position"], jnp.float32),
             fov_scale=jnp.asarray(1.0, jnp.float32), exposure=jnp.asarray(t["exposure"], jnp.float32),
             brightness=jnp.asarray(1.0, jnp.float32), contrast=jnp.asarray(1.0, jnp.float32),
-            noise_std=jnp.asarray(0.01, jnp.float32), hover_thr=V.hover_throttle(vp))
+            noise_std=jnp.asarray(0.01, jnp.float32), hover_thr=V.hover_throttle(vp), **self._nominal_colours())
+
+    def _nominal_colours(self):
+        cc = self.cc
+        f = lambda key, default: jnp.asarray(cc.get(key, default), jnp.float32)  # noqa: E731
+        return dict(gate_rgb=f("gate_rgb", [1.0, 0.42, 0.08]), post_rgb=f("post_rgb", [0.25, 0.25, 0.27]),
+                    table_rgb=f("table_rgb", [0.30, 0.20, 0.14]),
+                    floor_rgb=f("floor_rgb", [[0.52, 0.40, 0.28], [0.40, 0.30, 0.21]]),
+                    wall_rgb=f("wall_rgb", [[0.70, 0.74, 0.80], [0.80, 0.76, 0.66], [0.66, 0.78, 0.70], [0.82, 0.72, 0.74]]),
+                    ceil_rgb=f("ceil_rgb", [0.86, 0.86, 0.84]),
+                    floor_planks=jnp.asarray(1.0 if cc.get("floor_pattern", "checker") == "planks" else 0.0, jnp.float32),
+                    wb=jnp.ones(3, jnp.float32))
+
+    def _sample_colours(self, key, nd):
+        """Surface colours and white balance (randomize: colour_jitter, colour_tint, white_balance, floor_planks_prob;
+        all 0 by default). Drawn from their own key so that the other domain values are the same as without them."""
+        r = self.rc
+        k = iter(jax.random.split(key, 12))
+        c = r.get("colour_jitter", 0.0)     # brightness of a surface, +- (all channels together)
+        t = r.get("colour_tint", 0.0)       # tint of a surface, +- per channel
+        w = r.get("white_balance", 0.0)
+
+        def g(shape):          # shape (..., 3) or (..., 1); one brightness for the channels of a surface
+            kb, kt = jax.random.split(next(k))
+            lum = jax.random.uniform(kb, shape[:-1] + (1,), minval=1 - c, maxval=1 + c)
+            return lum * jax.random.uniform(kt, shape, minval=1 - t, maxval=1 + t)
+        p = r.get("floor_planks_prob", None)
+        planks = nd.floor_planks if p is None else jax.random.bernoulli(next(k), p).astype(jnp.float32)
+        return dict(gate_rgb=nd.gate_rgb * g((3,)), post_rgb=nd.post_rgb * g((3,)), table_rgb=nd.table_rgb * g((3,)),
+                    floor_rgb=nd.floor_rgb * g((1, 3)) * (1 + 0.3 * (g((2, 1)) - 1)), wall_rgb=nd.wall_rgb * g((4, 3)),
+                    ceil_rgb=nd.ceil_rgb * g((3,)), floor_planks=planks,
+                    wb=jax.random.uniform(next(k), (3,), minval=1 - w, maxval=1 + w))
 
     def sample_domain(self, key):
         r = self.rc
@@ -144,7 +183,7 @@ class Env:
             cam_pos=nd.cam_pos + u(-0.005, 0.005, (3,)),
             fov_scale=u(*r["fov_scale"]), exposure=u(*r["exposure"]), brightness=u(*r["brightness"]),
             contrast=u(*r["contrast"]), noise_std=u(*r["noise_std"]),
-            hover_thr=V.hover_throttle(vp))
+            hover_thr=V.hover_throttle(vp), **self._sample_colours(jax.random.fold_in(key, 1234), nd))
 
     # ------------------------------------------------------------------------------------------ reset
     def reset(self, key):

@@ -1,4 +1,4 @@
-"""Gate courses: square gates on a single post, placed in a room. World NED, origin on the floor at the room
+"""Gate courses: square gates on a single post or on a side table, placed in a room. World NED, origin on the floor at the room
 centre. A gate's yaw is the direction it must be flown through (its normal, ccw from +x seen from above in NED,
 i.e. the usual NED heading)."""
 import jax
@@ -23,25 +23,49 @@ def gate_rot(yaw):
     return jnp.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
 
 
+FLOOR = 9.0        # a box whose lower end (max w) is this reaches down to the floor (see boxes_for)
+
+
 def gate_boxes(cfg_course):
-    """Gate-local AABBs (min, max), shape (5, 2, 3): top, bottom, left and right bars, and the post to the floor.
-    The post's lower end is set per gate from its height (see boxes_for)."""
+    """Gate-local AABBs (min, max) with u along the normal, v to the right, w down, origin at the opening's centre.
+    The first four are the frame's top, bottom, left and right bars. Then the stand:
+      gate_stand "post" (default): one post to the floor, shape (5, 2, 3).
+      gate_stand "table": the frame stands on a side table (cfg_course["table"]: square top of side `top`, height
+          `height` to the top surface, `thickness`, and two square legs of side `leg` at the corners of one side,
+          v < 0, as on a C-shaped sofa table), shape (7, 2, 3): top, then the two legs.
+    The ends that reach the floor are set per gate from its height in boxes_for."""
     h = cfg_course["gate_inner"] / 2
     b = cfg_course["gate_border"]
     d = cfg_course["gate_depth"] / 2
     o = h + b
-    return jnp.array([
+    bars = [
         [[-d, -o, -o], [d, o, -h]],       # top (w negative = up)
         [[-d, -o, h], [d, o, o]],         # bottom
         [[-d, -o, -h], [d, -h, h]],       # left
         [[-d, h, -h], [d, o, h]],         # right
-        [[-d, -0.015, o], [d, 0.015, 9.0]],   # post: lower end replaced by the floor in boxes_for
-    ])
+    ]
+    stand = cfg_course.get("gate_stand", "post")
+    if stand == "post":
+        return jnp.array(bars + [[[-d, -0.015, o], [d, 0.015, FLOOR]]])
+    if stand == "table":
+        t = cfg_course["table"]
+        s, th, lg = t["top"] / 2, t["thickness"], t["leg"]
+        return jnp.array(bars + [
+            [[-s, -s, o], [s, s, o + th]],                       # the top, its upper surface under the frame
+            [[-s, -s, o + th], [-s + lg, -s + lg, FLOOR]],       # legs on the v < 0 side
+            [[s - lg, -s, o + th], [s, -s + lg, FLOOR]],
+        ])
+    raise ValueError(f"unknown gate_stand {stand!r}")
+
+
+def box_kinds(n_boxes):
+    """Surface of each box by index (the layouts of gate_boxes): 0 frame, 1 post or leg (metal), 2 table top."""
+    return {5: (0, 0, 0, 0, 1), 7: (0, 0, 0, 0, 2, 1, 1)}[n_boxes]
 
 
 def boxes_for(boxes, gate_z):
-    """Per-gate boxes with the post ending on the floor (world z = 0 -> local w = -gate_z)."""
-    return boxes.at[4, 1, 2].set(-gate_z)
+    """Per-gate boxes with the floor-reaching ends set to the floor (world z = 0 -> local w = -gate_z)."""
+    return boxes.at[:, 1, 2].set(jnp.where(boxes[:, 1, 2] >= FLOOR, -gate_z, boxes[:, 1, 2]))
 
 
 def sample(key, cc, randomize=False, rc=None):
@@ -77,7 +101,7 @@ def sample(key, cc, randomize=False, rc=None):
     lim = room[:2] / 2 - margin
     xy = jnp.clip(xy - centre, -lim, lim)
     start_xy = jnp.clip(start_xy - centre, -lim, lim)
-    gz = -jnp.full((MAX_GATES,), cc["gate_height"]) + (u(k[6], -0.15, 0.15, (MAX_GATES,)) if randomize else 0.0)
+    gz = -jnp.full((MAX_GATES,), cc["gate_height"]) + (u(k[6], -1.0, 1.0, (MAX_GATES,)) * cc.get("gate_height_jitter", 0.15) if randomize else 0.0)
     pos = jnp.concatenate([xy, gz[:, None]], 1)
     sh = -u(k[7], cc["start_height"][0], cc["start_height"][1])
     syaw = jnp.arctan2(xy[0, 1] - start_xy[1], xy[0, 0] - start_xy[0]) + \
@@ -121,7 +145,7 @@ def sample_circuit(key, cc, randomize=False, rc=None):
     xy = xy + u(k[7], -jit_xy, jit_xy, (n, 2))
     xy = jnp.clip(xy, -lim, lim)
     start_xy = jnp.clip(start_xy, -lim, lim)
-    gz = -jnp.full((n,), cc["gate_height"]) + (u(k[8], -0.15, 0.15, (n,)) if randomize else 0.0)
+    gz = -jnp.full((n,), cc["gate_height"]) + (u(k[8], -1.0, 1.0, (n,)) * cc.get("gate_height_jitter", 0.15) if randomize else 0.0)
     sh = -u(k[9], cc["start_height"][0], cc["start_height"][1])
     syaw = jnp.arctan2(xy[0, 1] - start_xy[1], xy[0, 0] - start_xy[0]) + \
         u(jax.random.fold_in(key, 99), -1.0, 1.0) * jnp.radians(cc["start_yaw_deg"])

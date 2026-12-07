@@ -1,0 +1,31 @@
+# A cardboard gate standing on a small side table (merged over default.yaml by the override setup=cardboard_table).
+# The gate: a square frame cut from corrugated cardboard, left its own colour, 0.40 m inside, about 0.05 m wide.
+# The table: a C-shaped side table with a 0.30 m square top 0.52 m above the floor and two metal legs at the
+# corners of one side. The frame stands on the top, so the opening's centre is 0.52 + 0.05 + 0.20 = 0.77 m up.
+# Colours are guesses for a room with a light wooden floor and white walls; they are randomised widely (and the
+# camera's white balance with them), because the XIAO's colour rendering of these surfaces has not been measured.
+course:
+  gate_inner: 0.40
+  gate_border: 0.05
+  gate_depth: 0.01              # [m] corrugated board, with a margin
+  gate_height: 0.77             # [m] centre of the opening above the floor (table 0.52 + border 0.05 + 0.20)
+  gate_height_jitter: 0.01      # [m] +- when randomised (the table fixes the height)
+  gate_stand: table
+  table:
+    top: 0.30                   # [m] square top
+    height: 0.52                # [m] floor to the top surface
+    thickness: 0.02             # [m]
+    leg: 0.02                   # [m] square legs
+  gate_rgb: [0.62, 0.47, 0.32]  # kraft cardboard
+  table_rgb: [0.26, 0.17, 0.12] # dark wood
+  post_rgb: [0.15, 0.15, 0.16]  # black metal legs
+  floor_pattern: planks
+  floor_rgb: [[0.74, 0.71, 0.66], [0.66, 0.63, 0.58]]   # light greyish wood
+  wall_rgb: [[0.88, 0.88, 0.86], [0.86, 0.86, 0.84], [0.88, 0.87, 0.84], [0.84, 0.85, 0.86]]
+  ceil_rgb: [0.90, 0.90, 0.88]
+
+randomize:
+  colour_jitter: 0.25           # +- brightness of each surface (multiplicative)
+  colour_tint: 0.08             # +- per channel of each surface (multiplicative)
+  white_balance: 0.12           # +- per channel gain of the whole image
+  floor_planks_prob: 0.75       # otherwise the checker floor

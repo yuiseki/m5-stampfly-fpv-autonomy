@@ -220,10 +220,12 @@ def main():
                     help="limit the forward stick by the vehicle's estimated speed (deploy.pitch_floor)")
     ap.add_argument("--no-speed-limit", dest="speed_limit", action="store_const", const=None)
     ap.add_argument("--out", default="results/sils_closed_loop")
+    ap.add_argument("--override", action="append", default=[],
+                    help="config override key.sub=value (repeatable), e.g. setup=cardboard_table")
     args = ap.parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    env = Env(config.load(overrides=["course.num_gates=1"]), randomize=False)
+    env = Env(config.load(overrides=["course.num_gates=1"] + args.override), randomize=False)
     fr = FrameRenderer(env)
     pilot = StudentPilot(args.student, env.cfg)
     res = []

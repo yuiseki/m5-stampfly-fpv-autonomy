@@ -15,11 +15,6 @@ import numpy as np
 from . import course as C
 from . import vehicle as V
 
-GATE_RGB = jnp.array([1.0, 0.42, 0.08])
-POST_RGB = jnp.array([0.25, 0.25, 0.27])
-WALL_RGB = jnp.array([[0.70, 0.74, 0.80], [0.80, 0.76, 0.66], [0.66, 0.78, 0.70], [0.82, 0.72, 0.74]])
-FLOOR_A, FLOOR_B = jnp.array([0.52, 0.40, 0.28]), jnp.array([0.40, 0.30, 0.21])
-CEIL_RGB = jnp.array([0.86, 0.86, 0.84])
 
 
 def undistort_points(xd, yd, k1, k2, iters=20):
@@ -90,12 +85,18 @@ def render_rays(xy, pos, quat, dom, crs, boxes, room, light=1.0):
     stripe = (jnp.mod(along, 0.8) < 0.08)
     base = p[:, 2] > -0.10
     band = jnp.abs(p[:, 2] + 1.25) < 0.04
-    wall = WALL_RGB[wall_id] * jnp.where(stripe | band, 0.6, 1.0)[:, None]
+    wall = dom.wall_rgb[wall_id] * jnp.where(stripe | band, 0.6, 1.0)[:, None]
     wall = jnp.where(base[:, None], jnp.array([0.2, 0.2, 0.22]), wall)
     chk = (jnp.floor(p[:, 0] / 0.5) + jnp.floor(p[:, 1] / 0.5)).astype(jnp.int32) % 2 == 0
-    fl = jnp.where(chk[:, None], FLOOR_A, FLOOR_B)
+    # planks: 0.15 m wide along x, 0.9 m long with the joints staggered from plank to plank, two tones
+    plank = jnp.floor(p[:, 1] / 0.15)
+    seg = jnp.floor(p[:, 0] / 0.9 + 0.37 * plank)
+    tone = jnp.mod(plank * 7 + seg * 3, 2) == 0
+    joint = (jnp.mod(p[:, 1], 0.15) < 0.006) | (jnp.mod(p[:, 0] / 0.9 + 0.37 * plank, 1.0) < 0.007)
+    pl = jnp.where(tone[:, None], dom.floor_rgb[0], dom.floor_rgb[1]) * jnp.where(joint, 0.8, 1.0)[:, None]
+    fl = jnp.where(dom.floor_planks > 0.5, pl, jnp.where(chk[:, None], dom.floor_rgb[0], dom.floor_rgb[1]))
     panel = (jnp.mod(p[:, 0], 1.2) < 0.5) & (jnp.mod(p[:, 1], 1.2) < 0.5)
-    ce = CEIL_RGB * jnp.where(panel, 1.15, 1.0)[:, None]
+    ce = dom.ceil_rgb * jnp.where(panel, 1.15, 1.0)[:, None]
     col = jnp.where(floor[:, None], fl, jnp.where(ceil[:, None], ce, wall))
     shade = jnp.where(floor, 1.0, jnp.where(ceil, 0.75, 0.85))
     col = col * shade[:, None]
@@ -113,14 +114,14 @@ def render_rays(xy, pos, quat, dom, crs, boxes, room, light=1.0):
     axg = jnp.transpose(axg, (1, 0, 2)).reshape(d.shape[0], -1)
     j = jnp.argmin(tg, 1)
     t_gate = jnp.min(tg, 1)
-    is_post = (j % boxes.shape[0]) == 4
+    kind = jnp.asarray(C.box_kinds(boxes.shape[0]))[j % boxes.shape[0]]
     gax = jnp.take_along_axis(axg, j[:, None], 1)[:, 0]
     gshade = jnp.where(gax == 0, 1.0, jnp.where(gax == 2, 0.75, 0.6))
-    gcol = jnp.where(is_post[:, None], POST_RGB, GATE_RGB) * gshade[:, None]
+    gcol = jnp.stack([dom.gate_rgb, dom.post_rgb, dom.table_rgb])[kind] * gshade[:, None]
     hit_gate = t_gate < t_room
     col = jnp.where(hit_gate[:, None], gcol, col)
     depth = jnp.where(hit_gate, t_gate, t_room)
-    return jnp.clip(col * light, 0.0, 1.0), depth
+    return jnp.clip(col * dom.wb * light, 0.0, 1.0), depth
 
 
 def _cam_rot_body(dom):

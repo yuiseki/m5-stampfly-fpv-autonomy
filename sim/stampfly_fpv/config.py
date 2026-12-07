@@ -28,6 +28,10 @@ def load(path="default.yaml", overrides=()):
     """The full configuration: the run config with its vehicle file resolved under cfg['vehicle']."""
     cfg = load_yaml(path)
     pairs = [o.split("=", 1) for o in overrides]
+    for key, val in pairs:            # setup=<name>: a physical setup (configs/setups/<name>.yaml) merged first
+        if key == "setup":
+            cfg = _merge(cfg, load_yaml(CONFIGS / "setups" / f"{val}.yaml"))
+    pairs = [(k, v) for k, v in pairs if k != "setup"]
     for key, val in pairs:            # a vehicle file swap first, then the vehicle is resolved, then the rest
         if key == "vehicle":
             cfg["vehicle"] = val

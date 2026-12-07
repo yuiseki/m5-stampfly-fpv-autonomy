@@ -29,6 +29,10 @@ CONDITIONS = {
     # 12 gates in a closed loop (30 deg between gates), 2 laps = 24 passes; 3 s per gate before the timeout
     "circuit12_nominal": (CIRCUIT12, False, 105),
     "circuit12_randomised": (CIRCUIT12, True, 106),
+    # the cardboard gate (0.40 m inside) on a side table, configs/setups/cardboard_table.yaml
+    "table_1gate_nominal": (["setup=cardboard_table", "course.num_gates=1"], False, 111),
+    "table_1gate_randomised": (["setup=cardboard_table", "course.num_gates=1"], True, 112),
+    "table_3gates_randomised": (["setup=cardboard_table", "course.num_gates=3", "course.room=[9.0,7.0,2.4]"], True, 113),
     "circuit12_oval_randomised": (CIRCUIT12 + ["course.circuit_oval=0.3"], True, 107),   # ovals: uneven turns and spacing
 }
 
