@@ -2,8 +2,11 @@
 # The gate: a square frame cut from corrugated cardboard, left its own colour, 0.40 m inside, about 0.05 m wide.
 # The table: a C-shaped side table with a 0.30 m square top 0.52 m above the floor and two metal legs at the
 # corners of one side. The frame stands on the top, so the opening's centre is 0.52 + 0.05 + 0.20 = 0.77 m up.
-# Colours are guesses for a room with a light wooden floor and white walls; they are randomised widely (and the
-# camera's white balance with them), because the XIAO's colour rendering of these surfaces has not been measured.
+# Colours of the cardboard, the table top and the walls are medians measured in real XIAO frames of the author's
+# room at night under ceiling lights (auto white balance and exposure on; 317 frames of a hand-held walk in front of
+# a cardboard gate). Over those frames the cardboard's G/R was 0.79..0.89 and B/R 0.54..0.67 (5th..95th
+# percentile), its luminance 0.38 (shaded side) .. 0.65 (lit), and the whole-frame B/R moved 0.76..0.90 with the
+# auto white balance. The floor colour is a guess from a webcam.
 course:
   gate_inner: 0.40
   gate_border: 0.05
@@ -16,16 +19,16 @@ course:
     height: 0.52                # [m] floor to the top surface
     thickness: 0.02             # [m]
     leg: 0.02                   # [m] square legs
-  gate_rgb: [0.62, 0.47, 0.32]  # kraft cardboard
-  table_rgb: [0.26, 0.17, 0.12] # dark wood
+  gate_rgb: [0.72, 0.61, 0.44]  # cardboard, lit face (measured median)
+  table_rgb: [0.40, 0.37, 0.28] # the side table's top (measured median)
   post_rgb: [0.15, 0.15, 0.16]  # black metal legs
   floor_pattern: planks
   floor_rgb: [[0.74, 0.71, 0.66], [0.66, 0.63, 0.58]]   # light greyish wood
-  wall_rgb: [[0.88, 0.88, 0.86], [0.86, 0.86, 0.84], [0.88, 0.87, 0.84], [0.84, 0.85, 0.86]]
+  wall_rgb: [[0.93, 0.92, 0.81], [0.90, 0.88, 0.76], [0.93, 0.92, 0.81], [0.88, 0.87, 0.78]]   # white walls (measured, often clipped)
   ceil_rgb: [0.90, 0.90, 0.88]
 
 randomize:
   colour_jitter: 0.25           # +- brightness of each surface (multiplicative)
-  colour_tint: 0.08             # +- per channel of each surface (multiplicative)
-  white_balance: 0.12           # +- per channel gain of the whole image
+  colour_tint: 0.06             # +- per channel of each surface (multiplicative)
+  white_balance: 0.08           # +- per channel gain of the whole image (measured frame B/R moved about +-8 %)
   floor_planks_prob: 0.75       # otherwise the checker floor
