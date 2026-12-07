@@ -106,7 +106,11 @@ class Env:
         self.half = self.cc["gate_inner"] / 2
         self.circuit = bool(self.cc.get("circuit", False))     # gates in a closed loop, flown for `laps` laps
         self.laps = int(self.cc.get("laps", 1)) if self.circuit else 1
-        self.max_steps = int(round(self.cc["episode_time"] * self.cc["num_gates"] * self.laps / t["action_period"]))
+        # stop_time > 0: after the last gate the episode goes on for this long; the vehicle has to stop (reward.stop
+        # on |v|^2) without hitting anything, and only then is it a success (not on circuits)
+        self.stop_time = 0.0 if self.circuit else float(self.cc.get("stop_time", 0.0))
+        self.max_steps = int(round((self.cc["episode_time"] * self.cc["num_gates"] * self.laps + self.stop_time)
+                                   / t["action_period"]))
 
     # ------------------------------------------------------------------------------------------ domain
     def nominal_domain(self):
@@ -295,13 +299,18 @@ class Env:
         err = jnp.sqrt(pc[1] ** 2 + pc[2] ** 2)
         gate_err = jnp.where(passed, s1.gate_err.at[g].set(err), s1.gate_err)
         gate = s1.gate + passed.astype(jnp.int32)
-        success = gate >= crs.num * self.laps
+        through = gate >= crs.num * self.laps          # all gates passed
         t_now = s1.tick * self.ctrl_dt
-        pass_time = jnp.where(success & ~s0.done, t_now, s1.pass_time)
+        pass_time = jnp.where(through & (s1.gate < crs.num * self.laps) & ~s0.done, t_now, s1.pass_time)
         collided = self._collides(s1.body.pos, crs)
         e = V.quat_to_euler(s1.body.quat)
         flipped = (jnp.abs(e[0]) > 1.4) | (jnp.abs(e[1]) > 1.4)
-        timeout = t_now >= self.cc["episode_time"] * crs.num * self.laps - 1e-6
+        if self.stop_time > 0:
+            success = through & (t_now >= pass_time + self.stop_time - 1e-6) & ~collided & ~flipped
+        else:
+            success = through
+        stopping = through & ~success                  # after the last gate, before the stop time is up
+        timeout = t_now >= self.cc["episode_time"] * crs.num * self.laps + self.stop_time - 1e-6
         outcome = jnp.select([success, collided, missed, flipped, timeout], [1, 2, 3, 4, 5], 0)
         done = outcome > 0
         # reward
@@ -321,7 +330,8 @@ class Env:
              - rw["action"] * jnp.sum((sticks - hover) ** 2)
              - rw["action_rate"] * jnp.sum((sticks - s0.prev_action) ** 2)
              - rw["body_rate"] * jnp.sum(s1.body.omega ** 2)
-             - rw["speed"] * jnp.maximum(jnp.linalg.norm(s1.body.vel) - rw["speed_limit"], 0.0) ** 2)
+             - rw["speed"] * jnp.maximum(jnp.linalg.norm(s1.body.vel) - rw["speed_limit"], 0.0) ** 2
+             - rw.get("stop", 0.0) * stopping * jnp.sum(s1.body.vel ** 2))
         new = s1.replace(gate=gate, prev_action=sticks,
                          act_hist=jnp.concatenate([sticks[None], s1.act_hist[:-1]]), prev_dist=dist,
                          done=done, outcome=outcome, gate_err=gate_err, pass_time=pass_time)

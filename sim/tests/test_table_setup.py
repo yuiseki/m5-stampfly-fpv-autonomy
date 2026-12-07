@@ -111,3 +111,83 @@ def test_colour_randomisation_ranges(cfg):
     assert wb.min() >= 1 - r["white_balance"] - 1e-6 and wb.max() <= 1 + r["white_balance"] + 1e-6
     planks = np.asarray(doms.floor_planks)
     assert 0.5 < planks.mean() < 0.95                                  # mostly planks, some checker
+
+
+# ---------------------------------------------------------------- the 1.2 m room: start close, stop behind the gate
+SHORT = ["setup=cardboard_table_short"]
+
+
+@pytest.fixture(scope="module")
+def short_env():
+    return Env(config.load(overrides=SHORT))
+
+
+def test_short_room_walls_are_the_given_distance_from_the_gate():
+    cfg = config.load(overrides=SHORT)
+    cc = cfg["course"]
+    for rnd in (False, True):
+        e = Env(cfg, randomize=rnd)
+        for i in range(16):
+            s = e.reset(jax.random.PRNGKey(i))
+            gp, start = np.asarray(s.course.pos[0]), np.asarray(s.course.start_pos)
+            assert np.allclose(gp[:2], 0.0, atol=1e-6)                        # the gate at the room's centre
+            assert cc["room"][0] / 2 == pytest.approx(1.2)
+            R = np.asarray(C.gate_rot(s.course.yaw[0]))
+            d = -(R.T @ (start - gp))[0]                                      # start distance in front of the gate
+            assert cc["start_distance"][0] - 0.01 <= d <= cc["start_distance"][1] + 0.01
+            assert -start[2] >= cc["start_height"][0] - 1e-6
+
+
+def _put_before_gate(env, s, x, speed):
+    Rg = C.gate_rot(s.course.yaw[0])
+    return s.replace(body=s.body.replace(pos=s.course.pos[0] + Rg @ jnp.array([x, 0.0, 0.0]),
+                                         vel=Rg @ jnp.array([speed, 0.0, 0.0])))
+
+
+def test_episode_goes_on_after_the_gate_and_succeeds_after_the_stop_time(short_env):
+    env = short_env
+    s = _put_before_gate(env, env.reset(jax.random.PRNGKey(1)), -0.004, 0.5)
+    hover = env.sticks_to_action(s.prev_action)
+    step = jax.jit(env.step)
+    s, r, d, info = step(s, hover)
+    assert bool(info["passed"]) and not bool(d) and int(s.outcome) == 0
+    stop = env.cfg["course"]["stop_time"]
+    n = int(round(stop / env.cfg["timing"]["action_period"]))
+    for _ in range(n - 2):
+        s, r, d, info = step(s, hover)
+        assert not bool(d)
+    for _ in range(4):
+        s, r, d, info = step(s, hover)
+    assert bool(d) and int(s.outcome) == 1
+
+
+def test_hitting_the_back_wall_after_the_gate_is_a_collision(short_env):
+    env = short_env
+    s = _put_before_gate(env, env.reset(jax.random.PRNGKey(2)), -0.05, 3.0)
+    hover = env.sticks_to_action(s.prev_action)
+    step = jax.jit(env.step)
+    outcome = 0
+    for _ in range(40):
+        s, r, d, info = step(s, hover)
+        if bool(d):
+            outcome = int(s.outcome)
+            break
+    assert outcome == 2
+
+
+def test_moving_after_the_gate_is_penalised(short_env):
+    env = short_env
+    s0 = env.reset(jax.random.PRNGKey(3))
+    hover = env.sticks_to_action(s0.prev_action)
+    s = _put_before_gate(env, s0, -0.004, 0.5)
+    s, *_ = env.step(s, hover)                                          # passed
+    slow = s.replace(body=s.body.replace(vel=s.body.vel * 0.1))
+    _, r_slow, *_ = env.step(slow, hover)
+    _, r_fast, *_ = env.step(s, hover)
+    assert float(r_fast) < float(r_slow) - 0.05
+
+
+def test_default_still_ends_on_the_last_gate(env):
+    s = _put_before_gate(env, env.reset(jax.random.PRNGKey(1)), -0.004, 0.5)
+    s, r, d, info = env.step(s, env.sticks_to_action(s.prev_action))
+    assert bool(info["passed"]) and bool(d) and int(s.outcome) == 1

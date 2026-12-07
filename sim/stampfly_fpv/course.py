@@ -97,7 +97,9 @@ def sample(key, cc, randomize=False, rc=None):
     used = jnp.arange(MAX_GATES) < n
     pts = jnp.concatenate([jnp.where(used[:, None], xy, xy[0]), start_xy[None]])
     centre = 0.5 * (pts.min(0) + pts.max(0))
-    margin = 0.6
+    if cc.get("gate_at_centre", False):      # the first gate at the room's centre (walls at known distances)
+        centre = xy[0]
+    margin = cc.get("room_margin", 0.6)       # [m] gates and start at least this far from the walls
     lim = room[:2] / 2 - margin
     xy = jnp.clip(xy - centre, -lim, lim)
     start_xy = jnp.clip(start_xy - centre, -lim, lim)

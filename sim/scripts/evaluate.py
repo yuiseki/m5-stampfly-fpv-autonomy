@@ -33,6 +33,9 @@ CONDITIONS = {
     "table_1gate_nominal": (["setup=cardboard_table", "course.num_gates=1"], False, 111),
     "table_1gate_randomised": (["setup=cardboard_table", "course.num_gates=1"], True, 112),
     "table_3gates_randomised": (["setup=cardboard_table", "course.num_gates=3", "course.room=[9.0,7.0,2.4]"], True, 113),
+    # the same in a room with 1.2 m in front of the gate and behind it: stop before the back wall (1.5 s after)
+    "short_nominal": (["setup=cardboard_table_short"], False, 121),
+    "short_randomised": (["setup=cardboard_table_short"], True, 122),
     "circuit12_oval_randomised": (CIRCUIT12 + ["course.circuit_oval=0.3"], True, 107),   # ovals: uneven turns and spacing
 }
 

@@ -1,0 +1,24 @@
+# The cardboard gate on the side table in a room with 1.2 m free in front of the gate and 1.2 m behind it.
+# The walls stand in for whatever bounds the free floor; the width (3.0 m) is a guess on the narrow side.
+# The vehicle starts 0.8 to 1.1 m in front of the gate, near the height it holds after take-off (about 0.5 m on
+# the author's vehicle), passes the gate, and has to stop before the back wall: the episode goes on for
+# stop_time after the gate, with a penalty on speed (reward.stop), and a collision then is a failure.
+base: cardboard_table.yaml
+course:
+  num_gates: 1
+  room: [2.4, 3.0, 2.4]
+  gate_at_centre: true          # the gate at the room's centre: 1.2 m to the walls in front and behind
+  start_distance: [0.8, 1.1]
+  room_margin: 0.1              # [m] the start may be this close to the wall in front
+  start_lateral: 0.2
+  start_height: [0.45, 0.9]
+  stop_time: 1.5                # [s] after the gate
+  episode_time: 6.0
+
+reward:
+  speed: 1.0
+  speed_limit: 0.6              # [m/s]
+  stop: 0.5                     # per step after the gate, times |v|^2
+
+randomize:
+  gate_offset: 0.0              # the gate is where the room says (the start is still jittered)
