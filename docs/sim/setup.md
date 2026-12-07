@@ -45,6 +45,23 @@ $LIM .venv/bin/python scripts/replay_3d.py --student checkpoints/student_circuit
     --room "[11.0,11.0,2.4]" --override course.episode_time=3.0 --episodes 1 --seed 3 --out results/replays/student_circuit_3d.mp4
 ```
 
+段ボールのゲートと狭い部屋 (作者の部屋の配置) の学習と評価:
+
+```sh
+TAB="--override setup=cardboard_table --override course.num_gates=3 --override course.room=[9.0,7.0,2.4] --override course.random_num_gates=true"
+SHORT="--override setup=cardboard_table_short --override course.num_gates=1 --override course.room=[2.4,3.0,2.4] --override course.random_num_gates=false"
+$LIM .venv/bin/python scripts/train_teacher.py --out checkpoints/teacher_table --init checkpoints/teacher_slow/teacher.pkl --steps 30000000 $TAB $SLOW
+$LIM .venv/bin/python scripts/train_teacher.py --out checkpoints/teacher_short --init checkpoints/teacher_table/teacher.pkl --steps 30000000 $SHORT
+$LIM .venv/bin/python scripts/train_student.py --teacher checkpoints/teacher_short/teacher.pkl --out checkpoints/student_short \
+    --init checkpoints/student_slow/student.pkl --iters 40 --beta_iters 10 $SHORT
+$LIM .venv/bin/python scripts/train_student.py --teacher checkpoints/teacher_short/teacher.pkl --out checkpoints/student_short --resume --iters 80 --beta_iters 10 $SHORT
+$LIM .venv/bin/python scripts/evaluate.py --teacher checkpoints/teacher_short/teacher.pkl --student checkpoints/student_short/student.pkl \
+    --conditions short_nominal short_randomised --out results/eval_short
+$LIM .venv/bin/python scripts/shadow_replay.py <XIAO の記録> --student checkpoints/student_short/student.pkl --out-csv shadow.csv
+```
+
+散らかった部屋は `$SHORT` の `setup=` を `cardboard_table_short_clutter` に替え、`student_short` から `--beta_iters 5` で 40 反復、`--resume` で 60 反復まで回しました (`checkpoints/student_clutter`)。
+
 GPU を使う場合 (任意)。CUDA 版の JAX を別の仮想環境に入れ、上のコマンドの `.venv` を `.venv-gpu` に読み替えます。作者は RTX 3060 (12 GB) 1 枚で、周回コースの教師 3,000 万ステップを約 16 分、生徒の DAgger を 1 反復 約 10 秒 (CPU では約 150 秒) で回しました。
 
 ```sh

@@ -1,0 +1,29 @@
+{
+ "teacher": "checkpoints/teacher_short/teacher.pkl",
+ "out": "checkpoints/student_clutter",
+ "iters": 40,
+ "num_envs": 256,
+ "steps": 64,
+ "buffer": 150000,
+ "grad_steps": 250,
+ "batch": 256,
+ "beta_iters": 5,
+ "seed": 0,
+ "resume": false,
+ "override": [
+  "setup=cardboard_table_short_clutter",
+  "course.num_gates=1",
+  "course.room=[2.4,3.0,2.4]",
+  "course.random_num_gates=false"
+ ],
+ "init": "checkpoints/student_short/student.pkl",
+ "overrides": [
+  "course.num_gates=3",
+  "course.room=[9.0,7.0,2.4]",
+  "course.random_num_gates=true",
+  "setup=cardboard_table_short_clutter",
+  "course.num_gates=1",
+  "course.room=[2.4,3.0,2.4]",
+  "course.random_num_gates=false"
+ ]
+}
