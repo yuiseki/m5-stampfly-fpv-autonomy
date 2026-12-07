@@ -88,6 +88,8 @@ def main():
     ap.add_argument("--true-pipeline", action="store_true")
     ap.add_argument("--only", nargs="*", default=None)
     ap.add_argument("--conditions", nargs="*", default=None, help="subset of: " + " ".join(CONDITIONS))
+    ap.add_argument("--override", action="append", default=[],
+                    help="config override added after every condition's own (repeatable), e.g. course.background=...")
     args = ap.parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -95,7 +97,7 @@ def main():
     for cname, (ov, rnd, seed) in CONDITIONS.items():
         if args.conditions and cname not in args.conditions:
             continue
-        env = Env(config.load(overrides=ov), randomize=rnd)
+        env = Env(config.load(overrides=ov + args.override), randomize=rnd)
         if args.true_pipeline:
             pol = student_true_pipeline(env, args.student)
             eps = []
