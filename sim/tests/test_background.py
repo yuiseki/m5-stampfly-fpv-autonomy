@@ -131,3 +131,28 @@ def test_env_loads_the_background_and_the_student_sees_it(tmp_path):
     img = np.asarray(Renderer(env).render_surrogate(s, fi, jax.random.PRNGKey(1)))
     img0 = np.asarray(Renderer(plain).render_surrogate(s, fi, jax.random.PRNGKey(1)))
     assert np.abs(img - img0).mean() > 0.05
+
+
+def test_background_prob_switches_the_background_per_episode(tmp_path):
+    from stampfly_fpv.student import ObsBuilder
+    p = tmp_path / "bg.npz"
+    B.save(p, _flat_bg(depth=50.0, origin=(-1.5, -1.5, -1.5), step=1.5))
+    cfg = config.load(overrides=["setup=cardboard_table_short", f"course.background={p}",
+                                 "randomize.background_prob=0.5"])
+    env = Env(cfg, randomize=True)
+    assert float(env.nominal_domain().use_bg) == 1.0
+    doms = jax.vmap(env.sample_domain)(jax.random.split(jax.random.PRNGKey(5), 256))
+    frac = float(np.asarray(doms.use_bg).mean())
+    assert 0.35 < frac < 0.65
+    # an episode without the background renders as if there were none
+    plain = Env(config.load(overrides=["setup=cardboard_table_short"]), randomize=True)
+    s = env.reset(jax.random.PRNGKey(0))
+    s = s.replace(domain=s.domain.replace(use_bg=jnp.asarray(0.0)))
+    fi = {"back": jnp.asarray(0), "back_exposure": jnp.asarray(0)}
+    a = np.asarray(ObsBuilder(env).render_surrogate(s, fi, jax.random.PRNGKey(1)))
+    b = np.asarray(ObsBuilder(plain).render_surrogate(s, fi, jax.random.PRNGKey(1)))
+    assert np.allclose(a, b, atol=1e-5)
+    # the other domain values do not change with background_prob
+    env0 = Env(config.load(overrides=["setup=cardboard_table_short", f"course.background={p}"]), randomize=True)
+    d0, d1 = env0.sample_domain(jax.random.PRNGKey(7)), env.sample_domain(jax.random.PRNGKey(7))
+    assert np.allclose(d0.gate_rgb, d1.gate_rgb) and np.allclose(d0.wb, d1.wb) and float(d0.vp.mass) == float(d1.vp.mass)

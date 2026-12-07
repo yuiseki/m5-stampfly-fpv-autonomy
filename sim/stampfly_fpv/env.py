@@ -63,6 +63,7 @@ class Domain:
     ceil_rgb: jnp.ndarray        # (3,)
     floor_planks: jnp.ndarray    # 1: a plank floor, 0: a checker floor
     wb: jnp.ndarray              # (3,) per-channel gain of the camera's white balance
+    use_bg: jnp.ndarray          # 1: draw the baked background (course.background) if there is one, 0: the plain room
     # wall panels (visual only; course.wall_panels P per wall, default 0 -> shape (4, 0, ...)); walls by render.py's
     # wall index (0: x = +X/2, 1: y = +Y/2, 2: x = -X/2, 3: y = -Y/2). A rectangle is [along0, along1, z0, z1]: along
     # the wall (world y on walls 0 and 2, world x on walls 1 and 3) and world z (NED, z0 < z1 <= 0).
@@ -249,10 +250,10 @@ class Env:
                     wall_rgb=f("wall_rgb", [[0.70, 0.74, 0.80], [0.80, 0.76, 0.66], [0.66, 0.78, 0.70], [0.82, 0.72, 0.74]]),
                     ceil_rgb=f("ceil_rgb", [0.86, 0.86, 0.84]),
                     floor_planks=jnp.asarray(1.0 if cc.get("floor_pattern", "checker") == "planks" else 0.0, jnp.float32),
-                    wb=jnp.ones(3, jnp.float32))
+                    wb=jnp.ones(3, jnp.float32), use_bg=jnp.asarray(1.0, jnp.float32))
 
     def _sample_colours(self, key, nd):
-        """Surface colours and white balance (randomize: colour_jitter, colour_tint, white_balance, floor_planks_prob;
+        """Surface colours and white balance (randomize: colour_jitter, colour_tint, white_balance, floor_planks_prob, background_prob;
         all 0 by default). Drawn from their own key so that the other domain values are the same as without them."""
         r = self.rc
         k = iter(jax.random.split(key, 12))
@@ -266,10 +267,13 @@ class Env:
             return lum * jax.random.uniform(kt, shape, minval=1 - t, maxval=1 + t)
         p = r.get("floor_planks_prob", None)
         planks = nd.floor_planks if p is None else jax.random.bernoulli(next(k), p).astype(jnp.float32)
+        wbk, bgk = next(k), next(k)
+        pb = r.get("background_prob", None)     # chance that an episode has the baked background (else the plain room)
+        use_bg = nd.use_bg if pb is None else jax.random.bernoulli(bgk, pb).astype(jnp.float32)
         return dict(gate_rgb=nd.gate_rgb * g((3,)), post_rgb=nd.post_rgb * g((3,)), table_rgb=nd.table_rgb * g((3,)),
                     floor_rgb=nd.floor_rgb * g((1, 3)) * (1 + 0.3 * (g((2, 1)) - 1)), wall_rgb=nd.wall_rgb * g((4, 3)),
                     ceil_rgb=nd.ceil_rgb * g((3,)), floor_planks=planks,
-                    wb=jax.random.uniform(next(k), (3,), minval=1 - w, maxval=1 + w))
+                    wb=jax.random.uniform(wbk, (3,), minval=1 - w, maxval=1 + w), use_bg=use_bg)
 
     def sample_domain(self, key):
         r = self.rc
