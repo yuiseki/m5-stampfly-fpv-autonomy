@@ -36,6 +36,8 @@ CONDITIONS = {
     # the same in a room with 1.2 m in front of the gate and behind it: stop before the back wall (1.5 s after)
     "short_nominal": (["setup=cardboard_table_short"], False, 121),
     "short_randomised": (["setup=cardboard_table_short"], True, 122),
+    "clutter_nominal": (["setup=cardboard_table_short_clutter"], False, 131),
+    "clutter_randomised": (["setup=cardboard_table_short_clutter"], True, 132),
     "circuit12_oval_randomised": (CIRCUIT12 + ["course.circuit_oval=0.3"], True, 107),   # ovals: uneven turns and spacing
 }
 
