@@ -35,9 +35,9 @@ class ObsBuilder:
         p1, q1 = env.pose_back(s, fi["back"])
         p0, q0 = env.pose_back(s, fi["back_exposure"])
         a = Rn.render_image(self.xy, self.w, self.h, self.ss, p1, q1, s.domain, s.course, env.boxes, env.room,
-                            images=env.wall_images)
+                            images=env.wall_images, bg=env.background)
         b = Rn.render_image(self.xy, self.w, self.h, self.ss, p0, q0, s.domain, s.course, env.boxes, env.room,
-                            images=env.wall_images)
+                            images=env.wall_images, bg=env.background)
         return Rn.surrogate(a, b, s.domain, key)
 
     def init(self, s):

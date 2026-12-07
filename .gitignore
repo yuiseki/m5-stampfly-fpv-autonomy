@@ -27,3 +27,4 @@ protocol/test/test_protocol
 *.console.log
 # local textures (copyrighted images used as wall decals; never committed)
 sim/local_textures/
+sim/local_backgrounds/

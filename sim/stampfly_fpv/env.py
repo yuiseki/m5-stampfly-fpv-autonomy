@@ -162,6 +162,14 @@ class Env:
         # (texels, sizes) for render.render_rays(images=...), or None; the widths [m] for the domain
         self.wall_images = None if imgs is None else imgs[:2]
         self._decal_width = None if imgs is None else imgs[2]
+        # course.background: a baked background (background.py, .npz; relative paths from sim/) that replaces the
+        # room's walls, floor and ceiling in the images; the room box still bounds the flight
+        bgp = self.cc.get("background")
+        self.background = None
+        if bgp:
+            from . import background as BG
+            path = Path(bgp) if Path(bgp).is_absolute() else Path(__file__).resolve().parents[1] / bgp
+            self.background = BG.load(path)[0]
         self.max_steps = int(round((self.cc["episode_time"] * self.cc["num_gates"] * self.laps + self.stop_time)
                                    / t["action_period"]))
 

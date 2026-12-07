@@ -12,6 +12,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from . import background as BG
 from . import course as C
 from . import vehicle as V
 
@@ -114,10 +115,12 @@ def _clutter_hits(o, d, crs):
     return jnp.min(t, 1), crs.clutter_rgb[j] * shade[:, None]
 
 
-def render_rays(xy, pos, quat, dom, crs, boxes, room, light=1.0, images=None):
+def render_rays(xy, pos, quat, dom, crs, boxes, room, light=1.0, images=None, bg=None):
     """Colours (N, 3) in [0, 1] (linear, before exposure effects) for normalised camera coordinates xy, and the
     depth along each ray. Clutter boxes (crs.clutter), wall panels (dom.panel_*) and, with images = Env.wall_images,
-    image decals (dom.decal_*) are drawn when present; without them the image is as it was before they existed."""
+    image decals (dom.decal_*) are drawn when present; without them the image is as it was before they existed.
+    With bg (background.Background, in the first gate's frame) the room's walls, floor and ceiling are replaced by
+    the baked background, and the gates, table and clutter are drawn over it where they are nearer."""
     R = V.quat_to_rot(quat)
     Rcb = _cam_rot_body(dom)
     o = pos + R @ (dom.cam_pos - dom.vp.com)
@@ -154,6 +157,9 @@ def render_rays(xy, pos, quat, dom, crs, boxes, room, light=1.0, images=None):
     col = jnp.where(floor[:, None], fl, jnp.where(ceil[:, None], ce, wall))
     shade = jnp.where(floor, 1.0, jnp.where(ceil, 0.75, 0.85))
     col = col * shade[:, None]
+    if bg is not None:
+        Rg0 = C.gate_rot(crs.yaw[0])
+        col, t_room = BG.lookup(bg, jnp.broadcast_to((o - crs.pos[0]) @ Rg0, d.shape), d @ Rg0)
     # gates
     used = jnp.arange(crs.pos.shape[0]) < crs.num
 
@@ -194,8 +200,8 @@ def _cam_rot_body(dom):
     return jnp.stack([right, down, fwd], axis=1)
 
 
-def render_image(xy, w, h, ss, pos, quat, dom, crs, boxes, room, images=None):
-    col, _ = render_rays(xy, pos, quat, dom, crs, boxes, room, images=images)
+def render_image(xy, w, h, ss, pos, quat, dom, crs, boxes, room, images=None, bg=None):
+    col, _ = render_rays(xy, pos, quat, dom, crs, boxes, room, images=images, bg=bg)
     return col.reshape(h, w, ss * ss, 3).mean(2)
 
 
