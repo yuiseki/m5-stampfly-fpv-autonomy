@@ -1,6 +1,7 @@
 """Gate courses: square gates on a single post or on a side table, placed in a room. World NED, origin on the floor at the room
 centre. A gate's yaw is the direction it must be flown through (its normal, ccw from +x seen from above in NED,
 i.e. the usual NED heading)."""
+from pathlib import Path
 from typing import Optional
 
 import jax
@@ -165,8 +166,63 @@ def sample_clutter(key, cc, xy, yaws, n, start_xy):
     return box.astype(jnp.float32), jnp.clip(rgb, 0.0, 1.0).astype(jnp.float32)
 
 
+def load_track(path, scale=1.0, element=0):
+    """Gates of an FPVTrackside track file (FPVTracksideCore DB/JSON/Track.cs, MIT): a JSON list of tracks (or one
+    track) with TrackElements, each {ElementType, X, Y, Z, Rotation [deg about up], Scale, ScaleY, Decorative, ...} in
+    XNA axes (Y up). Only non-decorative Gate elements (ElementType 1) are kept, in file order, as a closed loop.
+    Returns (n, 3) gate centres in NED (x = X, y = Z, z = -Y; the centre is the element's flight point (0, 1, 0) times
+    its height scale, as in RaceLib TrackElement.GetLocalFlightPath) and (n,) yaws: the element's local Z axis turned
+    by Rotation, flipped where needed to point the way the loop is flown (from the previous gate to the next).
+    `scale` multiplies all distances (metres per track unit), for example to shrink a full-size track to a room."""
+    import json
+    d = json.loads(Path(path).read_text())
+    t = d[element] if isinstance(d, list) else d
+    pos, nrm = [], []
+    for e in t["TrackElements"]:
+        if e.get("ElementType") not in (1, "Gate") or e.get("Decorative", False):
+            continue
+        sy = e.get("ScaleY") or e.get("Scale", 1.0)
+        th = np.radians(e.get("Rotation", 0.0))
+        pos.append([e["X"], e["Z"], -(e["Y"] + sy)])
+        nrm.append([np.sin(th), np.cos(th)])        # local Z (0, 0, 1) turned about up -> (sin, ., cos) -> NED (x, y)
+    pos = np.asarray(pos, float) * scale
+    nrm = np.asarray(nrm, float)
+    n = len(pos)
+    if n == 0:
+        raise ValueError(f"no gates in {path}")
+    travel = np.roll(pos, -1, 0)[:, :2] - np.roll(pos, 1, 0)[:, :2] if n > 1 else nrm
+    nrm = np.where((np.sum(nrm * travel, 1) < 0)[:, None], -nrm, nrm)
+    return pos.astype(np.float32), np.arctan2(nrm[:, 1], nrm[:, 0]).astype(np.float32)
+
+
+def sample_track(key, cc, randomize=False, rc=None):
+    """The course of cc['track'] (load_track; Env puts the gates in cc['_track_pos'] / cc['_track_yaw']), flown as a
+    circuit. The start is start_distance in front of gate 0 along its normal (start_lateral, start_height,
+    start_yaw_deg as for the other courses); with randomize the gates move by gate_offset / gate_yaw_deg."""
+    rc = rc or {}
+    k = jax.random.split(key, 8)
+    u = lambda kk, lo, hi, shape=(): jax.random.uniform(kk, shape, minval=lo, maxval=hi)  # noqa: E731
+    pos = jnp.asarray(cc["_track_pos"], jnp.float32)
+    yaws = jnp.asarray(cc["_track_yaw"], jnp.float32)
+    n = pos.shape[0]
+    if randomize:
+        jx, jy = rc.get("gate_offset", 0.0), jnp.radians(rc.get("gate_yaw_deg", 0.0))
+        pos = pos.at[:, :2].add(u(k[0], -jx, jx, (n, 2)))
+        yaws = yaws + u(k[1], -jy, jy, (n,))
+    nrm = jnp.stack([jnp.cos(yaws[0]), jnp.sin(yaws[0])])
+    side = jnp.stack([-nrm[1], nrm[0]])
+    d = u(k[2], cc["start_distance"][0], cc["start_distance"][1])
+    start_xy = pos[0, :2] - d * nrm + side * u(k[3], -cc["start_lateral"], cc["start_lateral"])
+    sh = -u(k[4], cc["start_height"][0], cc["start_height"][1])
+    syaw = yaws[0] + u(k[5], -1.0, 1.0) * jnp.radians(cc["start_yaw_deg"])
+    return Course(pos, yaws, jnp.asarray(n), jnp.concatenate([start_xy, sh[None]]), syaw,
+                  jnp.zeros((0, 2, 3), jnp.float32), jnp.zeros((0, 3), jnp.float32))
+
+
 def sample(key, cc, randomize=False, rc=None):
     """Sample a course. cc: cfg['course']; rc: cfg['randomize'] (gate jitter when randomize)."""
+    if cc.get("_track_pos") is not None:
+        return sample_track(key, cc, randomize, rc)
     if cc.get("circuit", False):
         return sample_circuit(key, cc, randomize, rc)
     k = jax.random.split(key, 8)

@@ -146,6 +146,11 @@ class Env:
         self.fps = float(t["camera_fps"])
         self.vp0 = V.params_from_config(cfg["vehicle"])
         self.cc = cfg["course"]
+        if self.cc.get("track"):            # a course file (FPVTrackside track): its gates, flown as a circuit
+            tp = Path(self.cc["track"])
+            tp = tp if tp.is_absolute() else Path(__file__).resolve().parents[1] / tp
+            tpos, tyaw = C.load_track(tp, scale=float(self.cc.get("track_scale", 1.0)))
+            self.cc.update(circuit=True, num_gates=len(tpos), _track_pos=tpos.tolist(), _track_yaw=tyaw.tolist())
         self.rc = cfg["randomize"]
         self.rw = cfg["reward"]
         self.radius = float(cfg["vehicle_radius"])
