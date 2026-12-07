@@ -48,9 +48,10 @@ class FrameRenderer:
         return clean, dec, small, nbytes
 
 
-def record_episode(env, policy, key, frames=True, max_steps=None):
+def record_episode(env, policy, key, frames=True, max_steps=None, keep_clean=True):
     """Run one episode with policy(env, s, key) -> action (it may also be a callable taking an obs dict, see
-    train scripts) and record everything needed for the replay."""
+    train scripts) and record everything needed for the replay. keep_clean=False drops the undegraded camera
+    image from the record (a long episode otherwise holds gigabytes of them)."""
     s = env.reset(key)
     step = jax.jit(env.step)
     finfo = jax.jit(env.frame_info)
@@ -74,7 +75,7 @@ def record_episode(env, policy, key, frames=True, max_steps=None):
             vel=np.asarray(s2.body.vel), omega=np.asarray(s2.body.omega), sticks=np.asarray(env.action_to_sticks(a)),
             used=np.asarray(info["sticks_used"]), reward=float(r), gate=int(s2.gate), outcome=int(s2.outcome),
             vbat=float(s2.vbat), frame_k=int(fi["k"]), frame_age=float(fi["age"]), frame_capture=float(fi["capture"]),
-            frame_arrival=float(fi["arrival"]), clean=img[0], degraded=img[1], policy_in=img[2], jpeg_bytes=img[3],
+            frame_arrival=float(fi["arrival"]), clean=img[0] if keep_clean else None, degraded=img[1], policy_in=img[2], jpeg_bytes=img[3],
             ring=ring_sent))
         s = s2
         if bool(d):

@@ -29,6 +29,32 @@ $LIM .venv/bin/python scripts/replay_policy.py --policy student
 $LIM .venv/bin/python scripts/plot_training.py
 ```
 
+周回コース (ゲートを輪に並べて何周もする) の学習、評価、動画:
+
+```sh
+CIRC="--override course.circuit=true --override course.num_gates=12 --override course.laps=2 --override course.room=[11.0,11.0,2.4] --override course.episode_time=3.0 --override course.circuit_oval=0.3"
+SLOW="--override reward.speed=0.5 --override reward.speed_limit=1.2"
+$LIM .venv/bin/python scripts/train_teacher.py --out checkpoints/teacher_circuit --init checkpoints/teacher_slow/teacher.pkl --steps 30000000 $SLOW $CIRC
+$LIM .venv/bin/python scripts/train_student.py --teacher checkpoints/teacher_circuit/teacher.pkl --out checkpoints/student_circuit \
+    --init checkpoints/student_slow/student.pkl --iters 40 --beta_iters 5 $SLOW $CIRC
+$LIM .venv/bin/python scripts/train_student.py --teacher checkpoints/teacher_circuit/teacher.pkl --out checkpoints/student_circuit \
+    --resume --iters 80 --beta_iters 5 $SLOW $CIRC
+$LIM .venv/bin/python scripts/evaluate.py --teacher checkpoints/teacher_circuit/teacher.pkl --student checkpoints/student_circuit/student.pkl \
+    --episodes 64 --conditions circuit12_nominal circuit12_randomised circuit12_oval_randomised --out results/eval_circuit
+$LIM .venv/bin/python scripts/replay_3d.py --student checkpoints/student_circuit/student.pkl --circuit --gates 12 --laps 2 \
+    --room "[11.0,11.0,2.4]" --override course.episode_time=3.0 --episodes 1 --seed 3 --out results/replays/student_circuit_3d.mp4
+```
+
+GPU を使う場合 (任意)。CUDA 版の JAX を別の仮想環境に入れ、上のコマンドの `.venv` を `.venv-gpu` に読み替えます。作者は RTX 3060 (12 GB) 1 枚で、周回コースの教師 3,000 万ステップを約 16 分、生徒の DAgger を 1 反復 約 10 秒 (CPU では約 150 秒) で回しました。
+
+```sh
+uv venv --python 3.12 .venv-gpu
+uv pip install --python .venv-gpu/bin/python "jax[cuda12]" flax optax numpy pyyaml opencv-python-headless scipy imageio imageio-ffmpeg pytest
+uv pip install --python .venv-gpu/bin/python -e .
+export CUDA_VISIBLE_DEVICES=0                  # 使う GPU を 1 枚に限る
+export XLA_PYTHON_CLIENT_MEM_FRACTION=0.7      # JAX が最初に確保する VRAM の割合
+```
+
 SILS との比較には、リポジトリのサブモジュール `ecosystem/` ([StampFly Ecosystem](https://github.com/M5Fly-kanazawa/stampfly_ecosystem)、コミット f0041b76) の SILS を一度ビルドしておきます。Ecosystem の README にある「コアだけ」の構成 (`-DSILS_BUILD_MUJOCO_SMOKE=OFF`) では MuJoCo が取得されず `emu_vehicle` のビルドが止まるので、`ON` にします。
 
 ```sh

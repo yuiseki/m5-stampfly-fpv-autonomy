@@ -221,7 +221,7 @@ def main():
     for ei, key in enumerate(keys):
         if kept >= args.episodes:
             break
-        recs, meta = viz.record_episode(env, pol, key)
+        recs, meta = viz.record_episode(env, pol, key, keep_clean=False)
         seen.append(meta["outcome"])
         print(ei, meta["outcome"], len(recs), flush=True)
         if args.only and meta["outcome"] != args.only:

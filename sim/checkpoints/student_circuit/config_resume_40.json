@@ -1,0 +1,37 @@
+{
+ "teacher": "checkpoints/teacher_circuit/teacher.pkl",
+ "out": "checkpoints/student_circuit",
+ "iters": 80,
+ "num_envs": 256,
+ "steps": 64,
+ "buffer": 150000,
+ "grad_steps": 250,
+ "batch": 256,
+ "beta_iters": 5,
+ "seed": 0,
+ "resume": true,
+ "override": [
+  "reward.speed=0.5",
+  "reward.speed_limit=1.2",
+  "course.circuit=true",
+  "course.num_gates=12",
+  "course.laps=2",
+  "course.room=[11.0,11.0,2.4]",
+  "course.episode_time=3.0",
+  "course.circuit_oval=0.3"
+ ],
+ "init": null,
+ "overrides": [
+  "course.num_gates=3",
+  "course.room=[9.0,7.0,2.4]",
+  "course.random_num_gates=true",
+  "reward.speed=0.5",
+  "reward.speed_limit=1.2",
+  "course.circuit=true",
+  "course.num_gates=12",
+  "course.laps=2",
+  "course.room=[11.0,11.0,2.4]",
+  "course.episode_time=3.0",
+  "course.circuit_oval=0.3"
+ ]
+}
