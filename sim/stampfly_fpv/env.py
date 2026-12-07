@@ -16,11 +16,17 @@ Time structure (all explicit, all tested in tests/test_timing.py):
 Rendering is not done here (teacher training needs none); frame_info() gives which frame the policy sees
 and the poses to draw.
 """
+import warnings
+from pathlib import Path
+from typing import Optional
+
+import cv2
 import jax
 import jax.numpy as jnp
 import numpy as np
 from flax import struct
 
+from . import config
 from . import course as C
 from . import vehicle as V
 
@@ -57,6 +63,15 @@ class Domain:
     ceil_rgb: jnp.ndarray        # (3,)
     floor_planks: jnp.ndarray    # 1: a plank floor, 0: a checker floor
     wb: jnp.ndarray              # (3,) per-channel gain of the camera's white balance
+    # wall panels (visual only; course.wall_panels P per wall, default 0 -> shape (4, 0, ...)); walls by render.py's
+    # wall index (0: x = +X/2, 1: y = +Y/2, 2: x = -X/2, 3: y = -Y/2). A rectangle is [along0, along1, z0, z1]: along
+    # the wall (world y on walls 0 and 2, world x on walls 1 and 3) and world z (NED, z0 < z1 <= 0).
+    panel_rect: Optional[jnp.ndarray] = None    # (4, P, 4)
+    panel_rgb: Optional[jnp.ndarray] = None     # (4, P, 3)
+    panel_kind: Optional[jnp.ndarray] = None    # (4, P) 0 window, 1 curtain, 2 poster / TV
+    # image decals (course.wall_images, N images; Env.wall_images holds the texels): wall index and rectangle as above
+    decal_wall: Optional[jnp.ndarray] = None    # (N,)
+    decal_rect: Optional[jnp.ndarray] = None    # (N, 4)
 
 
 @struct.dataclass
@@ -80,6 +95,39 @@ class EnvState:
     key: jnp.ndarray
     domain: Domain
     course: C.Course
+
+
+PANEL_KIND_P = (0.3, 0.35, 0.35)       # window, curtain, poster / TV
+_WARNED = set()
+
+
+def load_wall_images(entries, max_side=128):
+    """course.wall_images [{path, width_m}] -> ((N, H, W, 3) float texels in [0, 1] (RGB, zero padded), (N, 2) int
+    sizes (h, w), (N,) widths [m]), or None when there are none. A path is relative to sim/ unless absolute; a
+    missing file is skipped with a warning (once per path), so a checkout without the local textures still runs."""
+    imgs, widths = [], []
+    for e in entries or ():
+        path = Path(e["path"])
+        path = path if path.is_absolute() else config.ROOT / path
+        bgr = cv2.imread(str(path), cv2.IMREAD_COLOR)
+        if bgr is None:
+            if str(path) not in _WARNED:
+                _WARNED.add(str(path))
+                warnings.warn(f"wall image {path} not found; left out", UserWarning, stacklevel=2)
+            continue
+        f = min(1.0, max_side / max(bgr.shape[:2]))
+        if f < 1.0:
+            bgr = cv2.resize(bgr, (max(1, round(bgr.shape[1] * f)), max(1, round(bgr.shape[0] * f))), interpolation=cv2.INTER_AREA)
+        imgs.append(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0)
+        widths.append(float(e["width_m"]))
+    if not imgs:
+        return None
+    H, W = max(i.shape[0] for i in imgs), max(i.shape[1] for i in imgs)
+    tex = np.zeros((len(imgs), H, W, 3), np.float32)
+    for j, i in enumerate(imgs):
+        tex[j, :i.shape[0], :i.shape[1]] = i
+    hw = np.array([i.shape[:2] for i in imgs], np.int32)
+    return jnp.asarray(tex), jnp.asarray(hw), np.array(widths, np.float32)
 
 
 OUTCOMES = ["running", "success", "collision", "missed_gate", "flip", "timeout"]
@@ -109,6 +157,11 @@ class Env:
         # stop_time > 0: after the last gate the episode goes on for this long; the vehicle has to stop (reward.stop
         # on |v|^2) without hitting anything, and only then is it a success (not on circuits)
         self.stop_time = 0.0 if self.circuit else float(self.cc.get("stop_time", 0.0))
+        self.n_panels = int(self.cc.get("wall_panels", 0))
+        imgs = load_wall_images(self.cc.get("wall_images", []))
+        # (texels, sizes) for render.render_rays(images=...), or None; the widths [m] for the domain
+        self.wall_images = None if imgs is None else imgs[:2]
+        self._decal_width = None if imgs is None else imgs[2]
         self.max_steps = int(round((self.cc["episode_time"] * self.cc["num_gates"] * self.laps + self.stop_time)
                                    / t["action_period"]))
 
@@ -126,7 +179,58 @@ class Env:
             cam_pos=jnp.asarray(self.cfg["vehicle"]["camera"]["position"], jnp.float32),
             fov_scale=jnp.asarray(1.0, jnp.float32), exposure=jnp.asarray(t["exposure"], jnp.float32),
             brightness=jnp.asarray(1.0, jnp.float32), contrast=jnp.asarray(1.0, jnp.float32),
-            noise_std=jnp.asarray(0.01, jnp.float32), hover_thr=V.hover_throttle(vp), **self._nominal_colours())
+            noise_std=jnp.asarray(0.01, jnp.float32), hover_thr=V.hover_throttle(vp), **self._nominal_colours(),
+            **self._sample_walls(jax.random.PRNGKey(0)))
+
+    def _sample_walls(self, key):
+        """Wall panels and image decals (Domain.panel_*, decal_*), from fold_in(key, 4321) and fold_in(key, 4322)
+        so that the other domain draws do not depend on them. Without panels or images the arrays are empty."""
+        X, Y, Z = (float(v) for v in self.cc["room"])
+        L = jnp.array([Y, X, Y, X])                       # wall lengths by wall index
+        P = self.n_panels
+        out = dict(panel_rect=jnp.zeros((4, P, 4), jnp.float32), panel_rgb=jnp.zeros((4, P, 3), jnp.float32),
+                   panel_kind=jnp.zeros((4, P), jnp.int32), decal_wall=jnp.zeros((0,), jnp.int32),
+                   decal_rect=jnp.zeros((0, 4), jnp.float32))
+        if P > 0:
+            def panel(k, length):
+                k = jax.random.split(k, 12)
+                u = lambda i, lo, hi, shape=(): jax.random.uniform(k[i], shape, minval=lo, maxval=hi)  # noqa: E731
+                kind = jax.random.choice(k[0], 3, p=jnp.asarray(PANEL_KIND_P))
+                # window: large, from near the floor or a sill to near the ceiling
+                win = (u(1, 0.6, 1.6), u(2, 0.05, 0.9), u(3, 1.7, 2.2))
+                # curtain: floor length
+                cur = (u(1, 0.4, 1.4), u(2, 0.0, 0.25), u(3, 1.8, 2.3))
+                # poster / TV
+                pb = u(2, 0.4, 1.3)
+                pos = (u(1, 0.3, 1.1), pb, pb + u(3, 0.3, 0.9))
+                w, bot, top = (jnp.select([kind == 0, kind == 1], [a, b], c) for a, b, c in zip(win, cur, pos))
+                top = jnp.minimum(top, Z - 0.02)
+                bot = jnp.minimum(bot, top - 0.1)
+                w = jnp.minimum(w, length - 0.1)
+                c = u(4, -1.0, 1.0) * (length - w) / 2
+                rect = jnp.stack([c - w / 2, c + w / 2, -top, -bot])
+                wrgb = u(5, 0.15, 0.35) * jnp.array([0.92, 1.0, 0.95])            # dark grey-green glass at night
+                crgb = u(6, 0.75, 0.9) * jnp.array([1.0, 0.96, 0.88])              # light warm fabric
+                plain = u(7, 0.05, 0.95, (3,))
+                sat = u(8, 0.0, 0.25, (3,)).at[jax.random.randint(k[9], (), 0, 3)].set(u(10, 0.75, 1.0))
+                prgb = jnp.where(jax.random.bernoulli(k[11], 0.4), sat, plain)
+                rgb = jnp.select([kind == 0, kind == 1], [wrgb, crgb], prgb)
+                return rect, rgb, kind.astype(jnp.int32)
+            keys = jax.random.split(jax.random.fold_in(key, 4321), 4 * P).reshape(4, P, -1)
+            rect, rgb, kind = jax.vmap(jax.vmap(panel, (0, None)))(keys, L)
+            out.update(panel_rect=rect, panel_rgb=rgb, panel_kind=kind)
+        if self.wall_images is not None:
+            hw = np.asarray(self.wall_images[1])
+            N = hw.shape[0]
+            k = jax.random.split(jax.random.fold_in(key, 4322), 3)
+            wall = jax.random.randint(k[0], (N,), 0, 4)
+            w = jnp.asarray(self._decal_width)
+            h = w * hw[:, 0] / hw[:, 1]
+            c = jax.random.uniform(k[1], (N,), minval=-1.0, maxval=1.0) * jnp.maximum(L[wall] - w, 0.0) / 2
+            zc = -jax.random.uniform(k[2], (N,), minval=1.2, maxval=1.7)
+            out.update(decal_wall=wall.astype(jnp.int32),
+                       decal_rect=jnp.stack([c - w / 2, c + w / 2, zc - h / 2, zc + h / 2], 1).astype(jnp.float32))
+        return out
 
     def _nominal_colours(self):
         cc = self.cc
@@ -187,7 +291,8 @@ class Env:
             cam_pos=nd.cam_pos + u(-0.005, 0.005, (3,)),
             fov_scale=u(*r["fov_scale"]), exposure=u(*r["exposure"]), brightness=u(*r["brightness"]),
             contrast=u(*r["contrast"]), noise_std=u(*r["noise_std"]),
-            hover_thr=V.hover_throttle(vp), **self._sample_colours(jax.random.fold_in(key, 1234), nd))
+            hover_thr=V.hover_throttle(vp), **self._sample_colours(jax.random.fold_in(key, 1234), nd),
+            **self._sample_walls(key))
 
     # ------------------------------------------------------------------------------------------ reset
     def reset(self, key):
@@ -261,6 +366,9 @@ class Env:
             return jnp.any(jnp.linalg.norm(pl - q, axis=1) < r)
         used = jnp.arange(crs.pos.shape[0]) < crs.num
         hits = jax.vmap(gate_hit)(crs.pos, crs.yaw) & used
+        if crs.clutter is not None and crs.clutter.shape[0] > 0:      # boxes standing in the room
+            q = jnp.clip(pos, crs.clutter[:, 0], crs.clutter[:, 1])
+            wall = wall | jnp.any(jnp.linalg.norm(pos - q, axis=1) < r)
         return wall | jnp.any(hits)
 
     def _gate_index(self, gate, crs):

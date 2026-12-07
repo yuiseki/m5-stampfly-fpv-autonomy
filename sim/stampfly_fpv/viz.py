@@ -25,11 +25,12 @@ class FrameRenderer:
         self.xy_vga = Rn.pixel_rays(cam, cam["width"], cam["height"], 1)
         self.pw, self.ph = cam["policy_width"], cam["policy_height"]
         self.quality = cam["jpeg_quality"]
-        boxes, room = env.boxes, env.room
+        boxes, room, images = env.boxes, env.room, env.wall_images
         w, h = cam["width"], cam["height"]
 
         def vga(poss, quats, dom, crs):
-            return jax.vmap(lambda p, q: Rn.render_image(self.xy_vga, w, h, 1, p, q, dom, crs, boxes, room))(poss, quats)
+            return jax.vmap(lambda p, q: Rn.render_image(self.xy_vga, w, h, 1, p, q, dom, crs, boxes, room,
+                                                         images=images))(poss, quats)
         self._vga = jax.jit(vga)
         self.rng = np.random.default_rng(0)
 

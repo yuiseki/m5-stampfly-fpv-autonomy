@@ -1,8 +1,11 @@
 """Gate courses: square gates on a single post or on a side table, placed in a room. World NED, origin on the floor at the room
 centre. A gate's yaw is the direction it must be flown through (its normal, ccw from +x seen from above in NED,
 i.e. the usual NED heading)."""
+from typing import Optional
+
 import jax
 import jax.numpy as jnp
+import numpy as np
 from flax import struct
 
 MAX_GATES = 4
@@ -15,6 +18,11 @@ class Course:
     num: jnp.ndarray       # number of gates in use
     start_pos: jnp.ndarray
     start_yaw: jnp.ndarray
+    # room clutter (sample_clutter): world AABBs standing on the floor, (K, 2, 3) min / max, and their colours (K, 3).
+    # K = cc['clutter_boxes'] (default 0: shape (0, 2, 3)); a box left out is empty and far outside the room.
+    # None (a Course built without them) is the same as K = 0.
+    clutter: Optional[jnp.ndarray] = None
+    clutter_rgb: Optional[jnp.ndarray] = None
 
 
 def gate_rot(yaw):
@@ -68,6 +76,87 @@ def boxes_for(boxes, gate_z):
     return boxes.at[:, 1, 2].set(jnp.where(boxes[:, 1, 2] >= FLOOR, -gate_z, boxes[:, 1, 2]))
 
 
+CLUTTER_OFF = 1e3      # a clutter box left out: min = max = this point (no hits, no collisions)
+# colours of the clutter boxes (furniture, appliances, cushions), sRGB as the other surface colours
+CLUTTER_PALETTE = np.array([
+    [0.45, 0.31, 0.19], [0.62, 0.46, 0.30], [0.30, 0.20, 0.13],      # mid, light and dark wood
+    [0.88, 0.88, 0.86], [0.80, 0.78, 0.72],                          # white, off-white
+    [0.55, 0.55, 0.56], [0.38, 0.38, 0.40],                          # greys
+    [0.92, 0.40, 0.60], [0.80, 0.14, 0.18],                          # saturated pink, red
+    [0.10, 0.10, 0.11], [0.22, 0.22, 0.24],                          # black, dark grey
+], np.float32)
+
+
+def _point_rect_dist(p, lo, hi):
+    return jnp.linalg.norm(jnp.maximum(jnp.maximum(lo - p, 0.0), p - hi), axis=-1)
+
+
+def _segment_rect_dist(a, b, lo, hi):
+    """Distance between the segments a -> b (S, 2) and the rectangle [lo, hi] (2,), 0 if they meet."""
+    d = b - a
+    dd = jnp.where(jnp.abs(d) < 1e-9, 1e-9, d)
+    t1, t2 = (lo - a) / dd, (hi - a) / dd
+    tn = jnp.max(jnp.minimum(t1, t2), -1)
+    tf = jnp.min(jnp.maximum(t1, t2), -1)
+    meet = (tn <= tf) & (tf >= 0.0) & (tn <= 1.0)
+    corners = jnp.array([[lo[0], lo[1]], [lo[0], hi[1]], [hi[0], lo[1]], [hi[0], hi[1]]])     # (4, 2)
+    t = (jnp.einsum("ck,sk->sc", corners, d) - jnp.sum(a * d, -1)[:, None]) / jnp.maximum(jnp.sum(d * d, -1), 1e-12)[:, None]
+    t = jnp.clip(t, 0.0, 1.0)
+    closest = a[:, None] + t[..., None] * d[:, None]                                          # (S, 4, 2)
+    dc = jnp.min(jnp.linalg.norm(corners[None] - closest, axis=-1), -1)
+    de = jnp.minimum(_point_rect_dist(a, lo, hi), _point_rect_dist(b, lo, hi))
+    return jnp.where(meet, 0.0, jnp.minimum(dc, de))
+
+
+def stand_radius(cc):
+    """Horizontal radius of a gate's stand (post or table) about the gate centre."""
+    with jax.ensure_compile_time_eval():          # a constant of the configuration, also when called under jit
+        st = np.asarray(gate_boxes(cc))[4:, :, :2]
+    return float(np.max(np.linalg.norm(np.abs(st).max(1), axis=-1)))
+
+
+def sample_clutter(key, cc, xy, yaws, n, start_xy):
+    """cc['clutter_boxes'] boxes on the floor of the room (course.clutter, course.clutter_rgb): footprint 0.2 to
+    1.2 m a side, 0.3 to 1.8 m high, inside the room, with random colours from CLUTTER_PALETTE (+-15 % per channel).
+    A box must keep cc['clutter_keep_out'] (horizontally) from the flight corridor (start -> gate 0 -> ... -> the
+    last gate in use -> 1.2 m past it along its normal) and 0.3 m from each gate's stand; up to cc['clutter_tries']
+    candidates are drawn per box and the first one that fits is kept, otherwise the box is left out (empty, at
+    CLUTTER_OFF)."""
+    K = int(cc.get("clutter_boxes", 0))
+    if K == 0:
+        return jnp.zeros((0, 2, 3), jnp.float32), jnp.zeros((0, 3), jnp.float32)
+    T = int(cc.get("clutter_tries", 4))
+    keep = float(cc.get("clutter_keep_out", 0.5))
+    clear = 0.3 + stand_radius(cc)
+    room = jnp.asarray(cc["room"], jnp.float32)
+    G = xy.shape[0]
+    used = jnp.arange(G) < n
+    last = xy[n - 1]
+    pts = jnp.concatenate([start_xy[None], jnp.where(used[:, None], xy, last),
+                           (last + 1.2 * jnp.array([jnp.cos(yaws[n - 1]), jnp.sin(yaws[n - 1])]))[None]])
+    k = jax.random.split(key, 5)
+    u = lambda kk, lo, hi, shape: jax.random.uniform(kk, shape, minval=lo, maxval=hi)  # noqa: E731
+    size = u(k[0], 0.2, 1.2, (K, T, 2))
+    height = u(k[1], 0.3, 1.8, (K, T))
+    half = jnp.minimum(size, room[:2]) / 2
+    centre = (u(k[2], -1.0, 1.0, (K, T, 2))) * (room[:2] / 2 - half)
+    lo, hi = centre - half, centre + half
+
+    def fits(lo, hi):
+        corridor = jnp.min(_segment_rect_dist(pts[:-1], pts[1:], lo, hi)) >= keep
+        gates = jnp.all((_point_rect_dist(xy, lo, hi) >= clear) | ~used)
+        return corridor & gates
+    ok = jax.vmap(jax.vmap(fits))(lo, hi)                                    # (K, T)
+    first = jnp.argmax(ok, 1)
+    take = lambda a: jnp.take_along_axis(a, first.reshape((K, 1) + (1,) * (a.ndim - 2)), 1)[:, 0]  # noqa: E731
+    lo, hi, height, on = take(lo), take(hi), take(height), jnp.any(ok, 1)
+    box = jnp.stack([jnp.concatenate([lo, -height[:, None]], 1), jnp.concatenate([hi, jnp.zeros((K, 1))], 1)], 1)
+    box = jnp.where(on[:, None, None], box, CLUTTER_OFF)
+    pal = jnp.asarray(CLUTTER_PALETTE)
+    rgb = pal[jax.random.randint(k[3], (K,), 0, pal.shape[0])] * u(k[4], 0.85, 1.15, (K, 3))
+    return box.astype(jnp.float32), jnp.clip(rgb, 0.0, 1.0).astype(jnp.float32)
+
+
 def sample(key, cc, randomize=False, rc=None):
     """Sample a course. cc: cfg['course']; rc: cfg['randomize'] (gate jitter when randomize)."""
     if cc.get("circuit", False):
@@ -108,7 +197,8 @@ def sample(key, cc, randomize=False, rc=None):
     sh = -u(k[7], cc["start_height"][0], cc["start_height"][1])
     syaw = jnp.arctan2(xy[0, 1] - start_xy[1], xy[0, 0] - start_xy[0]) + \
         u(jax.random.fold_in(key, 99), -1.0, 1.0) * jnp.radians(cc["start_yaw_deg"])
-    return Course(pos, yaws, jnp.asarray(n), jnp.concatenate([start_xy, sh[None]]), syaw)
+    clutter, clutter_rgb = sample_clutter(jax.random.fold_in(key, 555), cc, xy, yaws, n, start_xy)
+    return Course(pos, yaws, jnp.asarray(n), jnp.concatenate([start_xy, sh[None]]), syaw, clutter, clutter_rgb)
 
 
 def sample_circuit(key, cc, randomize=False, rc=None):
@@ -152,4 +242,5 @@ def sample_circuit(key, cc, randomize=False, rc=None):
     syaw = jnp.arctan2(xy[0, 1] - start_xy[1], xy[0, 0] - start_xy[0]) + \
         u(jax.random.fold_in(key, 99), -1.0, 1.0) * jnp.radians(cc["start_yaw_deg"])
     return Course(jnp.concatenate([xy, gz[:, None]], 1), yaws, jnp.asarray(n),
-                  jnp.concatenate([start_xy, sh[None]]), syaw)
+                  jnp.concatenate([start_xy, sh[None]]), syaw, jnp.zeros((0, 2, 3), jnp.float32),
+                  jnp.zeros((0, 3), jnp.float32))

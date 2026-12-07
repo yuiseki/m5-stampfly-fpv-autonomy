@@ -74,12 +74,12 @@ class Scene:
     def __init__(self, env):
         u, v = np.meshgrid(np.arange(W) + 0.5, np.arange(H) + 0.5)
         xy = jnp.asarray(np.stack([(u - W / 2) / F, (v - H / 2) / F], -1).reshape(-1, 2), jnp.float32)
-        boxes, room = env.boxes, env.room
+        boxes, room, images = env.boxes, env.room, env.wall_images
 
         def render(pos, quat, dom, crs):
             dom = dom.replace(cam_pos=dom.vp.com, cam_pitch=jnp.zeros(()), cam_roll=jnp.zeros(()),
                               fov_scale=jnp.ones(()))
-            col, depth = Rn.render_rays(xy, pos, quat, dom, crs, boxes, room)
+            col, depth = Rn.render_rays(xy, pos, quat, dom, crs, boxes, room, images=images)
             return col.reshape(H, W, 3), depth.reshape(H, W)
         self._render = jax.jit(render)
 

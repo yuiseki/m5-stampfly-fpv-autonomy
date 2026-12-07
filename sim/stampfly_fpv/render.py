@@ -66,8 +66,58 @@ def _box_hits(o, d, bmin, bmax):
     return jnp.where(hit, tnear, jnp.inf), jnp.argmax(tn, -1)
 
 
-def render_rays(xy, pos, quat, dom, crs, boxes, room, light=1.0):
-    """Colours (N, 3) in [0, 1] (linear, before exposure effects) for normalised camera coordinates xy."""
+def _wall_panels(col, along, z, wall_id, dom):
+    """Panels on the walls (Domain.panel_*): the last panel that contains the point wins. Windows get a light
+    mullion down the middle, curtains vertical folds, posters / TVs a flat colour."""
+    rect = dom.panel_rect[wall_id]                                       # (N, P, 4)
+    inside = (along[:, None] >= rect[..., 0]) & (along[:, None] <= rect[..., 1]) & \
+             (z[:, None] >= rect[..., 2]) & (z[:, None] <= rect[..., 3])
+    P = rect.shape[1]
+    j = P - 1 - jnp.argmax(inside[:, ::-1], 1)
+    r = jnp.take_along_axis(rect, j[:, None, None], 1)[:, 0]
+    rgb = dom.panel_rgb[wall_id, j]
+    kind = dom.panel_kind[wall_id, j]
+    mullion = jnp.abs(along - 0.5 * (r[:, 0] + r[:, 1])) < 0.025
+    folds = 0.82 + 0.18 * jnp.cos(2 * jnp.pi * (along - r[:, 0]) / 0.14)
+    f = jnp.where(kind == 0, jnp.where(mullion, 2.5, 1.0), jnp.where(kind == 1, folds, 1.0))
+    return jnp.where(jnp.any(inside, 1)[:, None], jnp.clip(rgb * f[:, None], 0.0, 1.0), col)
+
+
+# walls whose image u axis (left to right, seen from inside the room) runs against the along coordinate
+_DECAL_FLIP = jnp.array([False, True, True, False])
+
+
+def _wall_decals(col, along, z, wall_id, dom, images):
+    """Image decals (Domain.decal_*, texels from Env.wall_images): nearest texel, the last decal wins."""
+    tex, hw = images
+    r = dom.decal_rect                                                   # (D, 4)
+    inside = (wall_id[:, None] == dom.decal_wall[None]) & (along[:, None] >= r[:, 0]) & (along[:, None] <= r[:, 1]) & \
+             (z[:, None] >= r[:, 2]) & (z[:, None] <= r[:, 3])          # (N, D)
+    fu = (along[:, None] - r[:, 0]) / (r[:, 1] - r[:, 0])
+    fu = jnp.where(_DECAL_FLIP[dom.decal_wall][None], 1.0 - fu, fu)
+    fv = (z[:, None] - r[:, 2]) / (r[:, 3] - r[:, 2])
+    cu = jnp.clip(jnp.floor(fu * hw[:, 1]).astype(jnp.int32), 0, hw[:, 1] - 1)
+    cv = jnp.clip(jnp.floor(fv * hw[:, 0]).astype(jnp.int32), 0, hw[:, 0] - 1)
+    j = r.shape[0] - 1 - jnp.argmax(inside[:, ::-1], 1)
+    pick = lambda a: jnp.take_along_axis(a, j[:, None], 1)[:, 0]          # noqa: E731
+    texel = tex[j, pick(cv), pick(cu)]
+    return jnp.where(jnp.any(inside, 1)[:, None], texel, col)
+
+
+def _clutter_hits(o, d, crs):
+    """Nearest hit on the clutter boxes (world AABBs): t (N,) (inf if none), colour (N, 3) with the gates' face
+    shading (1 on x faces, 0.75 on z faces, 0.6 on y faces)."""
+    t, ax = _box_hits(jnp.broadcast_to(o, d.shape), d, crs.clutter[:, 0], crs.clutter[:, 1])      # (N, K)
+    j = jnp.argmin(t, 1)
+    a = jnp.take_along_axis(ax, j[:, None], 1)[:, 0]
+    shade = jnp.where(a == 0, 1.0, jnp.where(a == 2, 0.75, 0.6))
+    return jnp.min(t, 1), crs.clutter_rgb[j] * shade[:, None]
+
+
+def render_rays(xy, pos, quat, dom, crs, boxes, room, light=1.0, images=None):
+    """Colours (N, 3) in [0, 1] (linear, before exposure effects) for normalised camera coordinates xy, and the
+    depth along each ray. Clutter boxes (crs.clutter), wall panels (dom.panel_*) and, with images = Env.wall_images,
+    image decals (dom.decal_*) are drawn when present; without them the image is as it was before they existed."""
     R = V.quat_to_rot(quat)
     Rcb = _cam_rot_body(dom)
     o = pos + R @ (dom.cam_pos - dom.vp.com)
@@ -87,6 +137,10 @@ def render_rays(xy, pos, quat, dom, crs, boxes, room, light=1.0):
     band = jnp.abs(p[:, 2] + 1.25) < 0.04
     wall = dom.wall_rgb[wall_id] * jnp.where(stripe | band, 0.6, 1.0)[:, None]
     wall = jnp.where(base[:, None], jnp.array([0.2, 0.2, 0.22]), wall)
+    if getattr(dom, "panel_rect", None) is not None and dom.panel_rect.shape[1] > 0:
+        wall = _wall_panels(wall, along, p[:, 2], wall_id, dom)
+    if images is not None and getattr(dom, "decal_rect", None) is not None and dom.decal_rect.shape[0] > 0:
+        wall = _wall_decals(wall, along, p[:, 2], wall_id, dom, images)
     chk = (jnp.floor(p[:, 0] / 0.5) + jnp.floor(p[:, 1] / 0.5)).astype(jnp.int32) % 2 == 0
     # planks: 0.15 m wide along x, 0.9 m long with the joints staggered from plank to plank, two tones
     plank = jnp.floor(p[:, 1] / 0.15)
@@ -121,6 +175,11 @@ def render_rays(xy, pos, quat, dom, crs, boxes, room, light=1.0):
     hit_gate = t_gate < t_room
     col = jnp.where(hit_gate[:, None], gcol, col)
     depth = jnp.where(hit_gate, t_gate, t_room)
+    if getattr(crs, "clutter", None) is not None and crs.clutter.shape[0] > 0:
+        t_cl, ccol = _clutter_hits(o, d, crs)
+        hit_cl = t_cl < depth
+        col = jnp.where(hit_cl[:, None], ccol, col)
+        depth = jnp.where(hit_cl, t_cl, depth)
     return jnp.clip(col * dom.wb * light, 0.0, 1.0), depth
 
 
@@ -135,8 +194,8 @@ def _cam_rot_body(dom):
     return jnp.stack([right, down, fwd], axis=1)
 
 
-def render_image(xy, w, h, ss, pos, quat, dom, crs, boxes, room):
-    col, _ = render_rays(xy, pos, quat, dom, crs, boxes, room)
+def render_image(xy, w, h, ss, pos, quat, dom, crs, boxes, room, images=None):
+    col, _ = render_rays(xy, pos, quat, dom, crs, boxes, room, images=images)
     return col.reshape(h, w, ss * ss, 3).mean(2)
 
 

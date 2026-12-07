@@ -1,0 +1,12 @@
+# The 1.2 m room of cardboard_table_short with a cluttered background, as in the XIAO's frames of the author's room
+# (a dark window at night, curtains, a TV, a bean bag, shelves, a dining table and chairs): boxes standing on the
+# floor away from the flight path (course.sample), panels on the walls (env.Env.sample_domain) and an image decal.
+# The decal is a local file that is not in the repository (sim/local_textures/ is gitignored); without it the
+# setup runs without the decal.
+base: cardboard_table_short.yaml
+course:
+  clutter_boxes: 8              # boxes per episode; those that come too close to the flight path are left out
+  clutter_keep_out: 0.4         # [m] horizontal clearance from start -> gate -> 1.2 m past the gate
+  wall_panels: 3                # windows, curtains, posters / TVs per wall
+  wall_images:
+    - {path: local_textures/i_want_to_believe.jpg, width_m: 0.6}
