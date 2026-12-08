@@ -156,3 +156,31 @@ def test_background_prob_switches_the_background_per_episode(tmp_path):
     env0 = Env(config.load(overrides=["setup=cardboard_table_short", f"course.background={p}"]), randomize=True)
     d0, d1 = env0.sample_domain(jax.random.PRNGKey(7)), env.sample_domain(jax.random.PRNGKey(7))
     assert np.allclose(d0.gate_rgb, d1.gate_rgb) and np.allclose(d0.wb, d1.wb) and float(d0.vp.mass) == float(d1.vp.mass)
+
+
+def test_several_backgrounds_one_per_episode(tmp_path):
+    """course.background as a list (for example the same room by day and by night): each episode draws one, the
+    nominal domain uses the first."""
+    from stampfly_fpv.student import ObsBuilder
+    paths = []
+    for i, scale in enumerate((0.2, 1.0)):
+        bg = _flat_bg(depth=50.0, origin=(-1.5, -1.5, -1.5), step=1.5)
+        bg = bg._replace(rgb=(bg.rgb.astype(jnp.float32) * scale).astype(jnp.uint8))
+        p = tmp_path / f"bg{i}.npz"
+        B.save(p, bg)
+        paths.append(str(p))
+    ov = ["setup=cardboard_table_short", f"course.background=[{paths[0]},{paths[1]}]"]
+    env = Env(config.load(overrides=ov), randomize=True)
+    assert int(env.nominal_domain().bg_index) == 0
+    idx = np.asarray(jax.vmap(env.sample_domain)(jax.random.split(jax.random.PRNGKey(2), 200)).bg_index)
+    assert set(idx.tolist()) == {0, 1} and 0.3 < idx.mean() < 0.7
+    s = env.reset(jax.random.PRNGKey(0))
+    fi = {"back": jnp.asarray(0), "back_exposure": jnp.asarray(0)}
+    imgs = []
+    for k in (0, 1):
+        sk = s.replace(domain=s.domain.replace(bg_index=jnp.asarray(k, jnp.int32), use_bg=jnp.asarray(1.0)))
+        imgs.append(np.asarray(ObsBuilder(env).render_surrogate(sk, fi, jax.random.PRNGKey(1))))
+    assert imgs[1].mean() > imgs[0].mean() + 0.1                         # the second (bright) background is used
+    # one background (a string) still works as before
+    env1 = Env(config.load(overrides=["setup=cardboard_table_short", f"course.background={paths[1]}"]))
+    assert int(env1.nominal_domain().bg_index) == 0

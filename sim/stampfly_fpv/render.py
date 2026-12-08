@@ -159,7 +159,8 @@ def render_rays(xy, pos, quat, dom, crs, boxes, room, light=1.0, images=None, bg
     col = col * shade[:, None]
     if bg is not None:
         Rg0 = C.gate_rot(crs.yaw[0])
-        bcol, bt = BG.lookup(bg, jnp.broadcast_to((o - crs.pos[0]) @ Rg0, d.shape), d @ Rg0)
+        bcol, bt = BG.lookup(bg, jnp.broadcast_to((o - crs.pos[0]) @ Rg0, d.shape), d @ Rg0,
+                           getattr(dom, "bg_index", 0))
         on = getattr(dom, "use_bg", 1.0) > 0.5
         col = jnp.where(on, bcol, col)
         t_room = jnp.where(on, bt, t_room)

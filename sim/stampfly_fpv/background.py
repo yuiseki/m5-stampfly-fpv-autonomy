@@ -20,8 +20,8 @@ import numpy as np
 
 
 class Background(NamedTuple):
-    rgb: jnp.ndarray       # (Gx, Gy, Gz, 6, S, S, 3) uint8
-    depth: jnp.ndarray     # (Gx, Gy, Gz, 6, S, S) float16, metres along the ray
+    rgb: jnp.ndarray       # (Gx, Gy, Gz, 6, S, S, 3) uint8, or (K, Gx, ...) for K backgrounds on one grid (stack)
+    depth: jnp.ndarray     # (Gx, Gy, Gz, 6, S, S) float16, metres along the ray (or (K, Gx, ...))
     origin: jnp.ndarray    # (3,) position of grid point (0, 0, 0)
     step: jnp.ndarray      # () grid spacing [m]
 
@@ -33,6 +33,16 @@ class Background(NamedTuple):
             rgb = np.clip(np.rint(rgb * 255.0), 0, 255).astype(np.uint8)
         return Background(jnp.asarray(rgb), jnp.asarray(np.asarray(depth, np.float16)),
                           jnp.asarray(origin, jnp.float32), jnp.asarray(step, jnp.float32))
+
+
+def stack(bgs):
+    """Several backgrounds on the same grid (for example one room by day and by night) as one Background whose
+    arrays have a leading axis K; lookup(..., k) picks one per ray."""
+    o, st = np.asarray(bgs[0].origin), float(bgs[0].step)
+    for b in bgs[1:]:
+        if b.rgb.shape != bgs[0].rgb.shape or not np.allclose(np.asarray(b.origin), o) or float(b.step) != st:
+            raise ValueError("backgrounds must share the grid (origin, step, shape, face size)")
+    return Background(jnp.stack([b.rgb for b in bgs]), jnp.stack([b.depth for b in bgs]), bgs[0].origin, bgs[0].step)
 
 
 _OTHER = ((1, 2), (0, 2), (0, 1))     # the u, v axes of the faces of each major axis
@@ -61,10 +71,12 @@ def dir_to_face(d):
     return face, u, v
 
 
-def lookup(bg, o, d):
-    """Colour (N, 3) in [0, 1] and depth (N,) of rays from o (N, 3) along unit d (N, 3), both in the grid's frame."""
-    G = jnp.array(bg.rgb.shape[:3])
-    S = bg.rgb.shape[4]
+def lookup(bg, o, d, k=0):
+    """Colour (N, 3) in [0, 1] and depth (N,) of rays from o (N, 3) along unit d (N, 3), both in the grid's frame.
+    k: which background of a stack (ignored for a single one)."""
+    many = bg.rgb.ndim == 8
+    G = jnp.array(bg.rgb.shape[1:4] if many else bg.rgb.shape[:3])
+    S = bg.rgb.shape[5 if many else 4]
     face, u, v = dir_to_face(d)
     col_i = jnp.clip(jnp.floor((u + 1.0) * 0.5 * S), 0, S - 1).astype(jnp.int32)
     row_i = jnp.clip(jnp.floor((v + 1.0) * 0.5 * S), 0, S - 1).astype(jnp.int32)
@@ -82,8 +94,9 @@ def lookup(bg, o, d):
                 iz = jnp.where(cz, i1[:, 2], i0[:, 2])
                 wt = (jnp.where(cx, w[:, 0], 1 - w[:, 0]) * jnp.where(cy, w[:, 1], 1 - w[:, 1])
                       * jnp.where(cz, w[:, 2], 1 - w[:, 2]))
-                col = col + wt[:, None] * bg.rgb[ix, iy, iz, face, row_i, col_i].astype(jnp.float32)
-                dep = dep + wt * bg.depth[ix, iy, iz, face, row_i, col_i].astype(jnp.float32)
+                at = (k, ix, iy, iz, face, row_i, col_i) if many else (ix, iy, iz, face, row_i, col_i)
+                col = col + wt[:, None] * bg.rgb[at].astype(jnp.float32)
+                dep = dep + wt * bg.depth[at].astype(jnp.float32)
     return col / 255.0, dep
 
 

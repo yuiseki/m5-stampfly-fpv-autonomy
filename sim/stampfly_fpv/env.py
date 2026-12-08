@@ -64,6 +64,7 @@ class Domain:
     floor_planks: jnp.ndarray    # 1: a plank floor, 0: a checker floor
     wb: jnp.ndarray              # (3,) per-channel gain of the camera's white balance
     use_bg: jnp.ndarray          # 1: draw the baked background (course.background) if there is one, 0: the plain room
+    bg_index: jnp.ndarray        # which of the course.background list (int32; 0 for a single one)
     # wall panels (visual only; course.wall_panels P per wall, default 0 -> shape (4, 0, ...)); walls by render.py's
     # wall index (0: x = +X/2, 1: y = +Y/2, 2: x = -X/2, 3: y = -Y/2). A rectangle is [along0, along1, z0, z1]: along
     # the wall (world y on walls 0 and 2, world x on walls 1 and 3) and world z (NED, z0 < z1 <= 0).
@@ -172,10 +173,14 @@ class Env:
         # room's walls, floor and ceiling in the images; the room box still bounds the flight
         bgp = self.cc.get("background")
         self.background = None
+        self.n_bg = 1
         if bgp:
             from . import background as BG
-            path = Path(bgp) if Path(bgp).is_absolute() else Path(__file__).resolve().parents[1] / bgp
-            self.background = BG.load(path)[0]
+            paths = [bgp] if isinstance(bgp, str) else list(bgp)      # a list: one drawn per episode (bg_index)
+            paths = [Path(q) if Path(q).is_absolute() else Path(__file__).resolve().parents[1] / q for q in paths]
+            bgs = [BG.load(q)[0] for q in paths]
+            self.background = bgs[0] if len(bgs) == 1 else BG.stack(bgs)
+            self.n_bg = len(bgs)
         self.max_steps = int(round((self.cc["episode_time"] * self.cc["num_gates"] * self.laps + self.stop_time)
                                    / t["action_period"]))
 
@@ -255,7 +260,8 @@ class Env:
                     wall_rgb=f("wall_rgb", [[0.70, 0.74, 0.80], [0.80, 0.76, 0.66], [0.66, 0.78, 0.70], [0.82, 0.72, 0.74]]),
                     ceil_rgb=f("ceil_rgb", [0.86, 0.86, 0.84]),
                     floor_planks=jnp.asarray(1.0 if cc.get("floor_pattern", "checker") == "planks" else 0.0, jnp.float32),
-                    wb=jnp.ones(3, jnp.float32), use_bg=jnp.asarray(1.0, jnp.float32))
+                    wb=jnp.ones(3, jnp.float32), use_bg=jnp.asarray(1.0, jnp.float32),
+                    bg_index=jnp.asarray(0, jnp.int32))
 
     def _sample_colours(self, key, nd):
         """Surface colours and white balance (randomize: colour_jitter, colour_tint, white_balance, floor_planks_prob, background_prob;
@@ -278,7 +284,8 @@ class Env:
         return dict(gate_rgb=nd.gate_rgb * g((3,)), post_rgb=nd.post_rgb * g((3,)), table_rgb=nd.table_rgb * g((3,)),
                     floor_rgb=nd.floor_rgb * g((1, 3)) * (1 + 0.3 * (g((2, 1)) - 1)), wall_rgb=nd.wall_rgb * g((4, 3)),
                     ceil_rgb=nd.ceil_rgb * g((3,)), floor_planks=planks,
-                    wb=jax.random.uniform(wbk, (3,), minval=1 - w, maxval=1 + w), use_bg=use_bg)
+                    wb=jax.random.uniform(wbk, (3,), minval=1 - w, maxval=1 + w), use_bg=use_bg,
+                    bg_index=jax.random.randint(jax.random.fold_in(bgk, 1), (), 0, self.n_bg).astype(jnp.int32))
 
     def sample_domain(self, key):
         r = self.rc
