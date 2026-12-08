@@ -135,6 +135,30 @@ def test_shadow_phase_ignores_the_vehicle_state():
     assert ph.step(100.02, telem(pos=(3.0, 0.0, 0.0), state="IDLE_GROUND", inhibit=True))[0] == "sticks"
 
 
+def test_forwarded_frames_drop_corrupt_jpegs():
+    """A frame libjpeg only warns about (cut short with its end marker kept, as the XIAO sent them) is counted
+    as bad and never handed to the policy; the newest good frame stays."""
+    from stampfly_fpv import jpeg_strict
+    if not jpeg_strict.available():
+        pytest.skip("libturbojpeg not found")
+    rx = ForwardedFrames("127.0.0.1:0", (64, 48), latency=0.0)
+    try:
+        tx = forward.Forwarder(f"127.0.0.1:{rx.port}")
+        rng = np.random.default_rng(0)
+        img = cv2.GaussianBlur(rng.integers(0, 255, (480, 640, 3), np.uint8), (0, 0), 3)
+        ok, jpeg = cv2.imencode(".jpg", img)
+        good = jpeg.tobytes()
+        assert ok and tx.send(1000.0, 5, good)
+        assert tx.send(1000.1, 6, good[: len(good) // 2] + b"\xff\xd9")
+        t0 = time.monotonic()
+        while rx.received + rx.bad < 2 and time.monotonic() - t0 < 2:
+            time.sleep(0.01)
+        t_cap, fid, _ = rx.take()
+        assert fid == 5 and rx.bad == 1 and rx.received == 1
+    finally:
+        rx.close()
+
+
 def test_student_pilot_keeps_frame_and_stick_history():
     ckpt = config.load()
     import pathlib

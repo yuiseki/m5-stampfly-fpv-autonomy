@@ -3,16 +3,18 @@ the phase in which the policy has the sticks. Tested in tests/test_runner.py.
 
 Frames come from host/tools/record.py --forward (one UDP datagram per complete XIAO frame: arrival wall time,
 frame id, JPEG). The capture time the student needs is not in the datagram, so it is taken as the arrival time
-minus `timing.camera_latency` (27 ms in configs/default.yaml).
+minus `timing.camera_latency` (27 ms in configs/default.yaml). Frames that libjpeg only warns about are dropped
+(jpeg_strict): OpenCV would return them half grey or as a mosaic of two frames.
 """
 import socket
+import struct
 import sys
 import threading
 from pathlib import Path
 
-import cv2
 import numpy as np
 
+from . import jpeg_strict
 from .deploy import pitch_floor, policy_image
 
 REPO = Path(__file__).resolve().parents[2]
@@ -47,8 +49,8 @@ class ForwardedFrames:
                 return
             try:
                 t_wall, fid, jpeg = forward.unpack(b)
-                bgr = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
-            except Exception:
+                bgr = jpeg_strict.decode_bgr(jpeg)     # None on any libjpeg warning (truncated, spliced)
+            except (ValueError, struct.error):   # not a forwarded frame; a missing libturbojpeg still raises
                 bgr = None
             if bgr is None:
                 self.bad += 1
