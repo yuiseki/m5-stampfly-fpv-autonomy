@@ -56,3 +56,33 @@
 この変更で、ランダム化した機体のホバーのスロットルは 10〜90 パーセンタイルで 0.56〜0.78 になり、実機の 0.66〜0.74 を内側に含みます。電圧をそろえて比べると、環境のホバーのデューティーは実機と 0.01〜0.04 の差でした (12-06 の 4 回)。
 
 環境で 100 % に張り付いたモーターは、実機のファームウェアと同じく単純に切り詰めます。ヨーのトルクが 3e-4 N m 以上の機体にスロットル 1.0 を 1 秒入れると、環境では姿勢を保てずに落ちます。
+
+## 直した環境での訓練し直し
+
+教師は `teacher_short` から、直した環境で 3,000 万ステップ訓練し直しました (`checkpoints/teacher_heavy`)。直した環境の評価 (256 エピソード) で、公称 1.000、ランダム化 0.785 です。
+
+生徒は `student_room_dnl` から、同じ背景、遅れのゆらぎ、フレームの欠けの設定で DAgger を続けました。ただ訓練し直しただけの生徒 (80 回) は、訓練中の成功の割合が 0.3 前後で横ばいでした。直した環境では、機体を浮かせるスロットルがドメインごとに 0.56〜0.78 と違います。教師は質量と推力効率を見ていますが、生徒はそれを映像から推し量るしかありません。
+
+そこで、生徒のスロットルをホバーのスロットルからの差 2 (スロットル − ホバーのスロットル) で入力と出力に使う形を加えました (`train_student.py --relative-throttle`、`student.to_relative`)。環境ではドメインのホバーのスロットルを、実機では `fly_policy.py` が位置保持の最後の 1 秒で測った値を使います。チェックポイントに `throttle_relative` が記録され、`evaluate.py` と `deploy.StudentPilot` はそれを読んで変換します。
+
+直した環境での評価です (256 エピソード、計測したリンクの条件: フレームの欠け 0.07、遅れのゆらぎ 0.06 秒)。
+
+| 生徒 | 夜 公称 | 夜 ランダム化 | 昼 公称 | 昼 ランダム化 |
+|---|---|---|---|---|
+| `student_room_dnl` (12-08 に飛ばした生徒) | 0.492 | 0.398 | 0.434 | 0.395 |
+| `student_room_heavy` (直した環境で 80 回) | 0.531 | 0.312 | 0.598 | 0.383 |
+| `student_room_rel` (ホバーからの差、120 回) | 0.969 | 0.672 | 0.914 | 0.684 |
+
+12-08 の実機のホバーのスロットルに合わせた機体 (40 g、推力効率 0.82、夜の背景) では、`student_room_rel` は公称 0.984、ランダム化 0.695 でした。同じ条件で `student_room_dnl` は 0.375 と 0.086 です。
+
+訓練の手順 (`sim/` で。背景の `.npz` は公開していません):
+
+```sh
+SHORT="--override setup=cardboard_table_short_measured --override course.num_gates=1 --override course.room=[2.4,3.0,2.4] --override course.random_num_gates=false"
+python scripts/train_teacher.py --out checkpoints/teacher_heavy --init checkpoints/teacher_short/teacher.pkl --steps 30000000 $SHORT
+A="$SHORT --override course.background=[local_backgrounds/room_v2.npz,local_backgrounds/room_day_v1.npz] --override randomize.background_prob=0.8 --override timing.camera_latency_jitter=0.06 --override randomize.frame_drop=[0.0,0.15]"
+python scripts/train_student.py --teacher checkpoints/teacher_heavy/teacher.pkl --out checkpoints/student_room_rel --init checkpoints/student_room_dnl/student.pkl --relative-throttle --iters 40 --beta_iters 5 $A
+python scripts/train_student.py --teacher checkpoints/teacher_heavy/teacher.pkl --out checkpoints/student_room_rel --resume --iters 40 --beta_iters 5 $A   # 2 回
+```
+
+実機と同じ画像の通り道 (VGA で描いて JPEG q75、縮小) で `student_room_rel` を 32 エピソードずつ評価すると、夜の背景の公称 1.000、ランダム化 0.531 でした (32 エピソードなので幅は大きい)。
