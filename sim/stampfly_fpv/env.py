@@ -302,7 +302,10 @@ class Env:
             j=vp.j * u(*r["motor_tau_scale"]),
             drag_xy=u(*r["drag_kxy"]), drag_z=u(*r["drag_kxy"]) * 0.5,
             gyro_noise=u(0.0, r["gyro_noise"]),
-            att_bias=jnp.radians(u(-r["attitude_bias_deg"], r["attitude_bias_deg"], (2,))))
+            att_bias=jnp.radians(u(-r["attitude_bias_deg"], r["attitude_bias_deg"], (2,))),
+            # its own key, so that the draws above and below stay what they were before it was added
+            yaw_bias=jax.random.uniform(jax.random.fold_in(key, 777), (), minval=-r["yaw_torque_bias"],
+                                        maxval=r["yaw_torque_bias"]))
         nd = self.nominal_domain()
         return nd.replace(
             vp=vp,
@@ -333,11 +336,12 @@ class Env:
         pose = jnp.concatenate([crs.start_pos, q])
         d0 = jnp.linalg.norm(crs.pos[0] - crs.start_pos)
         # the vehicle was hovering before the episode: the rate loops' integrators already hold the torque that
-        # the centre-of-mass offset needs (thrust mg/4 at each rotor, about the CoM)
+        # the centre-of-mass offset needs (thrust mg/4 at each rotor, about the CoM), and the yaw rate loop's the
+        # torque that cancels the constant yaw torque
         f = jnp.array([0.0, 0.0, -vp.mass * V.G / 4])
         tau = jnp.sum(jnp.cross(V.rotor_positions(vp) - vp.com, jnp.tile(f, (4, 1))), axis=0)
         fw = V.fw_init(crs.start_yaw)
-        fw = fw.replace(pid=fw.pid.replace(integral=fw.pid.integral.at[2:4].set(-tau[:2])))
+        fw = fw.replace(pid=fw.pid.replace(integral=fw.pid.integral.at[2:4].set(-tau[:2]).at[4].set(-vp.yaw_bias)))
         return EnvState(
             body=body, fw=fw, tick=jnp.asarray(0), stick_ring=jnp.tile(hover, (STICK_RING, 1)),
             duty_ring=jnp.full((DUTY_RING, 4), d_h), pose_ring=jnp.tile(pose, (POSE_RING, 1)),

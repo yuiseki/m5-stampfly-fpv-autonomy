@@ -174,3 +174,61 @@ def test_yaw_stick_rate_and_heading_hold(p37):
     assert rate == pytest.approx(0.789, rel=0.1)
     _, eul0 = _fly(p37, jnp.array([thr, 0.0, 0.0, 0.0]), 1.0)
     assert abs(eul0[-1, 2]) < 1e-3
+
+
+# The author's XIAO vehicle in position hold (12 flights, 2026-12-06 and 12-08): the hover throttle (commanded
+# thrust / 0.672 N) averaged 0.66 to 0.74 per flight, and the motor duties split by diagonal, M1 and M3 (FR, RL)
+# 0.05 to 0.24 above M2 and M4 in most flights (docs/sim/sim2real-gaps.md).
+MEASURED_HOVER_THR = (0.66, 0.74)
+
+
+def _fly_duties(p, sticks, seconds):
+    v = V.hover_voltage(p)
+    b = V.Body(jnp.array([0.0, 0, -1.0]), jnp.zeros(3), jnp.array([1.0, 0, 0, 0]), jnp.zeros(3),
+               jnp.full(4, V.steady_omega(p, V.hover_duty(p), p.v_oc)))
+
+    def tick(c, _):
+        b, fw, v = c
+        e = V.quat_to_euler(b.quat)
+        fw, duty, _ = V.firmware_step(p, fw, sticks, e, b.omega, v, 0.0025)
+        b, v = V.body_step(p, b, duty, 1 / 800, v)
+        b, v = V.body_step(p, b, duty, 1 / 800, v)
+        return (b, fw, v), (duty, V.quat_to_euler(b.quat), b.pos)
+    _, (duty, eul, pos) = jax.lax.scan(tick, (b, V.fw_init(), v), None, length=int(seconds * 400))
+    return np.asarray(duty), np.asarray(eul), np.asarray(pos)
+
+
+def test_xiao_nominal_hover_throttle_is_the_measured_one(pxiao):
+    assert MEASURED_HOVER_THR[0] <= float(V.hover_throttle(pxiao)) <= MEASURED_HOVER_THR[1]
+
+
+def test_randomised_hover_throttle_contains_the_measured_range():
+    from stampfly_fpv.env import Env
+    env = Env(config.load(), randomize=True)
+    doms = jax.vmap(env.sample_domain)(jax.random.split(jax.random.PRNGKey(0), 512))
+    lo, hi = np.percentile(np.asarray(doms.hover_thr), [10, 90])
+    assert lo < MEASURED_HOVER_THR[0] and hi > MEASURED_HOVER_THR[1]
+
+
+def test_no_yaw_bias_by_default(pxiao):
+    assert float(pxiao.yaw_bias) == 0.0
+
+
+def test_yaw_torque_bias_splits_the_diagonals_and_heading_holds(pxiao):
+    # a -z (anticlockwise seen from above) disturbance is countered by M1 and M3, whose reaction is +z
+    p = pxiao.replace(yaw_bias=jnp.float32(-4e-4))
+    duty, eul, pos = _fly_duties(p, jnp.array([V.hover_throttle(p), 0.0, 0.0, 0.0]), 3.0)
+    late = duty[-400:].mean(0)
+    split = (late[0] + late[2] - late[1] - late[3]) / 2
+    assert 0.05 < split < 0.4
+    assert abs(np.degrees(eul[-1, 2])) < 3.0
+    assert np.abs(np.degrees(eul[-400:, :2])).max() < 2.0     # the XIAO's guessed CoM offset tilts it ~1 deg
+
+
+def test_randomised_yaw_bias_is_sampled():
+    from stampfly_fpv.env import Env
+    env = Env(config.load(), randomize=True)
+    doms = jax.vmap(env.sample_domain)(jax.random.split(jax.random.PRNGKey(1), 256))
+    b = np.asarray(doms.vp.yaw_bias)
+    r = config.load()["randomize"]["yaw_torque_bias"]
+    assert b.min() < -0.5 * r and b.max() > 0.5 * r and np.abs(b).max() <= r

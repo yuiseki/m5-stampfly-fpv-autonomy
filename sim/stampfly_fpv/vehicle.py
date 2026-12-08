@@ -58,6 +58,7 @@ class VehicleParams:
     drag_z: jnp.ndarray
     gyro_noise: jnp.ndarray
     att_bias: jnp.ndarray         # (2,) roll, pitch estimator bias [rad]
+    yaw_bias: jnp.ndarray = 0.0   # [N m] constant yaw torque on the body (FRD z), e.g. tilted motors or props
 
 
 def params_from_config(v, f32=jnp.float32):
@@ -70,7 +71,7 @@ def params_from_config(v, f32=jnp.float32):
         i0b=a(m["i0b"]), eta=a(m["thrust_efficiency"]), fw_ct=a(fc["ct_gauge"]), fw_kappa=a(fc["kappa"]),
         fw_am=a(fc["am"]), fw_bm=a(fc["bm"]), fw_cm=a(fc["cm"]), v_oc=a(v["battery"]["voltage"]),
         r_int=a(v["battery"]["internal_resistance"]), drag_xy=a(v["drag"]["kxy"]), drag_z=a(v["drag"]["kz"]),
-        gyro_noise=a(0.0), att_bias=a([0.0, 0.0]))
+        gyro_noise=a(0.0), att_bias=a([0.0, 0.0]), yaw_bias=a(v.get("yaw_torque_bias", 0.0)))
 
 
 # ------------------------------------------------------------------------------------------- motor (SILS plant)
@@ -272,7 +273,8 @@ def body_step(p, b, duties, dt, v):
     t = rotor_thrust(p, rotor)
     r_rel = rotor_positions(p) - p.com
     f_rot = jnp.stack([jnp.zeros(4), jnp.zeros(4), -t], axis=1)          # (4, 3) body
-    torque = jnp.sum(jnp.cross(r_rel, f_rot), axis=0) + jnp.array([0.0, 0.0, jnp.sum(SPIN * (p.cq * rotor ** 2 + p.j * wdot_r))])
+    yaw = jnp.sum(SPIN * (p.cq * rotor ** 2 + p.j * wdot_r)) + p.yaw_bias
+    torque = jnp.sum(jnp.cross(r_rel, f_rot), axis=0) + jnp.array([0.0, 0.0, yaw])
     R = quat_to_rot(b.quat)
     v_body = R.T @ b.vel
     f_body = jnp.sum(f_rot, axis=0) - jnp.array([p.drag_xy, p.drag_xy, p.drag_z]) * v_body

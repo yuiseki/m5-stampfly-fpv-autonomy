@@ -4,7 +4,7 @@ import jax
 import jax.numpy as jnp
 import pytest
 
-from stampfly_fpv import config, course as C
+from stampfly_fpv import config, course as C, vehicle as V
 from stampfly_fpv.env import Env
 
 
@@ -120,7 +120,8 @@ def test_privileged_obs_shape(env):
 
 
 def test_reset_is_trimmed_for_the_com_offset():
-    cfg = config.load(overrides=["vehicle.com_offset=[0.006,-0.004,0.0]"])
+    # at the stock thrust efficiency: on the weaker XIAO nominal (0.85) one motor saturates trimming 7 mm
+    cfg = config.load(overrides=["vehicle.com_offset=[0.006,-0.004,0.0]", "vehicle.motor.thrust_efficiency=0.976"])
     env = Env(cfg)
     s = env.reset(jax.random.PRNGKey(0))
     a = env.sticks_to_action(s.prev_action)
@@ -129,6 +130,17 @@ def test_reset_is_trimmed_for_the_com_offset():
     from stampfly_fpv import vehicle as V
     eul = np.degrees(np.asarray(V.quat_to_euler(s.body.quat)))
     assert np.abs(eul[:2]).max() < 2.0
+
+
+def test_reset_is_trimmed_for_the_yaw_bias():
+    cfg = config.load(overrides=["vehicle.yaw_torque_bias=-4e-4"])
+    env = Env(cfg)
+    s = env.reset(jax.random.PRNGKey(0))
+    y0 = float(V.quat_to_euler(s.body.quat)[2])
+    a = env.sticks_to_action(s.prev_action)
+    for _ in range(25):
+        s, *_ = env.step(s, a)
+    assert abs(np.degrees(float(V.quat_to_euler(s.body.quat)[2]) - y0)) < 1.0
 
 
 # ------------------------------------------------------------------------------------------ circuit
