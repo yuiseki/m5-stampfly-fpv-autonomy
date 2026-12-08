@@ -92,6 +92,31 @@ def test_speed_above_the_limit_costs_reward():
     assert abs(reward(on, 0.8) - reward([], 0.8)) < 1e-4  # nothing below the limit
 
 
+def test_time_before_the_gate_costs_reward():
+    """reward.time is off by default; with it on, every step before the last gate costs that much, so lingering
+    in front of the gate is no longer free."""
+    def reward(overrides, x, speed):
+        e = Env(config.load(overrides=["setup=cardboard_table_short"] + overrides))
+        s = e.reset(jax.random.PRNGKey(5))
+        Rg = C.gate_rot(s.course.yaw[0])
+        s = s.replace(body=s.body.replace(pos=s.course.pos[0] + Rg @ jnp.array([x, 0, 0]),
+                                          vel=Rg @ jnp.array([speed, 0, 0])))
+        s = s.replace(prev_dist=jnp.linalg.norm(s.course.pos[0] - s.body.pos))
+        s1, r, _, info = e.step(s, e.sticks_to_action(s.prev_action))
+        return float(r), bool(info["passed"]), s1, e
+    on = ["reward.time=0.03"]
+    r_on, _, _, _ = reward(on, -0.6, 0.0)
+    r_off, _, _, _ = reward([], -0.6, 0.0)
+    assert r_on == pytest.approx(r_off - 0.03, abs=1e-5)
+    # after the gate (the stop phase) there is no time cost
+    _, passed, s1, e = reward(on, -0.004, 0.5)
+    assert passed
+    r_after_on = float(e.step(s1, e.sticks_to_action(s1.prev_action))[1])
+    _, _, s1_off, e_off = reward([], -0.004, 0.5)
+    r_after_off = float(e_off.step(s1_off, e_off.sticks_to_action(s1_off.prev_action))[1])
+    assert r_after_on == pytest.approx(r_after_off, abs=1e-5)
+
+
 def test_randomized_domains_differ_and_stay_in_range():
     cfg = config.load()
     env = Env(cfg, randomize=True)
