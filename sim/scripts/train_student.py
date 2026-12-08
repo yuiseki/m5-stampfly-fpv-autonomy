@@ -22,7 +22,7 @@ from flax.training.train_state import TrainState
 
 from stampfly_fpv import config, ppo
 from stampfly_fpv.env import Env
-from stampfly_fpv.student import ObsBuilder, StudentNet
+from stampfly_fpv.student import ObsBuilder, StudentNet, to_absolute, to_relative
 
 TRAIN_OVERRIDES = ["course.num_gates=3", "course.room=[9.0,7.0,2.4]", "course.random_num_gates=true"]
 
@@ -49,6 +49,9 @@ def main():
                     help="continue from <out>/student.pkl and append to its train_log.csv (the buffer starts empty)")
     ap.add_argument("--override", action="append", default=[], help="config override key.sub=value (repeatable)")
     ap.add_argument("--init", help="start from this student.pkl instead of random weights")
+    ap.add_argument("--relative-throttle", action="store_true",
+                    help="the student sees and outputs the throttle relative to the hover throttle (student.to_relative);"
+                         " on the real vehicle the hover throttle measured in position hold takes its place")
     args = ap.parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -60,7 +63,10 @@ def main():
     cfg_path.write_text(json.dumps(dict(vars(args), overrides=TRAIN_OVERRIDES + args.override), indent=1))
     cfg = config.load(overrides=TRAIN_OVERRIDES + args.override)
     env = Env(cfg, randomize=True)
-    ob = ObsBuilder(env)
+    relative = args.relative_throttle
+    if args.resume:
+        relative = bool(pickle.load(open(out / "student.pkl", "rb")).get("throttle_relative", False))
+    ob = ObsBuilder(env, relative=relative)
     teacher = load_teacher(args.teacher)
     net = StudentNet()
     key = jax.random.PRNGKey(args.seed)
@@ -88,8 +94,15 @@ def main():
             cs, obs = jax.vmap(ob.step)(cs, es, jax.random.split(kimg, N))
             a_t = jax.vmap(teacher)(jax.vmap(env.privileged_obs)(es))
             a_s = net.apply(params, obs["frames"], obs["ages"], obs["acts"])
+            if relative:                        # labels and the student's output in the relative form
+                hov = es.domain.hover_thr
+                a_t = to_relative(a_t, hov)
+                a_s_abs = to_absolute(a_s, hov)
+                a_t_abs = to_absolute(a_t, hov)
+            else:
+                a_s_abs, a_t_abs = a_s, a_t
             use_t = jax.random.uniform(kb, (N,)) < beta
-            a = jnp.where(use_t[:, None], a_t, a_s)
+            a = jnp.where(use_t[:, None], a_t_abs, a_s_abs)
             es2, r, done, info = jax.vmap(env.step)(es, a)
             fresh = reset_v(jax.random.split(kr, N))
             sel = lambda x, y: jnp.where(done.reshape((-1,) + (1,) * (x.ndim - 1)), y, x)  # noqa: E731
@@ -155,7 +168,7 @@ def main():
         log.flush()
         print(" ".join(f"{k}={v:.3g}" if isinstance(v, float) else f"{k}={v}" for k, v in row.items()), flush=True)
         with open(out / "student.pkl", "wb") as fp:
-            pickle.dump(dict(params=jax.device_get(ts.params)), fp)
+            pickle.dump(dict(params=jax.device_get(ts.params), throttle_relative=relative), fp)
     print("== done ==", flush=True)
 
 

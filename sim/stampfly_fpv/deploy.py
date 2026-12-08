@@ -47,13 +47,16 @@ class StudentPilot:
         self.size = (int(cam["policy_width"]), int(cam["policy_height"]))
         self.F = int(cam["history"])
         self.H = int(cfg["action"]["history"])
-        params = pickle.load(open(checkpoint, "rb"))["params"]
+        ck = pickle.load(open(checkpoint, "rb"))
+        params = ck["params"]
+        self.relative = bool(ck.get("throttle_relative", False))   # see student.to_relative
         net = StudentNet()
         self._apply = jax.jit(lambda fr, ag, ac: net.apply(params, fr, ag, ac))
         self.reset(0.5)
         self._apply(self.frames, np.ones(self.F, np.float32), self._acts())  # compile now, not at the first act()
 
     def reset(self, hover_throttle):
+        self.hover = float(hover_throttle)
         w, h = self.size
         self.frames = np.zeros((self.F, h, w, 3), np.float32)   # newest first
         self.capture = np.full(self.F, -1.0)
@@ -76,6 +79,8 @@ class StudentPilot:
     def _acts(self):
         a = self.act_hist.copy()
         a[:, 0] = a[:, 0] * 2.0 - 1.0           # env.sticks_to_action
+        if self.relative:
+            a[:, 0] -= 2.0 * self.hover - 1.0   # student.to_relative
         return a.reshape(-1)
 
     def ages(self, t_now):
@@ -83,7 +88,10 @@ class StudentPilot:
 
     def act(self, t_now, pitch_floor=None):
         """pitch_floor: see pitch_floor(). The stick history keeps what was sent, not what the net asked for."""
-        a = np.clip(np.asarray(self._apply(self.frames, self.ages(t_now), self._acts())), -1.0, 1.0)
+        a = np.asarray(self._apply(self.frames, self.ages(t_now), self._acts()), np.float32).copy()
+        if self.relative:
+            a[0] += 2.0 * self.hover - 1.0      # student.to_absolute
+        a = np.clip(a, -1.0, 1.0)
         sticks = np.array([(a[0] + 1.0) * 0.5, a[1], a[2], a[3]], np.float32)   # env.action_to_sticks
         if pitch_floor is not None:
             sticks[2] = max(sticks[2], pitch_floor)

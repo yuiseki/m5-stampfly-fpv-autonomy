@@ -17,7 +17,7 @@ import numpy as np
 
 from stampfly_fpv import config, evaluate as E, policies as P, ppo, viz
 from stampfly_fpv.env import Env
-from stampfly_fpv.student import ObsBuilder, StudentNet
+from stampfly_fpv.student import ObsBuilder, StudentNet, to_absolute
 
 CIRCUIT12 = ["course.circuit=true", "course.num_gates=12", "course.laps=2", "course.room=[11.0,11.0,2.4]",
              "course.episode_time=3.0"]
@@ -50,20 +50,23 @@ def policies(env, teacher, student):
         act = ppo.policy_fn(ppo.ActorCritic(), d["params"], d["norm"])
         out["teacher_privileged"] = (None, lambda c, s, k: (c, act(env.privileged_obs(s))))
     if student and Path(student).exists():
-        p = pickle.load(open(student, "rb"))["params"]
-        ob, net = ObsBuilder(env), StudentNet()
+        ck = pickle.load(open(student, "rb"))
+        p, rel = ck["params"], bool(ck.get("throttle_relative", False))
+        ob, net = ObsBuilder(env, relative=rel), StudentNet()
 
         def st(c, s, k):
             c, o = ob.step(c, s, k)
-            return c, net.apply(p, o["frames"], o["ages"], o["acts"])
+            a = net.apply(p, o["frames"], o["ages"], o["acts"])
+            return c, (to_absolute(a, s.domain.hover_thr) if rel else a)
         out["student_fpv"] = (ob.init, st)
     return out
 
 
 def student_true_pipeline(env, student_path):
     """A policy for viz.record_episode that feeds the student the true-pipeline image of the held frame."""
-    p = pickle.load(open(student_path, "rb"))["params"]
-    ob, net = ObsBuilder(env), StudentNet()
+    ck = pickle.load(open(student_path, "rb"))
+    p, rel = ck["params"], bool(ck.get("throttle_relative", False))
+    ob, net = ObsBuilder(env, relative=rel), StudentNet()
     apply = jax.jit(lambda o: net.apply(p, o["frames"], o["ages"], o["acts"]))
     state = {}
 
@@ -75,7 +78,8 @@ def student_true_pipeline(env, student_path):
         if new:
             c = ob.push(c, jnp.asarray(img), jnp.asarray(fi["capture"]), jnp.asarray(fi["k"]), jnp.asarray(True))
         state["c"] = c
-        return apply(ob.obs(c, s))
+        a = apply(ob.obs(c, s))
+        return to_absolute(a, s.domain.hover_thr) if rel else a
     return pol
 
 

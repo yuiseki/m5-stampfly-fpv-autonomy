@@ -14,6 +14,20 @@ from flax import struct
 from . import render as Rn
 
 
+def to_relative(a, hover):
+    """An action (throttle stick t as 2t - 1, roll, pitch, yaw) -> the same with the throttle as 2 (t - hover).
+    hover broadcasts over leading axes. A relative student sees and outputs this form, so the throttle that
+    holds the vehicle up (which varies by 0.2 between domains) is given to it instead of guessed from images."""
+    hover = jnp.asarray(hover)[..., None]
+    return a.at[..., 0].add(1.0 - 2.0 * hover[..., 0])
+
+
+def to_absolute(a, hover):
+    """Inverse of to_relative()."""
+    hover = jnp.asarray(hover)[..., None]
+    return a.at[..., 0].add(2.0 * hover[..., 0] - 1.0)
+
+
 @struct.dataclass
 class Carry:
     frames: jnp.ndarray      # (F, h, w, 3) float in [0, 1], newest first
@@ -22,9 +36,10 @@ class Carry:
 
 
 class ObsBuilder:
-    def __init__(self, env, ss=2):
+    def __init__(self, env, ss=2, relative=False):
         cam = env.cfg["camera"]
         self.env = env
+        self.relative = relative                # throttle in acts relative to the domain's hover throttle
         self.F = cam["history"]
         self.w, self.h = cam["policy_width"], cam["policy_height"]
         self.ss = ss
@@ -63,7 +78,10 @@ class ObsBuilder:
     def obs(self, c, s):
         t = s.tick * self.env.ctrl_dt
         ages = jnp.where(c.capture < 0, 1.0, t - c.capture)
-        return dict(frames=c.frames, ages=ages, acts=self.env.sticks_to_action(s.act_hist.T).T.reshape(-1))
+        acts = self.env.sticks_to_action(s.act_hist.T).T
+        if self.relative:
+            acts = to_relative(acts, s.domain.hover_thr)
+        return dict(frames=c.frames, ages=ages, acts=acts.reshape(-1))
 
 
 class StudentNet(nn.Module):
