@@ -117,6 +117,26 @@ def test_time_before_the_gate_costs_reward():
     assert r_after_on == pytest.approx(r_after_off, abs=1e-5)
 
 
+def test_passing_with_speed_earns_reward_up_to_a_cap():
+    """reward.pass_speed (per m/s along the gate normal, capped at reward.pass_speed_cap) is off by default; with
+    it on, creeping through the gate earns less than passing at a walking pace."""
+    def pass_reward(overrides, speed):
+        e = Env(config.load(overrides=["setup=cardboard_table_short"] + overrides))
+        s = e.reset(jax.random.PRNGKey(5))
+        Rg = C.gate_rot(s.course.yaw[0])
+        x = -0.5 * speed * e.cfg["timing"]["action_period"]      # crosses the gate plane within this step
+        s = s.replace(body=s.body.replace(pos=s.course.pos[0] + Rg @ jnp.array([x, 0, 0]),
+                                          vel=Rg @ jnp.array([speed, 0, 0])))
+        s = s.replace(prev_dist=jnp.linalg.norm(s.course.pos[0] - s.body.pos))
+        _, r, _, info = e.step(s, e.sticks_to_action(s.prev_action))
+        assert bool(info["passed"])
+        return float(r)
+    on = ["reward.pass_speed=10.0", "reward.pass_speed_cap=0.4"]
+    for v in (0.1, 0.3, 0.6):
+        bonus = pass_reward(on, v) - pass_reward([], v)
+        assert bonus == pytest.approx(10.0 * min(v, 0.4), abs=0.15)
+
+
 def test_randomized_domains_differ_and_stay_in_range():
     cfg = config.load()
     env = Env(cfg, randomize=True)

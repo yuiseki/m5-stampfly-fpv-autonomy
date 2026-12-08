@@ -468,7 +468,8 @@ class Env:
              - rw["body_rate"] * jnp.sum(s1.body.omega ** 2)
              - rw["speed"] * jnp.maximum(jnp.linalg.norm(s1.body.vel) - rw["speed_limit"], 0.0) ** 2
              - rw.get("stop", 0.0) * stopping * jnp.sum(s1.body.vel ** 2)
-             - rw.get("time", 0.0) * ~through)
+             - rw.get("time", 0.0) * ~through
+             + rw.get("pass_speed", 0.0) * passed * jnp.clip((Rg.T @ s1.body.vel)[0], 0.0, rw.get("pass_speed_cap", 0.4)))
         new = s1.replace(gate=gate, prev_action=sticks,
                          act_hist=jnp.concatenate([sticks[None], s1.act_hist[:-1]]), prev_dist=dist,
                          done=done, outcome=outcome, gate_err=gate_err, pass_time=pass_time)
