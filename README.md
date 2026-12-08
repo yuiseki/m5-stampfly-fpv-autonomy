@@ -28,7 +28,7 @@ StampFly (Ecosystem + firmware/app) <------> 中継機 ESP32-S3 (firmware/bridge
 
 シミュレーションには、ゲートを輪に並べて周回するコースもあります。周回用に追加学習した生徒方策は、12 ゲートの輪を 2 周するコースを公称条件で 64 回中 63 回完走しました (ランダム化すると 0.61。[docs/sim/results.md](docs/sim/results.md)、動画は `sim/results/replays/student_circuit_3d.mp4`)。この生徒は SILS でも実機でも試していません。
 
-学習した方策を実機で飛ばす道具 (`sim/scripts/fly_policy.py`) はあります。まだ飛ばしていないのは、ゲートを置いた広い場所が要ることと、XIAO を載せた機体の質量や重心が未計測で、ホバーの余裕も小さいことが理由です ([docs/sim/sim2real-gaps.md](docs/sim/sim2real-gaps.md))。ゲートの映っていない映像では、方策は全力で前進するスティックを出します。ゲートの無い場所で方策にスティックを渡さないでください。
+学習した方策を実機で飛ばす道具 (`sim/scripts/fly_policy.py`) があります。2026-12-08 に実機で 3 回飛ばしましたが、ゲートはまだ通れていません。方策は高さを保てずに沈みました。原因は、環境の機体が実機より軽く (推力が強く) 作られていたことでした ([docs/sim/first-flights.md](docs/sim/first-flights.md)、[docs/sim/sim2real-gaps.md](docs/sim/sim2real-gaps.md))。ゲートの映っていない映像では、方策は全力で前進するスティックを出します。ゲートの無い場所で方策にスティックを渡さないでください。
 
 ## 始め方
 
