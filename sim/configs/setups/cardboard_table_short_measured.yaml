@@ -1,0 +1,17 @@
+# The short room (cardboard_table_short.yaml) with the cardboard gate as the author built it, measured from 49 phone
+# photos registered into a COLMAP model of the room (corners picked by hand, a box-shaped frame fitted to them;
+# residual about 10 px, 5 to 8 mm at the photos' distance, and the room's scale is known to about 0.5 %).
+#   opening 0.408 m wide and 0.411 m high, posts 0.053 m wide, bars 0.051 to 0.055 m, the frame 0.047 m deep,
+#   the bottom bar resting on the table top 0.522 m above the floor, the opening's centre 0.779 m up.
+# The sim's gate is square, so the opening is 0.41 m. Not modelled: the posts reach 2 to 3 cm past the bars, and
+# the frame leans 4.4 degrees (its top 4 cm nearer the side it is flown from than its bottom).
+base: cardboard_table_short.yaml
+course:
+  gate_inner: 0.41
+  gate_border: 0.053
+  gate_depth: 0.048
+  table:
+    top: 0.30
+    height: 0.522
+    thickness: 0.02
+    leg: 0.02

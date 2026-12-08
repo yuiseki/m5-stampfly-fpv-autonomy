@@ -205,3 +205,13 @@ def test_the_table_top_is_at_its_height_whatever_the_gate_size(inner):
     bx = np.asarray(C.boxes_for(C.gate_boxes(cc), gz))
     assert gz + bx[4, 0, 2] == pytest.approx(-t["height"], abs=1e-6)     # the top's upper surface
     assert gz + bx[5, 1, 2] == pytest.approx(0.0, abs=1e-6)              # the legs reach the floor
+
+
+def test_measured_gate_setup():
+    """cardboard_table_short_measured: the short room with the gate as built and measured (photogrammetry), the
+    opening's centre 0.78 m up, the frame a box 4.8 cm deep."""
+    cc = config.load(overrides=["setup=cardboard_table_short_measured"])["course"]
+    assert cc["gate_inner"] == pytest.approx(0.41) and cc["gate_border"] == pytest.approx(0.053)
+    assert cc["gate_depth"] == pytest.approx(0.048) and cc["table"]["height"] == pytest.approx(0.522)
+    assert C.gate_centre_height(cc) == pytest.approx(0.78, abs=0.002)
+    assert cc["room"] == config.load(overrides=["setup=cardboard_table_short"])["course"]["room"]
