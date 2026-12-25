@@ -30,6 +30,7 @@ def main():
     ap.add_argument("--nominal", action="store_true", help="train without domain randomisation")
     ap.add_argument("--override", action="append", default=[], help="config override key.sub=value (repeatable)")
     ap.add_argument("--init", help="start from this teacher.pkl (parameters and observation normaliser)")
+    ap.add_argument("--init-std", type=float, help="with --init: start again with this much exploration (action std)")
     ap.add_argument("--state-policy", action="store_true",
                     help="train a policy that can fly: it sees the estimator's position, not the true one, and none of the"
                          " vehicle's hidden parameters (Env.state_obs). --init takes a teacher or another state policy")
@@ -43,6 +44,9 @@ def main():
     r = init(jax.random.PRNGKey(args.seed))
     if args.init:
         d = pickle.load(open(args.init, "rb"))
+        if args.init_std:
+            d["params"] = jax.tree.map(lambda x: x, d["params"])
+            d["params"]["params"]["log_std"] = np.full_like(d["params"]["params"]["log_std"], np.log(args.init_std))
         r = r.replace(ts=r.ts.replace(params=d["params"]), norm=d["norm"], norm_c=d.get("norm_c", d["norm"]))
     per_call = PPO["num_envs"] * PPO["num_steps"] * PPO["updates_per_call"]
     calls = int(np.ceil(args.steps / per_call))

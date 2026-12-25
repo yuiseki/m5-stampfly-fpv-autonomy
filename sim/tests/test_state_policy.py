@@ -96,6 +96,20 @@ def test_after_the_gate_the_goal_lies_behind_it():
     assert drift_reward(0.45, 0.3) > drift_reward(0.45, -0.3) + 0.02
 
 
+def test_the_job_ends_behind_the_gate():
+    e = Env(config.load(overrides=["setup=cardboard_table_short_measured", "course.hand_over=0.3", "course.stop_beyond=0.6"]))
+    s = e.reset(jax.random.PRNGKey(5))
+    Rg = C.gate_rot(s.course.yaw[0])
+    s = s.replace(body=s.body.replace(pos=s.course.pos[0] + Rg @ jnp.array([-0.03, 0, 0]), vel=Rg @ jnp.array([0.8, 0, 0])))
+    h, step, seen = e.sticks_to_action(s.prev_action), jax.jit(e.step), []
+    for _ in range(40):
+        s, _, done, _ = step(s, h)
+        seen.append(float((Rg.T @ (s.body.pos - s.course.pos[0]))[0]))
+        if bool(done):
+            break
+    assert int(s.outcome) == 1 and 0.3 <= seen[-1] < 0.33 and seen[0] < 0.05
+
+
 def test_vehicles_that_can_hardly_hover_are_drawn_again():
     e = Env(config.load(overrides=["setup=cardboard_table_short_measured", "randomize.max_hover_duty=0.87"]), randomize=True)
     s = jax.vmap(e.reset)(jax.random.split(jax.random.PRNGKey(6), 256))

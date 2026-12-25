@@ -47,6 +47,8 @@ course:
   start_height: [0.6, 1.1]      # [m]
   start_yaw_deg: 20             # [deg] +- start heading relative to the gate
   episode_time: 6.0             # [s] per gate
+  hand_over: 0.0                # [m] above 0: success is getting this far behind the last gate (no stop phase); the
+                                #   vehicle's own position hold takes over there. stop_beyond must lie further back
   stop_beyond: 0.0              # [m] with stop_time: where to stop, behind the last gate (0: in the opening itself)
   circuit: false                # true: num_gates gates in a closed loop, flown round and round (course.sample_circuit)
   laps: 2                       # circuit: laps per episode

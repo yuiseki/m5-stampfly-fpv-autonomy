@@ -167,6 +167,9 @@ class Env:
         # stop_time > 0: after the last gate the episode goes on for this long; the vehicle has to stop (reward.stop
         # on |v|^2) without hitting anything, and only then is it a success (not on circuits)
         self.stop_time = 0.0 if self.circuit else float(self.cc.get("stop_time", 0.0))
+        # hand_over > 0: the policy's job ends this far behind the last gate, where the flight tool gives the vehicle
+        # back to its own position hold; there is no stopping phase then
+        self.hand_over = float(self.cc.get("hand_over", 0.0))
         self.stop_beyond = float(self.cc.get("stop_beyond", 0.0))
         self.max_hover_duty = float(self.rc.get("max_hover_duty") or 0.0)
         self.n_panels = int(self.cc.get("wall_panels", 0))
@@ -521,11 +524,13 @@ class Env:
         collided = self._collides(s1.body.pos, crs)
         e = V.quat_to_euler(s1.body.quat)
         flipped = (jnp.abs(e[0]) > 1.4) | (jnp.abs(e[1]) > 1.4)
-        if self.stop_time > 0:
+        if self.hand_over > 0:
+            success = through & (p1[0] >= self.hand_over) & ~collided & ~flipped
+        elif self.stop_time > 0:
             success = through & (t_now >= pass_time + self.stop_time - 1e-6) & ~collided & ~flipped
         else:
             success = through
-        stopping = through & ~success                  # after the last gate, before the stop time is up
+        stopping = through & ~success & (self.hand_over <= 0)                  # after the last gate, before the stop time is up
         timeout = t_now >= self.cc["episode_time"] * crs.num * self.laps + self.stop_time - 1e-6
         outcome = jnp.select([success, collided, missed, flipped, timeout], [1, 2, 3, 4, 5], 0)
         done = outcome > 0
