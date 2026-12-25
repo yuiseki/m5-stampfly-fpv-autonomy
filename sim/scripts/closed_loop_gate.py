@@ -1,0 +1,160 @@
+"""The whole chain in the simulator before it flies: rendered camera frames -> corner network -> gate filter -> state
+policy -> sticks -> vehicle, with the code of the flight tool (gate_tracker, runner.GatePhase, deploy.StatePilot).
+
+What the training only imitates with random errors is real here: the errors come from the images and the filter. The
+vehicle's telemetry is imitated: attitude with its bias, optical-flow velocity with a wrong scale, and a height that goes
+wrong over the table under the gate, where the ToF sees the table. Every episode is another random vehicle, start,
+camera mounting and light.
+
+  python scripts/closed_loop_gate.py --policy checkpoints/<policy>/teacher.pkl --corners checkpoints/<corners>/corners.pkl \\
+         --episodes 30 --override setup=cardboard_table_short_measured
+"""
+import argparse
+import csv
+import json
+import sys
+from collections import Counter
+from pathlib import Path
+from types import SimpleNamespace
+
+import cv2
+import jax
+import jax.numpy as jnp
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from stampfly_fpv import config, course as C, render as Rn, vehicle as V  # noqa: E402
+from stampfly_fpv.deploy import StatePilot  # noqa: E402
+from stampfly_fpv.env import Env  # noqa: E402
+from stampfly_fpv.gate_tracker import IMAGE, GateTracker, corner_finder  # noqa: E402
+from stampfly_fpv.runner import GatePhase, gate_ready  # noqa: E402
+
+
+class Frames:
+    def __init__(self):
+        self.new, self.received = None, 0
+
+    def take(self):
+        f, self.new = self.new, None
+        return f
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--policy", required=True)
+    ap.add_argument("--corners", required=True)
+    ap.add_argument("--episodes", type=int, default=30)
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--duration", type=float, default=8.0)
+    ap.add_argument("--hand-over", type=float, default=0.3)
+    ap.add_argument("--every", type=int, default=1, help="look at every n-th frame only (a slow computer)")
+    ap.add_argument("--extra-latency", type=float, default=0.0, help="[s] more from frame to position (a slow computer)")
+    ap.add_argument("--nominal", action="store_true")
+    ap.add_argument("--out", help="directory for one .csv per episode and summary.json")
+    ap.add_argument("--override", action="append", default=[])
+    a = ap.parse_args()
+    cfg = config.load(overrides=a.override)
+    env = Env(cfg, randomize=not a.nominal)
+    cam, table = cfg["camera"], cfg["course"].get("table")
+    xy = Rn.pixel_rays(cam, 640, 480)
+    draw = jax.jit(lambda p, q, d, c: Rn.render_rays(xy, p, q, d, c, env.boxes, env.room, images=env.wall_images,
+                                                     bg=env.background)[0].reshape(480, 640, 3))
+    reset, step = jax.jit(env.reset), jax.jit(env.step)
+    find = corner_finder(a.corners, cam)
+    rng = np.random.default_rng(a.seed)
+    results = []
+    for ep in range(a.episodes):
+        s = reset(jax.random.PRNGKey(1000 * a.seed + ep))
+        dom, crs = s.domain, s.course
+        Rg, gp = np.asarray(C.gate_rot(crs.yaw[0])), np.asarray(crs.pos[0])
+        now, fr = [0.0], Frames()
+        tr = GateTracker(cfg, find, fr, clock=lambda: now[0])
+        pilot = StatePilot(a.policy, tr.filter.hgate, int(cfg["action"]["history"]))
+        scale, yaw0 = rng.uniform(0.6, 1.1), float(crs.start_yaw) + rng.normal(0, 0.05)
+        lat, seen_h = float(dom.cam_latency), [None]
+        poses, k, phase, rows, why = [], 0, None, [], "not ready"
+        sticks = np.array([float(dom.hover_thr), 0.0, 0.0, 0.0])
+
+        def look_and_listen():
+            """Telemetry of now, and the camera frames that have arrived by now."""
+            nonlocal k
+            p, q = np.asarray(s.body.pos), np.asarray(s.body.quat)
+            poses.append((now[0], p, q))
+            e = np.asarray(V.quat_to_euler(s.body.quat))
+            c_, s_ = np.cos(yaw0), np.sin(yaw0)
+            v = np.asarray(s.body.vel)
+            vt = np.array([(c_ * v[0] + s_ * v[1]) * scale, (-s_ * v[0] + c_ * v[1]) * scale, v[2]]) + rng.normal(0, 0.03, 3)
+            r = Rg.T @ (p - gp)
+            under = table["height"] if table and np.abs(r[:2]).max() < table["top"] / 2 else 0.0
+            h = -p[2] - under
+            seen_h[0] = h if seen_h[0] is None else seen_h[0] + 0.1 * (h - seen_h[0])       # its estimator follows in 0.2 s
+            m = SimpleNamespace(state_name="FLYING", stick_inhibit=False, vel=vt, pos=[0, 0, -seen_h[0]], tof_bottom_mm=1000 * h,
+                                att=[e[0] + float(dom.vp.att_bias[0]), e[1] + float(dom.vp.att_bias[1]), e[2] - yaw0],
+                                gyro=np.asarray(s.body.omega) + rng.normal(0, 0.02, 3))
+            tr.telemetry(m)
+            while (k + 1) / 41 + lat + a.extra_latency <= now[0]:
+                k += 1
+                if k % a.every or rng.random() < float(dom.frame_drop):
+                    continue
+                t = k / 41
+                i = max(1, np.searchsorted([x[0] for x in poses], t))
+                (ta, pa, qa), (tb, pb, qb) = poses[i - 1], poses[min(i, len(poses) - 1)]
+                f = 0.0 if tb == ta else np.clip((t - ta) / (tb - ta), 0, 1)
+                qq = qa + f * (np.sign(qa @ qb) * qb - qa)
+                img = draw(jnp.asarray(pa + f * (pb - pa)), jnp.asarray(qq / np.linalg.norm(qq)), dom, crs)
+                small, _, _ = Rn.true_pipeline(np.asarray(img)[None], float(dom.brightness), float(dom.contrast),
+                                               float(dom.noise_std), IMAGE, rng=rng)
+                fr.new = (t, k, small)
+                tr.look()
+            return m
+        # position hold: the vehicle stands where the episode starts until the tracker is sure
+        while now[0] < 6.0:
+            m = look_and_listen()
+            if now[0] > 1.5 and gate_ready(tr.state(), env.half):
+                break
+            now[0] += 0.02
+        found = now[0]
+        if gate_ready(tr.state(), env.half):
+            phase = GatePhase(pilot, tr, float(dom.hover_thr), a.duration, env.half, a.hand_over)
+            while True:
+                kind, out, info = phase.step(now[0], m)
+                rel = Rg.T @ (np.asarray(s.body.pos) - gp)
+                est = info.get("est")
+                rows.append([now[0] - found, *rel, *([np.nan] * 3 if est is None else est.p), *(out if kind == "sticks" else [np.nan] * 4),
+                             info.get("used", 0)])
+                if kind == "end":
+                    why = out
+                    break
+                s, _, done, _ = step(s, env.sticks_to_action(jnp.asarray(out, jnp.float32)))
+                now[0] += 0.02
+                if bool(done):
+                    why = {1: "success", 2: "collision", 3: "missed the gate", 4: "flip", 5: "timeout"}[int(s.outcome)]
+                    break
+                m = look_and_listen()
+        rel = Rg.T @ (np.asarray(s.body.pos) - gp)
+        passed = int(s.gate) > 0
+        ok = passed and int(s.outcome) in (0, 1) and rel[0] > 0.12
+        E = np.array([[r[1] - r[4], r[2] - r[5], r[3] - r[6]] for r in rows if r[1] > -0.3 and np.isfinite(r[4])]).reshape(-1, 3)
+        results.append(dict(ok=bool(ok), passed=passed, why=why, found_s=round(found, 2), flight_s=round(now[0] - found, 2),
+                            miss_cm=None if not passed else round(100 * float(s.gate_err[0]), 1),
+                            err_cm=None if not len(E) else round(100 * float(np.sqrt((E ** 2).sum(1)).max()), 1),
+                            hover_duty=round(float(V.hover_duty(dom.vp, V.hover_voltage(dom.vp))), 2)))
+        print(ep, json.dumps(results[-1]), flush=True)
+        if a.out:
+            Path(a.out).mkdir(parents=True, exist_ok=True)
+            with open(Path(a.out) / f"{ep:03d}.csv", "w", newline="") as g:
+                w = csv.writer(g)
+                w.writerow("t,u,v,w,est_u,est_v,est_w,thr,roll,pitch,yaw,corners".split(","))
+                w.writerows([[f"{x:.4f}" for x in r] for r in rows])
+    n = len(results)
+    err = [r["err_cm"] for r in results if r["err_cm"] is not None]
+    print(f"through the gate and clear of it: {sum(r['ok'] for r in results)} of {n}; crossed the opening: {sum(r['passed'] for r in results)}; "
+          f"ended by {dict(Counter(r['why'].split(' (')[0] for r in results))}")
+    if err:
+        print(f"largest position error within 0.3 m of the gate and behind it: median {np.median(err):.0f} cm, 90 % {np.percentile(err, 90):.0f} cm")
+    if a.out:
+        (Path(a.out) / "summary.json").write_text(json.dumps(dict(args=vars(a), results=results), indent=1))
+
+
+if __name__ == "__main__":
+    main()

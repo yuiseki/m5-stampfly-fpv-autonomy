@@ -51,6 +51,8 @@ scripts/build.sh xiao    && scripts/flash.sh xiao
 | [docs/setup.md](docs/setup.md) | 用意するもの、ビルド、書き込み、試験 |
 | [docs/hardware.md](docs/hardware.md) | XIAO の取り付けと給電 |
 | [docs/flying.md](docs/flying.md) | ESP-NOW で飛ばす道具、スティックモード、安全の仕組み、作者が変えた設定、電文 |
+| [docs/field.md](docs/field.md) | Raspberry Pi とノート PC で、場所を移して飛ばす構成と、出先での書き込み |
+| [docs/sim/gate-state.md](docs/sim/gate-state.md) | ゲートの角から位置を求めて飛ぶ方式 (角の検出、状態推定、方策) |
 | [docs/camera.md](docs/camera.md) | XIAO の映像の送り方、受け方、映像が来ないときの調べ方、レンズの校正 |
 | [docs/sim/](docs/sim/setup.md) | シミュレーション環境、教師と生徒の学習、評価、SILS での閉ループ、実機で方策を動かす道具、sim と実機の差 |
 
