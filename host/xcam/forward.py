@@ -25,6 +25,8 @@ class Forwarder:
         host, port = dest.rsplit(":", 1)
         self.dest = (host, int(port))
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        # macOS refuses datagrams larger than the send buffer, 9 KB by default; a frame is about 20 KB
+        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1 << 20)
         self.sent = self.skipped = 0
 
     def send(self, t_wall, frame_id, data):
