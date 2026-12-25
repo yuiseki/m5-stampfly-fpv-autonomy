@@ -37,9 +37,13 @@ class GateTracker:
         self._th = None
 
     def telemetry(self, telem, t=None):
-        """A telemetry frame of the vehicle (sfa.proto), received at t (default: now)."""
+        """A telemetry frame of the vehicle (sfa.proto), received at t (default: now). Before take-off the vehicle's own
+        position and velocity stay at zero, also when it is carried: the height is then the ToF sensor's."""
+        flying = telem.state_name not in ("IDLE_GROUND", "IDLE_HELD")
+        height = -telem.pos[2] if flying else telem.tof_bottom_mm / 1000.0
         with self._lock:
-            self.filter.telemetry(self.clock() if t is None else t, telem.att, telem.vel, -telem.pos[2])
+            self.filter.use_velocity = flying
+            self.filter.telemetry(self.clock() if t is None else t, telem.att, telem.vel, height)
 
     def look(self):
         """Take the newest frame, if there is a new one. True if there was."""
