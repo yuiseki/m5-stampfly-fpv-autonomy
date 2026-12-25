@@ -13,12 +13,15 @@
 # On the policy computer: fly_policy.py --frames 0.0.0.0:5611 --frames-clock arrival ...
 # The access point is a NetworkManager profile, by default "stampfly-ap" (AP_PROFILE), with ipv4.method shared and the
 # network name and password the XIAO was built with (firmware/xiao/main/secrets.h), so the XIAO needs no reflashing.
+# While it is up the Pi's Bluetooth is off: the Pi 5's Wi-Fi and Bluetooth share a chip and an antenna, and on the
+# author's Pi the way to the router took over 30 ms in 3 % of the packets with it on and in 0.3 % with it off.
 # Where the usual network is in range too, other devices that know it may join this one while it is up.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PROFILE=${AP_PROFILE:-stampfly-ap}
 OUT=${FIELD_OUT:-$HOME/stampfly_recordings}
 UNIT=stampfly-field-rec
+BTMARK=${XDG_RUNTIME_DIR:-/tmp}/stampfly-field-bluetooth-was-on
 PY="$ROOT/.venv/bin/python"
 dev() { nmcli -g connection.interface-name con show "$PROFILE"; }
 ap_ip() { nmcli -g ipv4.addresses con show "$PROFILE" | cut -d/ -f1; }
@@ -42,6 +45,7 @@ case "${1:-}" in
   up)
     TO=${2:?usage: scripts/field_pi.sh up <policy computer address>}
     [ "$(nmcli -g GENERAL.STATE con show "$PROFILE" 2>/dev/null)" = activated ] || sudo nmcli con up "$PROFILE" >/dev/null
+    if rfkill list bluetooth 2>/dev/null | grep -q "Soft blocked: no"; then sudo rfkill block bluetooth; touch "$BTMARK"; fi
     echo "access point up on $(dev) ($(ap_ip)); waiting up to 90 s for the XIAO"
     IP=""
     for _ in $(seq 15); do IP=$(xiao_ip) && break; sleep 3; done
@@ -64,7 +68,8 @@ case "${1:-}" in
     fi
     systemctl --user stop "$UNIT" 2>/dev/null || true
     sudo nmcli con down "$PROFILE" >/dev/null 2>&1 || true
+    if [ -e "$BTMARK" ]; then sudo rfkill unblock bluetooth; rm -f "$BTMARK"; fi
     echo "access point down" ;;
   clients) clients ;;
-  *) sed -n '2,20p' "$0"; exit 2 ;;
+  *) sed -n '2,22p' "$0"; exit 2 ;;
 esac
