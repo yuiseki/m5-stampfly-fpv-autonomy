@@ -47,8 +47,12 @@ def policies(env, teacher, student):
            "scripted_privileged": (None, lambda c, s, k: (c, P.scripted_policy(env, s)))}
     if teacher and Path(teacher).exists():
         d = pickle.load(open(teacher, "rb"))
-        act = ppo.policy_fn(ppo.ActorCritic(), d["params"], d["norm"])
-        out["teacher_privileged"] = (None, lambda c, s, k: (c, act(env.privileged_obs(s))))
+        if d.get("state_policy"):
+            fly = ppo.state_policy_fn(env, d)
+            out["state_policy"] = (None, lambda c, s, k: (c, fly(s)))
+        else:
+            act = ppo.policy_fn(ppo.ActorCritic(), d["params"], d["norm"])
+            out["teacher_privileged"] = (None, lambda c, s, k: (c, act(env.privileged_obs(s))))
     if student and Path(student).exists():
         ck = pickle.load(open(student, "rb"))
         p, rel = ck["params"], bool(ck.get("throttle_relative", False))

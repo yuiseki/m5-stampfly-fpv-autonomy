@@ -93,6 +93,7 @@ class EnvState:
     gate_err: jnp.ndarray        # (MAX_GATES,) distance from the gate centre at each pass (nan if not passed)
     pass_time: jnp.ndarray
     vbat: jnp.ndarray            # terminal voltage now (plant)
+    est: jnp.ndarray             # (10,) error of the estimated state, gate frame: bias (3), wander (3), velocity (3), yaw
     vbat_fw: jnp.ndarray         # what the firmware divides by: INA3221 sample held for 100 ms (PowerTask 10 Hz)
     key: jnp.ndarray
     domain: Domain
@@ -136,6 +137,8 @@ OUTCOMES = ["running", "success", "collision", "missed_gate", "flip", "timeout"]
 
 
 class Env:
+    STATE_HOVER = 0.6            # the hover throttle as a state policy sees it, whatever the vehicle's really is
+
     def __init__(self, cfg, randomize=False):
         self.cfg = cfg
         self.randomize = randomize
@@ -347,7 +350,71 @@ class Env:
             duty_ring=jnp.full((DUTY_RING, 4), d_h), pose_ring=jnp.tile(pose, (POSE_RING, 1)),
             gate=jnp.asarray(0), prev_action=hover, act_hist=jnp.tile(hover, (self.H, 1)), prev_dist=d0,
             done=jnp.asarray(False), outcome=jnp.asarray(0), gate_err=jnp.full(crs.pos.shape[0], jnp.nan),
-            pass_time=jnp.asarray(jnp.nan), vbat=v_h, vbat_fw=v_h, key=ks, domain=dom, course=crs)
+            pass_time=jnp.asarray(jnp.nan), vbat=v_h, vbat_fw=v_h, key=ks, domain=dom, course=crs,
+            est=self._first_estimate_error(jax.random.fold_in(ks, 888)))
+
+    # ------------------------------------------------------------------------------------------ estimated state
+    def _first_estimate_error(self, key):
+        """Errors of the position estimate (gate_filter.py) at the start of an episode (cfg['estimator']; zero when
+        not randomised): a constant bias, a slow wander, and errors of the velocity and the heading."""
+        ec = self.cfg.get("estimator", {})
+        if not self.randomize or not ec:
+            return jnp.zeros(10)
+        k = jax.random.split(key, 4)
+        return jnp.concatenate([jax.random.uniform(k[0], (3,), minval=-1.0, maxval=1.0) * ec["bias"],
+                                jax.random.normal(k[1], (3,)) * ec["wander"], jax.random.normal(k[2], (3,)) * ec["velocity"],
+                                jax.random.normal(k[3], (1,)) * jnp.radians(ec["yaw_deg"])])
+
+    def next_estimate_error(self, s, salt=0):
+        """One policy step on. Far from the gate its corners hold the error at its usual size. Nearer than
+        coast_from they are out of view, and the position error grows with the velocity error."""
+        ec = self.cfg.get("estimator", {})
+        if not self.randomize or not ec:
+            return s.est
+        dt = self.n_ctrl * self.ctrl_dt
+        k = jax.random.split(jax.random.fold_in(jax.random.fold_in(s.key, 889 + salt), s.tick), 3)
+        g = self._gate_index(s.gate, s.course)
+        x = (C.gate_rot(s.course.yaw[g]).T @ (s.body.pos - s.course.pos[g]))[0]
+        coast = x > -ec["coast_from"]
+        f = jnp.exp(-dt / ec["wander_time"])
+        q = jnp.sqrt(1 - f * f)
+        e = s.est
+        wander = jnp.where(coast, e[3:6] + e[6:9] * dt, f * e[3:6] + q * ec["wander"] * jax.random.normal(k[0], (3,)))
+        vel = f * e[6:9] + q * ec["velocity"] * jnp.where(coast, 1.5, 1.0) * jax.random.normal(k[1], (3,))
+        yaw = f * e[9:] + q * jnp.radians(ec["yaw_deg"]) * jax.random.normal(k[2], (1,))
+        return jnp.concatenate([e[:3], wander, vel, yaw])
+
+    def state_obs(self, s):
+        """What a policy can know in flight: the estimated position and velocity in the gate frame, the vehicle's
+        attitude (roll and pitch its own, with their bias; heading estimated) and rates, and its last sticks with the
+        throttle relative to the hover throttle measured before the policy starts. The same layout and size as
+        privileged_obs, so that a teacher's weights can start it; what is not known holds a fixed value."""
+        crs = s.course
+        g = self._gate_index(s.gate, crs)
+        g2 = self._gate_index(jnp.minimum(s.gate + 1, crs.num * self.laps - 1), crs)
+        Rg = C.gate_rot(crs.yaw[g])
+        rel = Rg.T @ (s.body.pos - crs.pos[g]) + s.est[:3] + s.est[3:6]
+        vel = Rg.T @ s.body.vel + s.est[6:9]
+        e = V.quat_to_euler(s.body.quat)
+        q = V.euler_to_quat(e[0] + s.domain.vp.att_bias[0], e[1] + s.domain.vp.att_bias[1], e[2] - crs.yaw[g] + s.est[9])
+        nxt = Rg.T @ (crs.pos[g2] - crs.pos[g])
+        dyaw = crs.yaw[g2] - crs.yaw[g]
+        last = (s.gate >= crs.num * self.laps - 1).astype(jnp.float32)
+        return self.assemble_state_obs(rel, vel, V.quat_to_rot(q), s.body.omega, crs.pos[g][2],
+                                       s.act_hist.at[:, 0].add(self.STATE_HOVER - s.domain.hover_thr), nxt, dyaw, last)
+
+    @staticmethod
+    def assemble_state_obs(rel, vel, R, omega, gate_z, act_hist, nxt=(0.0, 0.0, 0.0), dyaw=0.0, last=1.0):
+        """Shared with the flight tool. rel, vel (3,) and R (body -> gate) in the gate frame; gate_z: world z of the
+        gate's centre (negative); act_hist (H, 4) sticks, newest first, the throttle as STATE_HOVER + offset."""
+        acts = jnp.concatenate([jnp.asarray(act_hist)[:, :1] * 2.0 - 1.0, jnp.asarray(act_hist)[:, 1:]], 1)
+        known = jnp.array([Env.STATE_HOVER - 0.55, 0.15, 0.0, -0.1])        # privileged_obs: hover, delay, mass, thrust
+        return jnp.concatenate([rel, vel, R[:, :2].reshape(-1), jnp.asarray(omega) * 0.2, jnp.asarray(nxt) * 0.5,
+                                jnp.array([jnp.sin(dyaw), jnp.cos(dyaw), last, gate_z + rel[2]]), acts.reshape(-1), known])
+
+    def state_action(self, a, s):
+        """A state policy's action (its throttle around STATE_HOVER) -> the env's (absolute throttle)."""
+        return a.at[..., 0].add(2.0 * (s.domain.hover_thr - self.STATE_HOVER))
 
     # ------------------------------------------------------------------------------------------ actions
     @staticmethod
@@ -473,6 +540,7 @@ class Env:
         new = s1.replace(gate=gate, prev_action=sticks,
                          act_hist=jnp.concatenate([sticks[None], s1.act_hist[:-1]]), prev_dist=dist,
                          done=done, outcome=outcome, gate_err=gate_err, pass_time=pass_time)
+        new = new.replace(est=self.next_estimate_error(new))
         new = jax.tree.map(lambda a, b: jnp.where(s0.done, a, b), s0, new)
         r = jnp.where(s0.done, 0.0, r)
         info = dict(passed=passed & ~s0.done, sticks_used=used_seq, outcome=new.outcome, cosang=cosang)

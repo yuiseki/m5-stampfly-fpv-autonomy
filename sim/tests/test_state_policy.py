@@ -1,0 +1,80 @@
+"""What the state policy sees: the gate filter's kind of errors, and nothing the real vehicle would not know."""
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+
+from stampfly_fpv import config, course as C, vehicle as V
+from stampfly_fpv.env import Env
+
+
+@pytest.fixture(scope="module")
+def env():
+    return Env(config.load(overrides=["setup=cardboard_table_short_measured"]), randomize=True)
+
+
+def test_without_errors_it_sees_the_true_relative_state(env):
+    s = env.reset(jax.random.PRNGKey(0))
+    s = s.replace(est=jnp.zeros_like(s.est), domain=s.domain.replace(vp=s.domain.vp.replace(att_bias=jnp.zeros(2))))
+    o, p = np.asarray(env.state_obs(s)), np.asarray(env.privileged_obs(s))
+    assert o.shape == p.shape == (env.priv_dim(),)
+    assert np.allclose(o[:12], p[:12], atol=1e-5)
+
+
+def test_mass_thrust_and_hover_throttle_do_not_show(env):
+    s = env.reset(jax.random.PRNGKey(1))
+    a = env.state_obs(s)
+    d = s.domain
+    dh = 0.07                                       # another vehicle that hovers at another throttle, doing the same
+    t = s.replace(domain=d.replace(hover_thr=d.hover_thr + dh, control_delay_ticks=d.control_delay_ticks + 3,
+                                   vp=d.vp.replace(mass=d.vp.mass * 1.1, eta=d.vp.eta * 0.9)),
+                  act_hist=s.act_hist.at[:, 0].add(dh))
+    assert np.allclose(np.asarray(a), np.asarray(env.state_obs(t)), atol=1e-5)
+
+
+def test_the_policys_throttle_is_an_offset_from_the_hover_throttle(env):
+    s = env.reset(jax.random.PRNGKey(2))
+    z = env.state_action(jnp.array([2 * Env.STATE_HOVER - 1, 0.1, -0.2, 0.0]), s)
+    assert float(env.action_to_sticks(z)[0]) == pytest.approx(float(s.domain.hover_thr), abs=1e-6)
+    assert np.allclose(np.asarray(z)[1:], [0.1, -0.2, 0.0])
+
+
+def test_the_errors_have_the_configured_size_and_grow_at_the_gate(env):
+    ec = env.cfg["estimator"]
+    n = 256
+    s = jax.vmap(env.reset)(jax.random.split(jax.random.PRNGKey(3), n))
+    e0 = np.asarray(s.est)
+    assert np.abs(e0[:, :3]).max() <= ec["bias"] + 1e-6 and e0[:, 3:6].std() == pytest.approx(ec["wander"], rel=0.2)
+
+    def at(s, x, steps):
+        """Hold the vehicle x in front of the gate and let the errors run."""
+        for _ in range(steps):
+            Rg = jax.vmap(C.gate_rot)(s.course.yaw[:, 0])
+            pos = s.course.pos[:, 0] + jnp.einsum("nij,j->ni", Rg, jnp.array([x, 0.0, 0.0]))
+            s = s.replace(est=jax.vmap(env.next_estimate_error)(s.replace(body=s.body.replace(pos=pos)), jnp.arange(n)), tick=s.tick + 8)
+        return np.asarray(s.est)
+    far, near = at(s, -0.9, 50), at(s, -0.15, 50)
+    size = lambda e: np.sqrt(((e[:, :3] + e[:, 3:6]) ** 2).mean())        # noqa: E731
+    assert size(far) < 1.3 * size(e0) and size(near) > 1.3 * size(far)
+
+
+def test_yaw_error_turns_the_whole_picture(env):
+    """A wrong heading rotates the attitude the policy sees; roll and pitch stay the vehicle's own."""
+    s = env.reset(jax.random.PRNGKey(4))
+    s = s.replace(est=jnp.zeros_like(s.est))
+    t = s.replace(est=s.est.at[9].set(0.1))
+    a, b = np.asarray(env.state_obs(s))[6:12].reshape(3, 2), np.asarray(env.state_obs(t))[6:12].reshape(3, 2)
+    R = np.asarray(C.gate_rot(0.1))
+    assert np.allclose(b, R @ a, atol=1e-5)
+
+
+def test_one_training_step_runs_with_a_blind_actor_and_a_seeing_critic(env):
+    from stampfly_fpv import ppo
+    cfg = dict(num_envs=8, num_steps=4, epochs=1, minibatches=2, gamma=0.99, lam=0.95, clip=0.2, lr=3e-4, ent=0.0, vf=0.5,
+               max_grad_norm=0.5, updates_per_call=1)
+    _, init, train = ppo.make_train(env, cfg, state_policy=True)
+    r, st = train(init(jax.random.PRNGKey(0)))
+    assert np.isfinite(float(st["reward"][0])) and float(r.norm_c.count) > 30
+    fly = ppo.state_policy_fn(env, dict(params=r.ts.params, norm=r.norm))
+    a = fly(env.reset(jax.random.PRNGKey(5)))
+    assert a.shape == (4,) and np.abs(np.asarray(a)).max() <= 1.0

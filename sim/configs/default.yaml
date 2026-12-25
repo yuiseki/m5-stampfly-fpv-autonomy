@@ -68,6 +68,16 @@ reward:
   pass_speed: 0.0               # on passing, per m/s along the gate normal (capped below); 0 = creeping through is as good
   pass_speed_cap: 0.4           # [m/s]
 
+estimator:                      # errors of the estimated state a state policy sees (Env.state_obs), when randomised
+  # Against photogrammetry on two real flights the filter's position was off by 5 to 9 cm (median), of which the
+  # spread along each axis was 1 to 3 cm and the rest a constant offset, partly of the reference itself.
+  bias: 0.03                    # [m] +- constant, per axis
+  wander: 0.025                 # [m] std, per axis
+  wander_time: 0.8              # [s]
+  velocity: 0.08                # [m/s] std, per axis
+  yaw_deg: 2.5                  # [deg] std
+  coast_from: 0.30              # [m] in front of the gate: nearer than this its corners leave the view
+
 randomize:                      # ranges (uniform) used when domain randomisation is on
   mass: [0.038, 0.046]          # [kg] unmeasured with the XIAO
   com_xy: 0.004                 # [m] +- per axis around the guess (the rate loop's torque limit 5.2e-3 N m

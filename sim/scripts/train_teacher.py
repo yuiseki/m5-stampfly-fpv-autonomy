@@ -30,21 +30,24 @@ def main():
     ap.add_argument("--nominal", action="store_true", help="train without domain randomisation")
     ap.add_argument("--override", action="append", default=[], help="config override key.sub=value (repeatable)")
     ap.add_argument("--init", help="start from this teacher.pkl (parameters and observation normaliser)")
+    ap.add_argument("--state-policy", action="store_true",
+                    help="train a policy that can fly: it sees the estimator's position, not the true one, and none of the"
+                         " vehicle's hidden parameters (Env.state_obs). --init takes a teacher or another state policy")
     args = ap.parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     overrides = TRAIN_OVERRIDES + args.override
     cfg = config.load(overrides=overrides)
     env = Env(cfg, randomize=not args.nominal)
-    net, init, train = ppo.make_train(env, PPO)
+    net, init, train = ppo.make_train(env, PPO, state_policy=args.state_policy)
     r = init(jax.random.PRNGKey(args.seed))
     if args.init:
         d = pickle.load(open(args.init, "rb"))
-        r = r.replace(ts=r.ts.replace(params=d["params"]), norm=d["norm"])
+        r = r.replace(ts=r.ts.replace(params=d["params"]), norm=d["norm"], norm_c=d.get("norm_c", d["norm"]))
     per_call = PPO["num_envs"] * PPO["num_steps"] * PPO["updates_per_call"]
     calls = int(np.ceil(args.steps / per_call))
     (out / "config.json").write_text(json.dumps(dict(ppo=PPO, overrides=overrides, init=args.init, randomize=not args.nominal,
-                                                     seed=args.seed, steps=calls * per_call), indent=1))
+                                                     seed=args.seed, state_policy=args.state_policy, steps=calls * per_call), indent=1))
     f = open(out / "train_log.csv", "w", newline="")
     w = None
     t0 = time.time()
@@ -66,7 +69,8 @@ def main():
         print(" ".join(f"{k}={v:.3g}" if isinstance(v, float) else f"{k}={v}" for k, v in row.items()), flush=True)
         if (c + 1) % 10 == 0 or c == calls - 1:
             with open(out / "teacher.pkl", "wb") as fp:
-                pickle.dump(dict(params=jax.device_get(r.ts.params), norm=jax.device_get(r.norm)), fp)
+                pickle.dump(dict(params=jax.device_get(r.ts.params), norm=jax.device_get(r.norm),
+                                 norm_c=jax.device_get(r.norm_c), state_policy=args.state_policy), fp)
     print("== done ==", flush=True)
 
 
