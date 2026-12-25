@@ -27,6 +27,7 @@ def main():
     ap.add_argument("--frames-clock", choices=("sender", "arrival"), default="sender")
     ap.add_argument("--seconds", type=float, default=30.0)
     ap.add_argument("--print-every", type=float, default=1.0)
+    ap.add_argument("--log", help="write the telemetry and the estimate at 50 Hz to this .csv")
     ap.add_argument("--override", action="append", default=["setup=cardboard_table_short_measured"])
     a = ap.parse_args()
     cfg = config.load(overrides=a.override)
@@ -35,7 +36,19 @@ def main():
     tr = GateTracker(cfg, find, frames)
     seen, n0, r0, t_last = 0, 0, 0, time.time()
     took = []
-    with Link.open(a.port, on_telem=tr.telemetry) as link:
+    log = open(a.log, "w") if a.log else None
+    if log:
+        log.write("wall,state,tof_mm,roll,pitch,yaw,vx,vy,vz,z,u,v,w,yaw_gate,mount_pitch,mount_roll,used,age\n")
+
+    def on_telem(m):
+        now = time.time()
+        tr.telemetry(m, now)
+        if log:
+            s = tr.state(now)
+            e = ["nan"] * 8 if s is None else [f"{x:.4f}" for x in (*s.p, s.yaw, *tr.filter.mount, tr.filter.used, s.age)]
+            log.write(",".join([f"{now:.4f}", m.state_name, str(m.tof_bottom_mm)] + [f"{x:.4f}" for x in (*m.att, *m.vel, m.pos[2])] + e) + "\n")
+
+    with Link.open(a.port, on_telem=on_telem) as link:
         tr.start()
         t0 = time.time()
         while time.time() - t0 < a.seconds:

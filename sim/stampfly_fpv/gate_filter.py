@@ -15,6 +15,7 @@ filter lives at the newest frame's time, and state(t) carries it forward to t th
 from collections import deque
 from typing import NamedTuple
 
+import cv2
 import numpy as np
 
 from . import gate_corners as GC
@@ -29,6 +30,10 @@ def body_rot(roll, pitch, yaw):
     return np.array([[cy * cp, cy * sp * sr - sy * cr, cy * sp * cr + sy * sr],
                      [sy * cp, sy * sp * sr + cy * cr, sy * sp * cr - cy * sr],
                      [-sp, cp * sr, cp * cr]])
+
+
+def _wrap(a):
+    return (a + np.pi) % (2 * np.pi) - np.pi
 
 
 _AXES = np.array([[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])     # camera (right, down, forward) -> FRD
@@ -57,7 +62,6 @@ class GateFilter:
             t["height"] + cc["gate_inner"] / 2 + cc["gate_border"] if cc.get("gate_stand") == "table" else cc["gate_height"])
         self.pixel_std, self.gate_sigma = pixel_std, gate_sigma
         self.use_velocity = True         # False while the vehicle does not estimate it (in the hand, on the floor)
-        self.mount0 = np.array([np.radians(self.cam.get("pitch_deg", 0.0)), 0.0])
         self.reset()
 
     def reset(self):
@@ -65,6 +69,7 @@ class GateFilter:
         self.restarts = 0
         self.tel = deque(maxlen=200)
         self.starts = []
+        self.elsewhere = 0           # images in a row that disagree with the filter
         self.last_fix = -np.inf
         self.used = 0                # corners used in the last frame
         self.agree = deque(maxlen=20)    # share of the detected corners the filter could use, frame by frame
@@ -98,16 +103,7 @@ class GateFilter:
         self.x, self.C = self._advance(self.x, self.C, self.t, t, correct=True)
         self.t = t
         self._corners(t, uv, use)
-        # it can settle on a wrong pose that explains a few of the corners: when most are refused for half a second,
-        # forget everything and start again (ready is then False until it has). Not close to the gate: few corners are
-        # in view there, and coasting on is better than having no position at all
-        if use.sum() >= 4 and self.x[PU] < -0.5:
-            self.agree.append(self.used / use.sum())
-            if len(self.agree) == self.agree.maxlen and np.mean(self.agree) < 0.4:
-                self.restarts += 1
-                tel, n = self.tel, self.restarts
-                self.reset()
-                self.tel, self.restarts = tel, n
+        self._check(t, uv, use)
 
     def state(self, t):
         x, C = self._advance(self.x, self.C, self.t, max(t, self.t), correct=False)
@@ -199,23 +195,77 @@ class GateFilter:
         self.x, self.C = x, L @ self.C @ L.T + self.pixel_std ** 2 * Kg @ Kg.T
         self.used, self.last_fix = int(ok.sum()), t
 
+    def _alone(self, t, uv, use, min_corners=5):
+        """Position, heading offset and mounting angles from one image alone, whatever the heading: the pose of the
+        flat gate (two candidates, IPPE), then the vehicle's roll and pitch taken out. Corners that do not fit are
+        dropped one by one; their number comes last. None if fewer than min_corners agree or the camera would sit at an impossible angle."""
+        att = self._at(t)[1]
+        idx = np.flatnonzero(use & (uv[:, 0] > 2) & (uv[:, 0] < 637) & (uv[:, 1] > 2) & (uv[:, 1] < 477))
+        flat = np.c_[self.P[:, 1], -self.P[:, 2], np.zeros(8)]              # the front face: right, up
+        F = np.array([[0.0, 0.0, -1.0], [1.0, 0.0, 0.0], [0.0, -1.0, 0.0]])   # its axes in the gate frame
+        n = GC._rays(np.asarray(uv, float), self.cam)[:, :2]
+        while len(idx) >= min_corners:
+            rv, tv = cv2.solvePnPGeneric(flat[idx].reshape(-1, 1, 3).copy(), n[idx].reshape(-1, 1, 2).copy(), np.eye(3),
+                                          np.zeros(4), flags=cv2.SOLVEPNP_IPPE)[1:3]
+            best = None
+            for r, tr in zip(rv, tv):
+                C = cv2.Rodrigues(r)[0]
+                R = F @ C.T                                                 # camera -> gate
+                p = F @ (-C.T @ tr).ravel() + np.array([self.P[0, 0], 0.0, 0.0])
+                e = np.linalg.norm(GC.project(self.P[idx], p, R, self.cam)[0] - uv[idx], axis=1)
+                B = R @ _AXES.T
+                y = np.arctan2(B[1, 0], B[0, 0])
+                for _ in range(3):                                          # the camera is mounted without a yaw angle
+                    M = body_rot(att[0], att[1], y).T @ B
+                    y += np.arctan2(M[1, 0], M[0, 0])
+                pitch, roll = np.arcsin(np.clip(-M[2, 0], -1, 1)), np.arctan2(M[2, 1], M[2, 2])
+                odd = max(abs(roll) - np.radians(6), abs(pitch - np.radians(-12)) - np.radians(16), 0.0)
+                c = (odd > 0, float(np.sqrt((e ** 2).mean())), p, y, pitch, roll, e)
+                if best is None or c[:2] < best[:2]:
+                    best = c
+            if best is None:
+                return None
+            if best[1] < 6.0:
+                if best[0] or best[2][0] > -0.15:
+                    return None
+                return best[2] - body_rot(att[0], att[1], best[3]) @ self.off, best[3] - att[2], best[4], best[5], len(idx)
+            idx = np.delete(idx, np.argmax(best[6]))
+        return None
+
     def _start(self, t, uv, use):
-        """Start when several frames in a row give agreeing positions from four or more corners."""
-        _, att, _, h = self._at(t)
-        rot = lambda y: body_rot(att[0], att[1], y) @ camera_rot(*self.mount0)      # noqa: E731
-        r = GC.robust_pose(uv, use, self.P, rot, self.cam, yaw0=0.0, tol=10.0, min_corners=4)
-        if r is None or not (-4.0 < r[0][0] < -0.2) or abs(r[1]) > 1.0:
-            self.starts = []
+        """Start when the last images that give a pose agree. Four corners will do here (low in front of the gate its top
+        is out of view): the vehicle's roll and pitch and the agreement between images stand in for the fifth."""
+        r = self._alone(t, uv, use, min_corners=4)
+        if r is None:
             return
-        p, y, _, _ = r
-        p = p - body_rot(att[0], att[1], y) @ self.off
-        self.starts.append(np.r_[p, y - att[2]])
-        s = np.array(self.starts[-8:])
-        if len(s) < 8 or np.ptp(s[:, :3], 0).max() > 0.35:
+        self.starts.append((t, np.r_[r[0], r[1], r[2], r[3]], r[4]))
+        self.starts = [q for q in self.starts[-6:] if q[0] > t - 1.0]
+        if len(self.starts) < 6:
+            return
+        s = np.array([q[1] for q in self.starts])
+        s[:, 3] = s[0, 3] + _wrap(s[:, 3] - s[0, 3])
+        if np.ptp(s[:, :3], 0).max() > 0.35 or np.ptp(s[:, 3]) > np.radians(25):
             return
         m = np.median(s, 0)
         x = np.zeros(10)
-        x[:3], x[PSI], x[[MP, MR]], x[K] = m[:3], m[3], self.mount0, 0.8
-        x[PW] = self.hgate - h                                           # the mounting pitch is not known yet
-        sd = np.array([0.1, 0.12, 0.1, 0.3, 0.3, 0.3, 0.12, np.radians(10), np.radians(2), 0.25])
+        x[:3], x[PSI], x[MP], x[MR], x[K] = m[:3], m[3], m[4], m[5], 0.8
+        sd = np.array([0.1, 0.1, 0.1, 0.3, 0.3, 0.3, np.radians(6), np.radians(3), np.radians(2), 0.25])
+        if min(q[2] for q in self.starts) < 5:                      # sideways and heading are hard to tell apart then
+            sd[[PU, PV, PSI]] = 0.2, 0.4, np.radians(25)
         self.x, self.C, self.t, self.last_fix = x, np.diag(sd ** 2), t, t
+        self.starts = []
+
+    def _check(self, t, uv, use):
+        """Is it lost? Compared with what the image alone says: ten images in a row that put the vehicle elsewhere, or,
+        far from the gate, most corners refused for half a second. Then it forgets everything and starts again (ready is
+        False until it has). Near the gate few corners are in view, and coasting on beats having no position."""
+        r = self._alone(t, uv, use)
+        if r is not None:
+            far = np.linalg.norm(r[0] - self.x[:3]) > 0.3 or abs(_wrap(r[1] - self.x[PSI])) > np.radians(25)
+            self.elsewhere = self.elsewhere + 1 if far else 0
+        if use.sum() >= 4 and self.x[PU] < -0.5:
+            self.agree.append(self.used / use.sum())
+        if self.elsewhere >= 10 or (len(self.agree) == self.agree.maxlen and np.mean(self.agree) < 0.4):
+            tel, n = self.tel, self.restarts + 1
+            self.reset()
+            self.tel, self.restarts = tel, n

@@ -121,3 +121,38 @@ def test_starts_again_when_it_is_wrong(shift):
             moved = True
         t += 0.02
     assert f.ready and np.linalg.norm(f.state(t).p - fl.truth(t)[0]) < 0.05
+
+
+@pytest.mark.parametrize("p, yaw, mount", [((-0.95, -0.55, 0.1), 0.5, (-0.2, 0.02)), ((-0.9, 0.6, -0.3), -0.55, (-0.28, 0.0)),
+                                           ((-1.5, 0.0, 0.0), 0.0, (-0.1, -0.03)), ((-0.7, 0.1, -0.25), -0.1, (-0.17, 0.02))])
+def test_one_image_gives_the_pose_from_any_side(p, yaw, mount):
+    f, att, off = GateFilter(CFG), np.array([0.05, -0.08, 1.3]), np.array(CFG["vehicle"]["camera"]["position"])
+    Rb = body_rot(att[0], att[1], yaw)
+    uv, _ = GC.project(P, np.array(p) + Rb @ off, Rb @ camera_rot(*mount), CAM)
+    use = (uv[:, 0] > 0) & (uv[:, 0] < 639) & (uv[:, 1] > 0) & (uv[:, 1] < 479)
+    if use.sum() < 6:
+        pytest.skip("not enough of the gate in view")
+    uv = uv + np.random.default_rng(1).normal(0, 0.5, uv.shape)
+    uv[np.flatnonzero(use)[1]] += [35, 20]                          # one wrong corner
+    f.telemetry(0.0, att, np.zeros(3), 0.8)
+    f.telemetry(0.02, att, np.zeros(3), 0.8)
+    q = f._alone(0.01, uv, use)
+    assert q is not None and np.linalg.norm(q[0] - p) < 0.08 * np.linalg.norm(p) and abs(q[1] + att[2] - yaw) < np.radians(4)
+    assert np.allclose(q[2:4], mount, atol=np.radians(4))
+
+
+def test_finds_the_gate_again_after_being_carried_away():
+    """In the hand: the filter coasts to nonsense while the gate is out of view, then sees it again from elsewhere."""
+    fl, f = Flight(seed=5), GateFilter(CFG)
+    f.use_velocity = False
+    t = 0.0
+    for k in range(1, 205):
+        t = k / 41
+        m = fl.telemetry(t)
+        away = 1.0 < t < 3.0
+        if away:
+            m["att"] = m["att"] + [0.3, 0.2, 2.0]                     # tilted and turned round while it is carried
+        f.telemetry(**m)
+        uv, use = fl.corners(t)
+        f.frame(t, uv, use & (not away))
+    assert f.ready and np.linalg.norm(f.state(t).p - fl.truth(t)[0]) < 0.05
