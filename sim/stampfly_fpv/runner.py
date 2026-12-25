@@ -33,6 +33,8 @@ class ForwardedFrames:
 
     def __init__(self, bind, size, latency, clock="sender"):
         assert clock in ("sender", "arrival")
+        if not jpeg_strict.available():          # here, not in the receiving thread, where it would only go quiet
+            raise RuntimeError("libturbojpeg not found: install it (Debian: libturbojpeg0, macOS: brew install jpeg-turbo)")
         self.clock = clock
         self._trips = deque()       # (time here, time here - sender's time) of the last 10 s
         host, port = bind.rsplit(":", 1)

@@ -154,6 +154,13 @@ def test_frames_from_another_computer_keep_their_age():
         rx.close()
 
 
+def test_a_missing_jpeg_library_is_an_error_at_once(monkeypatch):
+    from stampfly_fpv import jpeg_strict
+    monkeypatch.setattr(jpeg_strict, "available", lambda: False)
+    with pytest.raises(RuntimeError, match="libturbojpeg"):
+        ForwardedFrames("127.0.0.1:0", (64, 48), latency=0.0)
+
+
 def test_forwarded_frames_drop_corrupt_jpegs():
     """A frame libjpeg only warns about (cut short with its end marker kept, as the XIAO sent them) is counted
     as bad and never handed to the policy; the newest good frame stays."""
