@@ -1,0 +1,77 @@
+"""The corner network and the gate filter fed live: forwarded camera frames and telemetry in, the vehicle's position
+relative to the gate out. A thread of its own looks at the newest frame whenever it is done with the last one, so a
+slow computer sees fewer frames, not older ones; between them the filter runs on the telemetry.
+"""
+import pickle
+import threading
+import time
+from collections import deque
+
+import jax
+import numpy as np
+
+from . import gate_corners as GC
+from .gate_filter import GateFilter
+
+IMAGE = (320, 240)           # (width, height) the network was trained on
+
+
+def corner_finder(checkpoint, cam):
+    """image (240, 320, 3) RGB in [0, 1] -> pixels (8, 2), confidence (8,)."""
+    ck = pickle.load(open(checkpoint, "rb"))
+    net = GC.CornerNet(width=ck["width"])
+    f = jax.jit(lambda x: GC.decode(jax.nn.sigmoid(net.apply(ck["params"], x)), cam))
+    f(np.zeros((IMAGE[1], IMAGE[0], 3), np.float32))            # compile now
+    return lambda x: tuple(np.asarray(v) for v in f(x))
+
+
+class GateTracker:
+    def __init__(self, cfg, find, frames, conf=0.4, clock=time.time):
+        """find: corner_finder(); frames: runner.ForwardedFrames at IMAGE size (or anything with its take())."""
+        self.filter, self.find, self.frames, self.conf, self.clock = GateFilter(cfg), find, frames, conf, clock
+        self.n = 0                                   # frames looked at
+        self.took = deque(maxlen=200)                # [s] from taking a frame to the corrected position
+        self.corners = None                          # (pixels, confidence) of the last frame
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._th = None
+
+    def telemetry(self, telem, t=None):
+        """A telemetry frame of the vehicle (sfa.proto), received at t (default: now)."""
+        with self._lock:
+            self.filter.telemetry(self.clock() if t is None else t, telem.att, telem.vel, -telem.pos[2])
+
+    def look(self):
+        """Take the newest frame, if there is a new one. True if there was."""
+        f = self.frames.take()
+        if f is None:
+            return False
+        t0 = time.perf_counter()
+        t_cap, _, img = f
+        uv, conf = self.find(img)
+        with self._lock:
+            self.filter.frame(t_cap, uv, conf > self.conf)
+        self.corners = uv, conf
+        self.n += 1
+        self.took.append(time.perf_counter() - t0)
+        return True
+
+    def state(self, t=None):
+        """gate_filter.State at t (default: now), or None before the filter has found the gate."""
+        with self._lock:
+            return self.filter.state(self.clock() if t is None else t) if self.filter.ready else None
+
+    # ------------------------------------------------------------------ as a thread
+    def start(self):
+        def run():
+            while not self._stop.is_set():
+                if not self.look():
+                    self._stop.wait(0.001)
+        self._th = threading.Thread(target=run, daemon=True, name="gate-tracker")
+        self._th.start()
+        return self
+
+    def close(self):
+        self._stop.set()
+        if self._th:
+            self._th.join(1)
