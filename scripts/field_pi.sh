@@ -17,6 +17,7 @@
 # author's Pi the way to the router took over 30 ms in 3 % of the packets with it on and in 0.3 % with it off.
 # Where the usual network is in range too, other devices that know it may join this one while it is up.
 set -euo pipefail
+PATH=$PATH:/usr/sbin:/sbin        # rfkill, iw
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PROFILE=${AP_PROFILE:-stampfly-ap}
 OUT=${FIELD_OUT:-$HOME/stampfly_recordings}
