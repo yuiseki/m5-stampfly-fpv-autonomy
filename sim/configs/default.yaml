@@ -47,6 +47,7 @@ course:
   start_height: [0.6, 1.1]      # [m]
   start_yaw_deg: 20             # [deg] +- start heading relative to the gate
   episode_time: 6.0             # [s] per gate
+  stop_beyond: 0.0              # [m] with stop_time: where to stop, behind the last gate (0: in the opening itself)
   circuit: false                # true: num_gates gates in a closed loop, flown round and round (course.sample_circuit)
   laps: 2                       # circuit: laps per episode
   circuit_oval: 0.0             # circuit: the ring is squashed into an oval by up to this fraction (0 = a circle)
@@ -79,6 +80,7 @@ estimator:                      # errors of the estimated state a state policy s
   coast_from: 0.30              # [m] in front of the gate: nearer than this its corners leave the view
 
 randomize:                      # ranges (uniform) used when domain randomisation is on
+  max_hover_duty: 0             # above 0: vehicles that need more motor duty than this just to hover are drawn again
   mass: [0.038, 0.046]          # [kg] unmeasured with the XIAO
   com_xy: 0.004                 # [m] +- per axis around the guess (the rate loop's torque limit 5.2e-3 N m
                                 #   balances at most ~13 mm at 40 g; the vehicle flies, so it is well inside)

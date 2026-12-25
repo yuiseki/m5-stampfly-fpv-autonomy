@@ -78,3 +78,26 @@ def test_one_training_step_runs_with_a_blind_actor_and_a_seeing_critic(env):
     fly = ppo.state_policy_fn(env, dict(params=r.ts.params, norm=r.norm))
     a = fly(env.reset(jax.random.PRNGKey(5)))
     assert a.shape == (4,) and np.abs(np.asarray(a)).max() <= 1.0
+
+
+def test_after_the_gate_the_goal_lies_behind_it():
+    def drift_reward(beyond, v):
+        e = Env(config.load(overrides=["setup=cardboard_table_short_measured", f"course.stop_beyond={beyond}", "reward.stop=0.0"]))
+        s = e.reset(jax.random.PRNGKey(5))
+        Rg = C.gate_rot(s.course.yaw[0])
+        s = s.replace(body=s.body.replace(pos=s.course.pos[0] + Rg @ jnp.array([-0.002, 0, 0]), vel=Rg @ jnp.array([0.4, 0, 0])))
+        h = e.sticks_to_action(s.prev_action)
+        s, _, _, info = e.step(s, h)
+        assert bool(info["passed"])
+        s = s.replace(body=s.body.replace(pos=s.course.pos[0] + Rg @ jnp.array([0.1, 0, 0]), vel=Rg @ jnp.array([v, 0, 0])))
+        _, dist = s, jnp.linalg.norm(s.course.pos[0] + Rg @ jnp.array([beyond, 0, 0]) - s.body.pos)
+        return float(e.step(s.replace(prev_dist=dist), h)[1])
+    assert drift_reward(0.0, -0.3) > drift_reward(0.0, 0.3)            # what it was: back into the opening
+    assert drift_reward(0.45, 0.3) > drift_reward(0.45, -0.3) + 0.02
+
+
+def test_vehicles_that_can_hardly_hover_are_drawn_again():
+    e = Env(config.load(overrides=["setup=cardboard_table_short_measured", "randomize.max_hover_duty=0.87"]), randomize=True)
+    s = jax.vmap(e.reset)(jax.random.split(jax.random.PRNGKey(6), 256))
+    duty = np.asarray(jax.vmap(lambda p: V.hover_duty(p, V.hover_voltage(p)))(s.domain.vp))
+    assert duty.max() <= 0.87 + 1e-3 and duty.min() < 0.70

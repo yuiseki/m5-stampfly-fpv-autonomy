@@ -167,6 +167,8 @@ class Env:
         # stop_time > 0: after the last gate the episode goes on for this long; the vehicle has to stop (reward.stop
         # on |v|^2) without hitting anything, and only then is it a success (not on circuits)
         self.stop_time = 0.0 if self.circuit else float(self.cc.get("stop_time", 0.0))
+        self.stop_beyond = float(self.cc.get("stop_beyond", 0.0))
+        self.max_hover_duty = float(self.rc.get("max_hover_duty") or 0.0)
         self.n_panels = int(self.cc.get("wall_panels", 0))
         imgs = load_wall_images(self.cc.get("wall_images", []))
         # (texels, sizes) for render.render_rays(images=...), or None; the widths [m] for the domain
@@ -324,10 +326,21 @@ class Env:
             hover_thr=V.hover_throttle(vp), **self._sample_colours(jax.random.fold_in(key, 1234), nd),
             **self._sample_walls(key))
 
+    def _flyable_domain(self, key):
+        """sample_domain, drawn again (up to 7 times) while the vehicle would need more than randomize.max_hover_duty
+        just to hover."""
+        if self.max_hover_duty <= 0:
+            return self.sample_domain(key)
+        doms = jax.vmap(self.sample_domain)(jnp.concatenate([key[None], jax.random.split(key, 7)]))
+        duty = jax.vmap(lambda p: V.hover_duty(p, V.hover_voltage(p)))(doms.vp)
+        ok = duty <= self.max_hover_duty
+        i = jnp.where(ok.any(), jnp.argmax(ok), jnp.argmin(duty))
+        return jax.tree.map(lambda x: x[i], doms)
+
     # ------------------------------------------------------------------------------------------ reset
     def reset(self, key):
         kd, kc, ks = jax.random.split(key, 3)
-        dom = self.sample_domain(kd) if self.randomize else self.nominal_domain()
+        dom = self._flyable_domain(kd) if self.randomize else self.nominal_domain()
         crs = C.sample(kc, self.cc, self.randomize, self.rc)
         vp = dom.vp
         q = V.euler_to_quat(0.0, 0.0, crs.start_yaw)
@@ -518,8 +531,11 @@ class Env:
         done = outcome > 0
         # reward
         gn = self._gate_index(gate, crs)
-        dist = jnp.linalg.norm(crs.pos[gn] - s1.body.pos)
-        prev_d = jnp.where(passed, jnp.linalg.norm(crs.pos[gn] - s0.body.pos), s0.prev_dist)
+        # through the last gate the goal moves on to a point behind it (course.stop_beyond): with the gate itself as
+        # the goal the best place to stop is inside the opening, where the frame is one drift away
+        goal = crs.pos[gn] + jnp.where(through, self.stop_beyond, 0.0) * C.gate_rot(crs.yaw[gn])[:, 0]
+        dist = jnp.linalg.norm(goal - s1.body.pos)
+        prev_d = jnp.where(passed, jnp.linalg.norm(goal - s0.body.pos), s0.prev_dist)
         rw = self.rw
         R = V.quat_to_rot(s1.body.quat)
         axis = R @ self.cam_axis_body(s1.domain)
