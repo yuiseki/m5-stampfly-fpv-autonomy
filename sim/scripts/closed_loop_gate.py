@@ -52,6 +52,7 @@ def main():
     ap.add_argument("--extra-latency", type=float, default=0.0, help="[s] more from frame to position (a slow computer)")
     ap.add_argument("--nominal", action="store_true")
     ap.add_argument("--out", help="directory for one .csv per episode and summary.json")
+    ap.add_argument("--frames-dir", help="write what the policy flies on here: every second camera image, the corners found marked")
     ap.add_argument("--override", action="append", default=[])
     a = ap.parse_args()
     cfg = config.load(overrides=a.override)
@@ -117,6 +118,14 @@ def main():
                                                float(dom.noise_std), IMAGE, rng=rng)
                 fr.new = (t, k, small)
                 tr.look()
+                if a.frames_dir and k % 2 == 0:
+                    pic = cv2.cvtColor((np.clip(small, 0, 1) * 255).astype(np.uint8), cv2.COLOR_RGB2BGR)
+                    pic = cv2.resize(pic, (640, 480), interpolation=cv2.INTER_CUBIC)
+                    for j, (c, conf) in enumerate(zip(*tr.corners)):
+                        if conf > tr.conf:
+                            cv2.circle(pic, (int(c[0]), int(c[1])), 7, (60, 60, 255) if j < 4 else (60, 255, 60), 2, cv2.LINE_AA)
+                    Path(a.frames_dir).mkdir(parents=True, exist_ok=True)
+                    cv2.imwrite(str(Path(a.frames_dir) / f"{ep:03d}_{k:04d}.png"), pic)
             return m
         # position hold: the vehicle stands where the episode starts until the tracker is sure
         while now[0] < 6.0:

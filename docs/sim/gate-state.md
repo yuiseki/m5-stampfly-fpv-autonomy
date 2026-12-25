@@ -38,6 +38,58 @@
 | `state_home1b` (通過後に止まる練習つき) | 0.629 | 30 回通過して抜けた |
 | `state_home1c` (0.3 m 先で終わり) | 0.914 | 33 回。残りは、ゲートに自信が持てず飛ばさなかった回が 4、衝突が 3 |
 
+### 台を替えたとき
+
+ゲートを丸椅子や別のテーブルに載せた条件 (`setup=gate_on_stand`、1 回ごとに違う台、作者の機体の重さとモーターの偏り) で、サイドテーブルだけで訓練したものをそのまま試しました。
+
+| 試し方 | 結果 |
+|---|---|
+| `state_home1c`、方策だけ (4096 回) | 0.840。丸椅子もテーブルも 0.84 で、サイドテーブルのとき (0.841) と変わらない |
+| 同じ、モーターの偏りがほぼ無い機体 (4096 回) | 0.964 |
+| 全部をつないで (40 回) | 27 回通過して抜けた。衝突が 7 |
+
+## 自分で訓練する
+
+学習済みの重みは配っていません。`sim/` で実行します (`$LIM` と準備は [setup.md](setup.md))。作者は RTX 3060 (12 GB) 1 枚で訓練しました (GPU では `.venv` を `.venv-gpu` に読み替えます)。
+
+まず、ゲートの寸法を測って `configs/setups/` に書きます。作者のゲートと同じ寸法で作ったなら `cardboard_table_short_measured`、台だけが違うなら `gate_on_stand` を写して直します。
+
+**角の検出。** 飛ばす部屋の、ゲートの写っていない写真を 100 枚ほど撮り、320×240 より大きくそろえて `.npz` の `rgb` (枚数、高さ、幅、3、uint8) に入れます。写真が無くても、`--photos` を外せば合成の部屋だけで訓練できます。20,000 ステップで約 20 分でした。
+
+```sh
+$LIM .venv/bin/python scripts/train_corners.py --out checkpoints/corners_mine --steps 20000 \
+    --photos <写真.npz> --photo-prob 0.8 --override setup=cardboard_table_short_measured \
+    --override course.wall_panels=3 --override course.clutter_boxes=5
+```
+
+`--preview sheet.jpg` を付けると、訓練はせずに、訓練に使う画像と角の印を並べた絵を書き出します。訓練の前に目で確かめてください。
+
+**方策。** 作者は、真の位置を見る教師から始めて、見えるものを推定した状態に替え、条件を直しながら訓練を続けました。`teacher_short` の作り方は [setup.md](setup.md) にあります。60,000,000 ステップで約 55 分でした。
+
+```sh
+ONE="--override setup=cardboard_table_short_measured --override course.num_gates=1 --override course.room=[2.4,3.0,2.4] --override course.random_num_gates=false"
+FAST="--override reward.pass_speed=10.0 --override reward.pass_speed_cap=0.4"
+LINK="--override randomize.control_delay=[0.006,0.035]"
+T="$LIM .venv/bin/python scripts/train_teacher.py"
+$T --out checkpoints/teacher_heavy --init checkpoints/teacher_short/teacher.pkl --steps 30000000 $ONE
+$T --out checkpoints/teacher_pass --init checkpoints/teacher_heavy/teacher.pkl --steps 30000000 $ONE $FAST
+$T --state-policy --out checkpoints/state_home1 --init checkpoints/teacher_pass/teacher.pkl --steps 60000000 $ONE $FAST $LINK
+$T --state-policy --out checkpoints/state_home1b --init checkpoints/state_home1/teacher.pkl --steps 60000000 $ONE $FAST $LINK \
+    --override randomize.max_hover_duty=0.88 --override course.stop_beyond=0.45
+$T --state-policy --out checkpoints/state_home1c --init checkpoints/state_home1b/teacher.pkl --init-std 0.12 --steps 60000000 $ONE $FAST $LINK \
+    --override randomize.max_hover_duty=0.88 --override course.hand_over=0.30 --override course.stop_beyond=0.60
+```
+
+**通しで試す。**
+
+```sh
+$LIM .venv/bin/python scripts/closed_loop_gate.py --policy checkpoints/state_home1c/teacher.pkl \
+    --corners checkpoints/corners_mine/corners.pkl --episodes 40 --override setup=gate_on_stand $LINK \
+    --override randomize.max_hover_duty=0.88 --override course.hand_over=0.3 --override course.stop_beyond=0.6
+```
+
+`--frames-dir <場所>` を付けると、機体のカメラの映像に見つけた角の印を付けて書き出します。
+
 ## 飛ばす
 
 ```sh

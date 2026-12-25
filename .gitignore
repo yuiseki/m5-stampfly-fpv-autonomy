@@ -31,3 +31,5 @@ sim/local_backgrounds/
 # policies and results learned from a private room's background (course.background); keep them under local_*
 sim/checkpoints/*_room*/
 sim/results/*_room*/
+# learned weights: train your own (docs/sim/gate-state.md). The few that are tracked are from the early experiments
+sim/checkpoints/*/*.pkl

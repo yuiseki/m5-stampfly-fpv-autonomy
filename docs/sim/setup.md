@@ -60,6 +60,8 @@ $LIM .venv/bin/python scripts/evaluate.py --teacher checkpoints/teacher_short/te
 $LIM .venv/bin/python scripts/shadow_replay.py <XIAO の記録> --student checkpoints/student_short/student.pkl --out-csv shadow.csv
 ```
 
+この節の方策の重みは配っていません。上の手順で作れます (`checkpoints/` には設定と学習の記録だけがあります)。
+
 散らかった部屋は `$SHORT` の `setup=` を `cardboard_table_short_clutter` に替え、`student_short` から `--beta_iters 5` で 40 反復、`--resume --iters 60` でさらに 60 反復、合計 100 反復回しました (`checkpoints/student_clutter`)。`--resume` の `--iters` は追加の反復数です (`student_short` も合計 120 反復)。
 
 GPU を使う場合 (任意)。CUDA 版の JAX を別の仮想環境に入れ、上のコマンドの `.venv` を `.venv-gpu` に読み替えます。作者は RTX 3060 (12 GB) 1 枚で、周回コースの教師 3,000 万ステップを約 16 分、生徒の DAgger を 1 反復 約 10 秒 (CPU では約 150 秒) で回しました。
