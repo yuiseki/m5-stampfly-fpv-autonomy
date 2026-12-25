@@ -337,7 +337,7 @@ static void idle_pct(float *p0, float *p1)
 static void dst_mac_str(char *out, size_t cap)
 {
     snprintf(out, cap, "none");
-    uint32_t ip = g_cfg.dst_ip ? g_cfg.dst_ip : g_ctrl_ip;
+    uint32_t ip = stream_dst_ip();
     struct netif *nif = esp_netif_get_netif_impl(esp_netif_get_handle_from_ifkey("WIFI_STA_DEF"));
     if (!ip || !nif) return;
     ip4_addr_t a = {.addr = ip};

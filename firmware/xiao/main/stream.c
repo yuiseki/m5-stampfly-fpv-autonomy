@@ -318,7 +318,7 @@ static void udps_step(uint32_t *fid, uint32_t *prev_send_us, uint8_t *hdr_buf)
     case ESP_CAMERA_CHUNK_DATA: {
         if (!s_us.active || s_us.done) break;
         struct sockaddr_in to = {.sin_family = AF_INET, .sin_port = htons(g_cfg.dst_port),
-                                 .sin_addr.s_addr = g_cfg.dst_ip ? g_cfg.dst_ip : g_ctrl_ip};
+                                 .sin_addr.s_addr = stream_dst_ip()};
         int pl = g_cfg.payload;
         // transfers are contiguous in the frame buffer: extend the unsent range, send once it reaches agg
         if (s_us.pend_end == s_us.pend_off) s_us.pend_off = ev.off;
@@ -549,7 +549,7 @@ void stream_task(void *arg)
             .prev_send_us = prev_send_us,
         };
         struct sockaddr_in to = {.sin_family = AF_INET, .sin_port = htons(g_cfg.dst_port),
-                                 .sin_addr.s_addr = g_cfg.dst_ip ? g_cfg.dst_ip : g_ctrl_ip};
+                                 .sin_addr.s_addr = stream_dst_ip()};
         int rc = 0;
         switch (mode) {
         case XMODE_HTTP: {

@@ -9,7 +9,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 
-#define XCAM_FW_VERSION "0.7.0"
+#define XCAM_FW_VERSION "0.8.0"
 
 // UDP/TCP ports (device side)
 #define XCAM_CTRL_PORT 5000   // UDP text commands, ping/pong clock sync
@@ -131,6 +131,7 @@ extern const xcfg_t g_cfg_default;
 extern xstats_t g_st;
 extern SemaphoreHandle_t g_cfg_lock;
 extern volatile uint32_t g_ctrl_ip;    // last controller IPv4 (network order)
+uint32_t stream_dst_ip(void);   // where the video and the stats go (main.c)
 extern volatile bool g_reconfig;       // stream task must reinit camera
 // No receiver has spoken (ping, rx, any command) for this long: camera off, Wi-Fi modem sleep. On the vehicle the
 // chip reached 91 C streaming to nobody; idle it settles near 60 C. The first contact starts everything again.

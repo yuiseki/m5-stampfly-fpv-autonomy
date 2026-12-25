@@ -34,6 +34,37 @@ extern SemaphoreHandle_t g_reconfig_done;
 static EventGroupHandle_t s_ev;
 #define EV_GOT_IP BIT0
 
+// Networks in order of preference. The first is optional (secrets.h): an access point of its own that also receives the
+// video, e.g. a Raspberry Pi running scripts/field_pi.sh. On it the stream goes to the access point itself, whatever
+// the saved dst says; dst is for the usual network.
+typedef struct { const char *ssid, *pass; bool own_ap; } net_t;
+static const net_t s_nets[] = {
+#ifdef XCAM_OWN_AP_SSID
+    {XCAM_OWN_AP_SSID, XCAM_OWN_AP_PASS, true},
+#endif
+    {XCAM_WIFI_SSID, XCAM_WIFI_PASS, false},
+};
+#define N_NETS ((int)(sizeof(s_nets) / sizeof(s_nets[0])))
+static int s_net;               // the one being tried or in use
+static bool s_was_up;           // it has given an address since the last disconnect
+static volatile uint32_t s_ap_ip;
+
+uint32_t stream_dst_ip(void)
+{
+    if (s_ap_ip) return s_ap_ip;
+    return g_cfg.dst_ip ? g_cfg.dst_ip : g_ctrl_ip;
+}
+
+static void use_net(int i)
+{
+    s_net = i;
+    wifi_config_t wc = {0};
+    strncpy((char *)wc.sta.ssid, s_nets[i].ssid, sizeof(wc.sta.ssid));
+    strncpy((char *)wc.sta.password, s_nets[i].pass, sizeof(wc.sta.password));
+    wc.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
+    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wc));
+}
+
 static void on_wifi(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
@@ -43,10 +74,17 @@ static void on_wifi(void *arg, esp_event_base_t base, int32_t id, void *data)
         g_st.wifi_disconnects++;
         ESP_LOGW(TAG, "wifi disconnected reason=%d, reconnecting", d->reason);
         xEventGroupClearBits(s_ev, EV_GOT_IP);
+        s_ap_ip = 0;
+        // after losing a working link start from the preferred network, after a failed try go to the next
+        use_net(s_was_up ? 0 : (s_net + 1) % N_NETS);
+        s_was_up = false;
         esp_wifi_connect();
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         ip_event_got_ip_t *e = data;
-        ESP_LOGI(TAG, "XCAM_IP " IPSTR, IP2STR(&e->ip_info.ip));
+        ESP_LOGI(TAG, "XCAM_IP " IPSTR " on %s", IP2STR(&e->ip_info.ip), s_nets[s_net].ssid);
+        s_ap_ip = s_nets[s_net].own_ap ? e->ip_info.gw.addr : 0;
+        s_was_up = true;
+        g_renew_sock = true;
         xEventGroupSetBits(s_ev, EV_GOT_IP);
     }
 }
@@ -64,13 +102,9 @@ static void wifi_start(void)
     ESP_ERROR_CHECK(esp_wifi_set_country_code("JP", false));
     esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, on_wifi, NULL);
     esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_wifi, NULL);
-    wifi_config_t wc = {0};
-    strncpy((char *)wc.sta.ssid, XCAM_WIFI_SSID, sizeof(wc.sta.ssid));
-    strncpy((char *)wc.sta.password, XCAM_WIFI_PASS, sizeof(wc.sta.password));
-    wc.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
     ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
-    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wc));
+    use_net(0);
     ESP_ERROR_CHECK(esp_wifi_start());
     esp_wifi_set_ps(WIFI_PS_NONE);
 }
@@ -87,7 +121,7 @@ static void wifi_scan_log(void)
         ESP_LOGI(TAG, "SCAN ssid=%s rssi=%d ch=%d auth=%d bssid=%02x:%02x:%02x:%02x:%02x:%02x%s", recs[i].ssid,
                  recs[i].rssi, recs[i].primary, recs[i].authmode, recs[i].bssid[0], recs[i].bssid[1],
                  recs[i].bssid[2], recs[i].bssid[3], recs[i].bssid[4], recs[i].bssid[5],
-                 strcmp((char *)recs[i].ssid, XCAM_WIFI_SSID) ? "" : " <== target");
+                 strcmp((char *)recs[i].ssid, s_nets[0].ssid) ? "" : " <== preferred");
     }
 }
 
