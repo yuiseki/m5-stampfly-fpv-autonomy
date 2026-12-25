@@ -1,24 +1,19 @@
-# M5 StampFly + XIAO ESP32-S3 Sense (FPV). NOTHING here is measured on this vehicle.
-# The mass, centre of mass and inertia after adding the XIAO are unmeasured: the values are the stock model
-# moved by a rough estimate, and the domain randomisation (configs/default.yaml randomize.*) is centred on
-# them with wide ranges. Do not read them as the vehicle's properties.
+# M5 StampFly + XIAO ESP32-S3 Sense (FPV). MEASURED on the author's vehicle: the mass. The centre of mass and the
+# inertia after adding the XIAO are not: the values are the stock model moved by a rough estimate. Weigh your own.
 #
-# Estimate for the mass (inference, not a measurement): in the author's earlier flights with the XIAO (not published) the firmware's
-# learned hover correction settled at hover.thrust_corr 1.21 (relative to 37 g), against 1.12 for the stock
-# vehicle (pid_controller.hpp). If all of that came from mass: 37 g * 1.21 / 1.12 = 40 g.
+# Mass: 46.66 g with the 320 mAh battery, 46.83 g with the 300 mAh one (kitchen scale, 2026-12-25, ready to fly).
+# Before it was weighed 40 g was assumed, and the randomisation (38 to 46 g) did not contain the real vehicle.
 base: stampfly_37g.yaml
 name: stampfly_xiao_unmeasured
-mass: 0.040                      # [kg] ESTIMATE (see above). Range in randomize.mass
+mass: 0.0467                     # [kg] MEASURED (see above)
 inertia: [1.30e-5, 1.75e-5, 2.45e-5]  # [kg m^2] GUESS: stock + a 3 g point mass 25 mm ahead of and 10 mm above the centre
 com_offset: [0.002, 0.0, -0.001] # [m] GUESS (FRD): ~3 g at ~27 mm ahead, ~10 mm up, on 40 g
 camera:
   position: [0.025, 0.0, -0.012] # [m] GUESS: lens relative to the motor plane centre (FRD)
   # the tilt of the optical axis is camera.pitch_deg in configs/default.yaml
 motor:
-  # INFERRED, not measured: the thrust efficiency (thrust relative to the stock model at the same rotor speed)
-  # that gives this model, at 40 g, the hover throttle the author's vehicle held in position hold (0.66 to 0.74
-  # over 12 flights on 2026-12-06 and 12-08, at 3.54 to 3.93 V): 0.76 to 0.90. Mass and efficiency are not
-  # separable from the hover throttle alone (46 g would need 0.87 to 1.04). Range in randomize.thrust_efficiency.
-  thrust_efficiency: 0.85
+  # INFERRED: the thrust efficiency that gives this model, at the measured mass, the hover throttle of position hold on
+  # 2026-12-08 and 12-25 (0.729 to 0.740 at 3.66 to 3.93 V): 0.92 to 0.96. Close to the stock model's 0.976.
+  thrust_efficiency: 0.94
 battery:
   voltage: 4.10                  # [V] open circuit; the author's flights start at 4.14 to 4.30 V at rest

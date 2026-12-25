@@ -165,8 +165,8 @@ def test_privileged_obs_shape(env):
 
 
 def test_reset_is_trimmed_for_the_com_offset():
-    # at the stock thrust efficiency: on the weaker XIAO nominal (0.85) one motor saturates trimming 7 mm
-    cfg = config.load(overrides=["vehicle.com_offset=[0.006,-0.004,0.0]", "vehicle.motor.thrust_efficiency=0.976"])
+    # on a lighter vehicle: at the measured 46.7 g one motor saturates trimming 7 mm
+    cfg = config.load(overrides=["vehicle.com_offset=[0.006,-0.004,0.0]", "vehicle.motor.thrust_efficiency=0.976", "vehicle.mass=0.040"])
     env = Env(cfg)
     s = env.reset(jax.random.PRNGKey(0))
     a = env.sticks_to_action(s.prev_action)
@@ -178,7 +178,7 @@ def test_reset_is_trimmed_for_the_com_offset():
 
 
 def test_reset_is_trimmed_for_the_yaw_bias():
-    cfg = config.load(overrides=["vehicle.yaw_torque_bias=-4e-4"])
+    cfg = config.load(overrides=["vehicle.yaw_torque_bias=-4e-4", "vehicle.mass=0.040"])
     env = Env(cfg)
     s = env.reset(jax.random.PRNGKey(0))
     y0 = float(V.quat_to_euler(s.body.quat)[2])

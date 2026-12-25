@@ -83,7 +83,7 @@ estimator:                      # errors of the estimated state a state policy s
 
 randomize:                      # ranges (uniform) used when domain randomisation is on
   max_hover_duty: 0             # above 0: vehicles that need more motor duty than this just to hover are drawn again
-  mass: [0.038, 0.046]          # [kg] unmeasured with the XIAO
+  mass: [0.040, 0.050]          # [kg] the author's vehicle with the XIAO: 0.0467 (measured)
   com_xy: 0.004                 # [m] +- per axis around the guess (the rate loop's torque limit 5.2e-3 N m
                                 #   balances at most ~13 mm at 40 g; the vehicle flies, so it is well inside)
   com_z: 0.004
