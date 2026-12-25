@@ -10,6 +10,7 @@ import socket
 import struct
 import sys
 import threading
+import time
 from pathlib import Path
 
 import numpy as np
@@ -23,9 +24,14 @@ from xcam import forward  # noqa: E402
 
 
 class ForwardedFrames:
-    """Receive forwarded frames on a UDP port and keep the newest one (decoded, at the policy resolution)."""
+    """Receive forwarded frames on a UDP port and keep the newest one (decoded, at the policy resolution).
+    clock: "sender" takes the arrival time the recorder wrote into the datagram (recorder on this computer);
+    "arrival" takes the time it got here, for a recorder on another computer, whose clock differs by an unknown
+    amount. The way between the two computers then adds to `latency`."""
 
-    def __init__(self, bind, size, latency):
+    def __init__(self, bind, size, latency, clock="sender"):
+        assert clock in ("sender", "arrival")
+        self.clock = clock
         host, port = bind.rsplit(":", 1)
         self.size, self.latency = size, latency
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -43,6 +49,7 @@ class ForwardedFrames:
         while not self._stop.is_set():
             try:
                 b = self.sock.recv(65535)
+                t_here = time.time()
             except socket.timeout:
                 continue
             except OSError:
@@ -57,7 +64,7 @@ class ForwardedFrames:
                 continue
             img = policy_image(bgr, self.size)
             with self._lock:
-                self._new = (t_wall - self.latency, fid, img)
+                self._new = ((t_here if self.clock == "arrival" else t_wall) - self.latency, fid, img)
                 self.received += 1
 
     def take(self):

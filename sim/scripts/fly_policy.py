@@ -52,6 +52,8 @@ def parse_args(argv=None):
     ap.add_argument("--student", default=str(REPO / "sim" / "checkpoints" / "student_slow" / "student.pkl"),
                     help="the speed-limited student by default (docs/sim/results.md)")
     ap.add_argument("--frames", default="127.0.0.1:5611", help="where record.py --forward sends the frames")
+    ap.add_argument("--frames-clock", choices=("sender", "arrival"), default="sender",
+                    help="arrival: record.py runs on another computer (give --frames 0.0.0.0:5611)")
     ap.add_argument("--shadow", action="store_true", help="send no sticks and do not take off: log only")
     ap.add_argument("--seconds", type=float, default=10.0, help="[s] shadow: how long to run")
     ap.add_argument("--hold", type=float, default=4.0, help="[s] position hold after FLYING before the policy")
@@ -137,7 +139,7 @@ def main(argv=None):
     cfg = config.load()
     print("loading the student", flush=True)
     pilot = StudentPilot(a.student, cfg)
-    frames = ForwardedFrames(a.frames, pilot.size, cfg["timing"]["camera_latency"])
+    frames = ForwardedFrames(a.frames, pilot.size, cfg["timing"]["camera_latency"], clock=a.frames_clock)
     os.makedirs(REPO / "flights", exist_ok=True)
     path = REPO / "flights" / (time.strftime("%Y%m%d-%H%M%S") + ("-shadow.csv" if a.shadow else "-policy.csv"))
     log = Log(path)

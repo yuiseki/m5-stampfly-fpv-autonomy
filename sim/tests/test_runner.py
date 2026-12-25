@@ -135,6 +135,22 @@ def test_shadow_phase_ignores_the_vehicle_state():
     assert ph.step(100.02, telem(pos=(3.0, 0.0, 0.0), state="IDLE_GROUND", inhibit=True))[0] == "sticks"
 
 
+def test_frames_from_another_computer_are_timed_by_their_arrival():
+    """The forwarding computer's clock is not this one's: clock="arrival" ignores the time in the datagram."""
+    rx = ForwardedFrames("127.0.0.1:0", (64, 48), latency=0.03, clock="arrival")
+    try:
+        tx = forward.Forwarder(f"127.0.0.1:{rx.port}")
+        ok, jpeg = cv2.imencode(".jpg", np.full((480, 640, 3), 90, np.uint8))
+        t0 = time.time()
+        assert ok and tx.send(5.0, 1, jpeg.tobytes())             # a clock that is decades off
+        while rx.received < 1 and time.time() - t0 < 2:
+            time.sleep(0.005)
+        t_cap, fid, _ = rx.take()
+        assert fid == 1 and -0.05 < t_cap - (t0 - 0.03) < 0.5
+    finally:
+        rx.close()
+
+
 def test_forwarded_frames_drop_corrupt_jpegs():
     """A frame libjpeg only warns about (cut short with its end marker kept, as the XIAO sent them) is counted
     as bad and never handed to the policy; the newest good frame stays."""

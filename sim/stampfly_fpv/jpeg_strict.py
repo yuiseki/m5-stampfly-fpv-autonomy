@@ -22,7 +22,8 @@ def _load():
     if _lib is not None:
         return _lib or None
     name = ctypes.util.find_library("turbojpeg")
-    for cand in ([name] if name else []) + ["libturbojpeg.so.0", "libturbojpeg.so", "libturbojpeg.dylib"]:
+    for cand in ([name] if name else []) + ["libturbojpeg.so.0", "libturbojpeg.so", "libturbojpeg.dylib",
+                                             "/opt/homebrew/lib/libturbojpeg.0.dylib"]       # Homebrew on Apple silicon:
         try:
             lib = ctypes.CDLL(cand)
             break
