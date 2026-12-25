@@ -97,3 +97,41 @@ class StudentPilot:
             sticks[2] = max(sticks[2], pitch_floor)
         self.act_hist = np.concatenate([sticks[None], self.act_hist[:-1]])
         return sticks
+
+
+class StatePilot:
+    """A state policy (train_teacher.py --state-policy) on the ground computer: the estimated state in, sticks out.
+    The network is two small layers, so it runs in numpy."""
+
+    def __init__(self, checkpoint, gate_height, history=4):
+        d = pickle.load(open(checkpoint, "rb"))
+        if not d.get("state_policy"):
+            raise ValueError(f"{checkpoint} is not a state policy: it was trained on what only the simulator knows")
+        p = d["params"]["params"]
+        self.layers = [(np.asarray(p[f"Dense_{i}"]["kernel"]), np.asarray(p[f"Dense_{i}"]["bias"])) for i in range(3)]
+        self.mean, self.std = np.asarray(d["norm"].mean), np.sqrt(np.asarray(d["norm"].var) + 1e-8)
+        self.gate_z, self.H = -gate_height, history
+        self.reset(0.5)
+
+    def reset(self, hover_throttle):
+        from .env import Env
+        self.shift = float(hover_throttle) - Env.STATE_HOVER          # the policy's throttle is around STATE_HOVER
+        self.act_hist = np.tile([float(hover_throttle), 0.0, 0.0, 0.0], (self.H, 1))
+
+    def observe(self, p, v, R, omega):
+        """p, v (3,) and R (body -> gate) in the gate frame, omega (3,) body rates [rad/s]: as Env.assemble_state_obs."""
+        a = self.act_hist.copy()
+        a[:, 0] = (a[:, 0] - self.shift) * 2.0 - 1.0
+        return np.concatenate([p, v, R[:, :2].reshape(-1), np.asarray(omega) * 0.2, [0.0, 0.0, 0.0, 0.0, 1.0, 1.0],
+                               [self.gate_z + p[2]], a.reshape(-1), [0.05, 0.15, 0.0, -0.1]])
+
+    def act(self, p, v, R, omega):
+        x = np.clip((self.observe(p, v, R, omega) - self.mean) / self.std, -10, 10)
+        for i, (k, b) in enumerate(self.layers):
+            x = x @ k + b
+            if i < 2:
+                x = np.tanh(x)
+        a = np.clip(x, -1.0, 1.0)
+        s = np.array([np.clip((a[0] + 1.0) * 0.5 + self.shift, 0.0, 1.0), a[1], a[2], a[3]])
+        self.act_hist = np.concatenate([s[None], self.act_hist[:-1]])
+        return s

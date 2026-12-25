@@ -1,0 +1,127 @@
+"""The state policy in the flight tool: the same numbers as in training, and what ends its phase."""
+import pickle
+import time
+from types import SimpleNamespace
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+
+from stampfly_fpv import config, course as C, ppo, vehicle as V
+from stampfly_fpv.deploy import StatePilot
+from stampfly_fpv.env import Env
+from stampfly_fpv.gate_filter import State
+from stampfly_fpv.runner import GatePhase, gate_ready
+from test_runner import FlightLink, LiveFrames, fly_policy
+
+SETUP = "cardboard_table_short_measured"
+
+
+@pytest.fixture(scope="module")
+def env():
+    return Env(config.load(overrides=[f"setup={SETUP}"]), randomize=True)
+
+
+@pytest.fixture(scope="module")
+def checkpoint(env, tmp_path_factory):
+    p = ppo.ActorCritic().init(jax.random.PRNGKey(3), jnp.zeros(env.priv_dim()))
+    p["params"]["Dense_2"]["kernel"] = p["params"]["Dense_2"]["kernel"] * 30          # so that it does something
+    n = ppo.ObsNorm(jnp.full(env.priv_dim(), 0.1), jnp.full(env.priv_dim(), 0.5), jnp.asarray(1.0))
+    f = tmp_path_factory.mktemp("ck") / "p.pkl"
+    pickle.dump(dict(params=jax.device_get(p), norm=jax.device_get(n), state_policy=True), open(f, "wb"))
+    return str(f)
+
+
+def test_it_gives_the_sticks_the_policy_gives_in_training(env, checkpoint):
+    fly = ppo.state_policy_fn(env, pickle.load(open(checkpoint, "rb")))
+    for i in range(3):
+        s = env.reset(jax.random.PRNGKey(i))
+        s = s.replace(est=jnp.zeros_like(s.est), domain=s.domain.replace(vp=s.domain.vp.replace(att_bias=jnp.zeros(2))))
+        for _ in range(i * 5):
+            s, *_ = env.step(s, fly(s))
+        s = s.replace(est=jnp.zeros_like(s.est))
+        want = np.asarray(env.action_to_sticks(fly(s)))
+        pl = StatePilot(checkpoint, -float(s.course.pos[0][2]))
+        pl.reset(float(s.domain.hover_thr))
+        pl.act_hist = np.asarray(s.act_hist)
+        Rg = np.asarray(C.gate_rot(s.course.yaw[0]))
+        got = pl.act(Rg.T @ np.asarray(s.body.pos - s.course.pos[0]), Rg.T @ np.asarray(s.body.vel),
+                     Rg.T @ np.asarray(V.quat_to_rot(s.body.quat)), np.asarray(s.body.omega))
+        assert np.allclose(got, want, atol=2e-3) and np.allclose(pl.act_hist[0], got)
+
+
+def test_a_teacher_is_refused(checkpoint, tmp_path):
+    d = pickle.load(open(checkpoint, "rb"))
+    pickle.dump(dict(d, state_policy=False), open(tmp_path / "t.pkl", "wb"))
+    with pytest.raises(ValueError, match="not a state policy"):
+        StatePilot(str(tmp_path / "t.pkl"), 0.78)
+
+
+def state(u, v=0.0, w=0.0, age=0.02, sd=0.02):
+    return State(np.array([u, v, w]), np.array([0.3, 0.0, 0.0]), 0.0, np.full(10, sd), age)
+
+
+class Tracker:
+    """Flies through the gate at 1.5 m/s of test time as soon as it is asked."""
+    half, n = 0.205, 0
+    filter = SimpleNamespace(used=8)
+
+    def __init__(self, s=None):
+        self.s, self.t0 = s, None
+
+    def state(self, now=None):
+        if self.s is not None:
+            return self.s
+        self.t0 = self.t0 or time.time()
+        return state(min(-0.9 + 1.0 * max(0.0, time.time() - self.t0 - 1.5), 0.5))
+
+
+TELEM = SimpleNamespace(state_name="FLYING", stick_inhibit=False, att=[0, 0, 0], gyro=[0, 0, 0])
+
+
+@pytest.mark.parametrize("s, why", [(state(0.31), "through the gate"), (state(-0.6, age=1.5), "no corner"),
+                                    (state(-0.15, v=0.18), "off the centre"), (None, "lost the gate")])
+def test_what_ends_the_phase(checkpoint, s, why):
+    tr = Tracker(s)
+    if s is None:
+        tr.state = lambda now=None: None
+    kind, reason, _ = GatePhase(StatePilot(checkpoint, 0.78), tr, 0.7, 5.0, 0.205).step(0.0, TELEM)
+    assert kind == "end" and why in reason
+
+
+def test_off_the_centre_farther_away_is_the_policys_business(checkpoint):
+    kind, sticks, info = GatePhase(StatePilot(checkpoint, 0.78), Tracker(state(-0.6, v=0.3)), 0.7, 5.0, 0.205).step(0.0, TELEM)
+    assert kind == "sticks" and len(sticks) == 4 and info["est"].p[1] == 0.3
+
+
+def test_ready_only_when_sure_and_in_front():
+    assert gate_ready(state(-0.9), 0.205)
+    for s in (None, state(-0.9, sd=0.08), state(-0.9, age=0.5), state(-0.3), state(-0.9, v=0.8)):
+        assert not gate_ready(s, 0.205)
+
+
+def test_a_flight_through_the_gate_over_the_table(checkpoint, tmp_path):
+    """The ToF reads 0.24 m over the table, below --min-alt: that must not end the phase in the opening."""
+    link, log, tr = FlightLink(battery_mv=4200), fly_policy.Log(tmp_path / "g.csv"), Tracker()
+    link.telem.gyro = [0.0, 0.0, 0.0]
+    orig = link.set_sticks
+
+    def set_sticks(*s):
+        orig(*s)
+        link.telem.tof_bottom_mm = 240 if abs(tr.state().p[0]) < 0.15 else 780
+    link.set_sticks = set_sticks
+    a = fly_policy.parse_args(["--port", "x", "--hold", "1.1", "--duration", "5", "--gate-policy", checkpoint])
+    assert fly_policy.fly(a, link, StatePilot(checkpoint, 0.78), LiveFrames(), log, [0], tr) == 0
+    log.close()
+    rows = list(__import__("csv").DictReader(open(tmp_path / "g.csv")))
+    pol = [r for r in rows if r["phase"] == "policy"]
+    assert link.calls == ["takeoff", "hover", "land"] and float(pol[-1]["est_u"]) > 0.2
+
+
+def test_it_lands_when_it_cannot_find_the_gate(checkpoint, tmp_path, capsys):
+    link, log, tr = FlightLink(battery_mv=4200), fly_policy.Log(tmp_path / "n.csv"), Tracker(state(-0.9, sd=0.3))
+    a = fly_policy.parse_args(["--port", "x", "--hold", "1.1", "--find-timeout", "0.3", "--gate-policy", checkpoint])
+    assert fly_policy.fly(a, link, StatePilot(checkpoint, 0.78), LiveFrames(), log, [0], tr) == 0
+    log.close()
+    assert link.calls == ["takeoff", "land"] and link.sticks == [] and "not found" in capsys.readouterr().out

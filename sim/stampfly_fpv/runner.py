@@ -18,6 +18,7 @@ import numpy as np
 
 from . import jpeg_strict
 from .deploy import pitch_floor, policy_image
+from .gate_filter import body_rot
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "host"))
@@ -143,3 +144,55 @@ class PolicyPhase:
         if self.speed_limit is not None:
             floor = pitch_floor(float(np.hypot(telem.vel[0], telem.vel[1])), *self.speed_limit)
         return "sticks", tuple(float(x) for x in self.pilot.act(now, pitch_floor=floor)), info
+
+
+class GatePhase:
+    """A state policy has the sticks, flying on the tracker's position (gate_tracker.py). The same protocol as
+    PolicyPhase. It ends, and the vehicle's position hold takes over,
+      - `hand_over` m behind the gate: "through the gate" (by the estimate; the recording decides whether it is true),
+      - in front of the gate when it is about to meet the frame: the estimate is closer than `clearance` to the edge of
+        the opening within the last 0.25 m,
+      - when no corner has corrected the position for `max_blind` s, or the tracker lost the gate,
+      - after `duration` s, or when the vehicle leaves FLYING or refuses sticks.
+    """
+
+    def __init__(self, pilot, tracker, hover_thr, duration, half, hand_over=0.3, clearance=0.05, max_blind=1.2, send=True):
+        self.pilot, self.tracker, self.duration, self.half = pilot, tracker, duration, half
+        self.hand_over, self.clearance, self.max_blind, self.send = hand_over, clearance, max_blind, send
+        pilot.reset(hover_thr)
+        self.t0 = None
+        self.n0 = tracker.n
+
+    @property
+    def n_frames(self):
+        return self.tracker.n - self.n0
+
+    def step(self, now, telem):
+        s = self.tracker.state(now)
+        if self.t0 is None:
+            self.t0 = now
+        if s is None:
+            return "end", "lost the gate", {}
+        info = dict(frame_id=self.tracker.n, frame_age=s.age, est=s, used=self.tracker.filter.used)
+        if s.p[0] >= self.hand_over:
+            return "end", "through the gate", info
+        if now - self.t0 >= self.duration:
+            return "end", "duration", info
+        if s.age > self.max_blind:
+            return "end", f"no corner for {s.age:.1f} s", info
+        off = float(np.abs(s.p[1:3]).max())
+        if -0.25 < s.p[0] < 0.0 and off > self.half - self.clearance:
+            return "end", f"{100 * off:.0f} cm off the centre at the gate", info
+        if self.send:
+            if telem.state_name != "FLYING":
+                return "end", f"left FLYING ({telem.state_name})", info
+            if telem.stick_inhibit:
+                return "end", "stick mode ended by the vehicle (height or speed limit)", info
+        R = body_rot(telem.att[0], telem.att[1], s.yaw)
+        return "sticks", tuple(float(x) for x in self.pilot.act(s.p, s.v, R, telem.gyro)), info
+
+
+def gate_ready(state, half):
+    """Good enough to hand the sticks to a state policy: sure of the position, just corrected, in front of the gate."""
+    return (state is not None and state.age < 0.15 and state.std[:3].max() < 0.05 and state.std[6] < np.radians(5)
+            and -1.7 < state.p[0] < -0.45 and np.abs(state.p[1:3]).max() < 0.6)

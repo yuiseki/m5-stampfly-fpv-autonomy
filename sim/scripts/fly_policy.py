@@ -16,6 +16,12 @@ Two ways to run it. Both need the camera frames, which the recorder hands over:
 
     sim/.venv/bin/python sim/scripts/fly_policy.py --port <bridge> --duration 1.5 --max-distance 2.5 --i-have-approval
 
+  With --gate-policy the sticks go to a state policy instead, which flies on the position relative to the gate from the
+  corner network and the gate filter (docs/sim/gate-state.md):
+
+    sim/.venv/bin/python sim/scripts/fly_policy.py --port <bridge> --gate-policy sim/checkpoints/<policy>/teacher.pkl \
+        --corners sim/checkpoints/<corners>/corners.pkl --setup cardboard_table_short_measured --duration 8 --i-have-approval
+
 What ends the policy phase: the duration, the distance, a camera frame older than 150 ms, the vehicle refusing
 stick mode (its height limits 0.2..1.6 m, its speed limit 2 m/s), a guard here (ToF height, battery), Ctrl-C
 (a second Ctrl-C is EMERGENCY: motors off). If this process dies the vehicle goes to position hold after 0.1 s
@@ -37,13 +43,13 @@ from sfa.link import Link  # noqa: E402
 from sfa.sticks import hover_throttle  # noqa: E402
 
 from stampfly_fpv import config  # noqa: E402
-from stampfly_fpv.deploy import SPEED_LIMIT, StudentPilot  # noqa: E402
-from stampfly_fpv.runner import ForwardedFrames, PolicyPhase  # noqa: E402
+from stampfly_fpv.deploy import SPEED_LIMIT, StatePilot, StudentPilot  # noqa: E402
+from stampfly_fpv.runner import ForwardedFrames, GatePhase, PolicyPhase, gate_ready  # noqa: E402
 
 STEP = 0.02
 FIELDS = ["t", "wall", "phase", "state", "mode", "flags", "tof_mm", "x", "y", "z", "vx", "vy", "vz", "roll", "pitch",
           "yaw", "battery_mv", "thrust_n", "stick_thr", "stick_roll", "stick_pitch", "stick_yaw", "frame_id",
-          "frame_age", "moved"]
+          "frame_age", "moved", "est_u", "est_v", "est_w", "est_vu", "est_vv", "est_vw", "est_yaw", "est_sd", "corners"]
 
 
 def parse_args(argv=None):
@@ -51,6 +57,11 @@ def parse_args(argv=None):
     ap.add_argument("--port", required=True, help="the bridge's serial port")
     ap.add_argument("--student", default=str(REPO / "sim" / "checkpoints" / "student_slow" / "student.pkl"),
                     help="the speed-limited student by default (docs/sim/results.md)")
+    ap.add_argument("--gate-policy", help="fly this state policy on the position relative to the gate")
+    ap.add_argument("--corners", help="with --gate-policy: the corner network")
+    ap.add_argument("--setup", default="cardboard_table_short_measured", help="with --gate-policy: the measured gate")
+    ap.add_argument("--hand-over", type=float, default=0.3, help="[m] behind the gate: position hold takes over")
+    ap.add_argument("--find-timeout", type=float, default=12.0, help="[s] in the hold to find the gate, or land")
     ap.add_argument("--frames", default="127.0.0.1:5611", help="where record.py --forward sends the frames")
     ap.add_argument("--frames-clock", choices=("sender", "arrival"), default="sender",
                     help="arrival: record.py runs on another computer (give --frames 0.0.0.0:5611)")
@@ -97,6 +108,9 @@ class Log:
         if info:
             r.update(frame_id=info.get("frame_id", ""), frame_age=f"{info.get('frame_age', float('nan')):.4f}",
                      moved=f"{info['moved']:.3f}" if "moved" in info else "")
+            if "est" in info:
+                e = info["est"]
+                r.update({k: f"{v:.4f}" for k, v in zip(FIELDS[-9:-1], (*e.p, *e.v, e.yaw, e.std[:3].max()))}, corners=info["used"])
         self.w.writerow(r)
 
     def close(self):
@@ -136,10 +150,33 @@ def main(argv=None):
     if not a.shadow and not a.i_have_approval:
         print("refused: pass --i-have-approval only after the pilot approved this flight (or use --shadow)")
         return 2
+    if a.gate_policy:
+        return main_gate(a)
     cfg = config.load()
     print("loading the student", flush=True)
     pilot = StudentPilot(a.student, cfg)
     frames = ForwardedFrames(a.frames, pilot.size, cfg["timing"]["camera_latency"], clock=a.frames_clock)
+    return session(a, pilot, frames)
+
+
+def main_gate(a):
+    from stampfly_fpv.gate_tracker import IMAGE, GateTracker, corner_finder
+    if not a.corners:
+        print("refused: --gate-policy needs --corners")
+        return 2
+    cfg = config.load(overrides=[f"setup={a.setup}"])
+    print("loading the corner network and the state policy", flush=True)
+    frames = ForwardedFrames(a.frames, IMAGE, cfg["timing"]["camera_latency"], clock=a.frames_clock)
+    tracker = GateTracker(cfg, corner_finder(a.corners, cfg["camera"]), frames)
+    tracker.half = cfg["course"]["gate_inner"] / 2
+    pilot = StatePilot(a.gate_policy, tracker.filter.hgate, int(cfg["action"]["history"]))
+    try:
+        return session(a, pilot, frames, tracker)
+    finally:
+        tracker.close()
+
+
+def session(a, pilot, frames, tracker=None):
     os.makedirs(REPO / "flights", exist_ok=True)
     path = REPO / "flights" / (time.strftime("%Y%m%d-%H%M%S") + ("-shadow.csv" if a.shadow else "-policy.csv"))
     log = Log(path)
@@ -147,8 +184,10 @@ def main(argv=None):
     signal.signal(signal.SIGINT, lambda *_: interrupts.__setitem__(0, interrupts[0] + 1))
     rc = 1
     try:
-        with Link.open(a.port) as link:
-            rc = fly(a, link, pilot, frames, log, interrupts)
+        with Link.open(a.port, on_telem=tracker.telemetry if tracker else None) as link:
+            if tracker:
+                tracker.start()
+            rc = fly(a, link, pilot, frames, log, interrupts, tracker)
     finally:
         frames.close()
         log.close()
@@ -157,7 +196,7 @@ def main(argv=None):
     return rc
 
 
-def fly(a, link, pilot, frames, log, interrupts):
+def fly(a, link, pilot, frames, log, interrupts, tracker=None):
     def wait(pred, timeout, phase="", emergency_at=2):
         t0 = time.monotonic()
         while time.monotonic() - t0 < timeout:
@@ -177,7 +216,9 @@ def fly(a, link, pilot, frames, log, interrupts):
     def guard(t):
         if t.tof_bottom_mm > a.max_alt * 1000:
             return f"too high: tof {t.tof_bottom_mm} mm"
-        if 0 < t.tof_bottom_mm < a.min_alt * 1000:
+        est = tracker.state() if tracker else None
+        over_table = est is not None and abs(est.p[0]) < 0.35          # the ToF measures the table under the gate
+        if 0 < t.tof_bottom_mm < a.min_alt * 1000 and not over_table:
             return f"too low: tof {t.tof_bottom_mm} mm"
         if 0 < t.battery_mv < a.min_bat * 1000:
             return f"battery {t.battery_mv} mV"
@@ -194,7 +235,11 @@ def fly(a, link, pilot, frames, log, interrupts):
           f"frames {frames.received}", flush=True)
 
     if a.shadow:
-        phase = PolicyPhase(pilot, frames, a.hover_throttle, a.seconds, float("inf"), send=False)
+        if tracker:
+            wait(lambda t: tracker.state() is not None, a.find_timeout)
+            phase = GatePhase(pilot, tracker, a.hover_throttle, a.seconds, tracker.half, a.hand_over, send=False)
+        else:
+            phase = PolicyPhase(pilot, frames, a.hover_throttle, a.seconds, float("inf"), send=False)
         t0 = time.monotonic()
         reason, n = run_phase(phase, link, log, guard, lambda: interrupts[0] > 0)
         dt = time.monotonic() - t0
@@ -224,15 +269,27 @@ def fly(a, link, pilot, frames, log, interrupts):
 
         thr = []
         r = wait(hold_bad, a.hold - 1.0, "hold")
+        if r == "timeout" and tracker:
+            r = wait(lambda t: hold_bad(t) or gate_ready(tracker.state(), tracker.half), a.find_timeout, "hold")
+            if r == "timeout":
+                r, bad[0] = "ok", "the gate was not found well enough: " + str(tracker.state())
+            elif r == "ok" and bad[0] is None:
+                r = "timeout"                      # ready: on to measuring the hover throttle
         if r == "timeout":
             r = wait(lambda t: thr.append(hover_throttle(t)) or hold_bad(t), 1.0, "hold")
         if r != "timeout":
             reason = bad[0] if r == "ok" else r
         else:
             hover = sum(thr) / len(thr)
-            print(f"POLICY: at most {a.duration:g} s or {a.max_distance:g} m, hover throttle {hover:.3f}", flush=True)
-            phase = PolicyPhase(pilot, frames, hover, a.duration, a.max_distance, a.max_frame_age,
-                                speed_limit=a.speed_limit)
+            if tracker:
+                s = tracker.state()
+                print(f"GATE POLICY: at most {a.duration:g} s, hover throttle {hover:.3f}, from "
+                      + ("nowhere" if s is None else f"{-s.p[0]:.2f} m in front, {s.p[1]:+.2f} m right, {-s.p[2]:+.2f} m above"), flush=True)
+                phase = GatePhase(pilot, tracker, hover, a.duration, tracker.half, a.hand_over)
+            else:
+                print(f"POLICY: at most {a.duration:g} s or {a.max_distance:g} m, hover throttle {hover:.3f}", flush=True)
+                phase = PolicyPhase(pilot, frames, hover, a.duration, a.max_distance, a.max_frame_age,
+                                    speed_limit=a.speed_limit)
             why, n = run_phase(phase, link, log, guard, lambda: interrupts[0] > 0)
             print("hover:", link.hover(), f"(policy phase ended by: {why}; {n} steps, {phase.n_frames} frames)",
                   flush=True)

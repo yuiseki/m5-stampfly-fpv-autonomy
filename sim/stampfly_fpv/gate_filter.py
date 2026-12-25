@@ -61,6 +61,9 @@ class GateFilter:
         self.hgate = gate_height if gate_height is not None else (
             t["height"] + cc["gate_inner"] / 2 + cc["gate_border"] if cc.get("gate_stand") == "table" else cc["gate_height"])
         self.pixel_std, self.gate_sigma = pixel_std, gate_sigma
+        # over a table that carries the gate the vehicle's downward sensor measures the table, and its height and
+        # climb rate go wrong with it: they are not used within this distance of the gate's plane [m]
+        self.over_stand = t["top"] / 2 + 0.12 if cc.get("gate_stand") == "table" else 0.0
         self.use_velocity = True         # False while the vehicle does not estimate it (in the hand, on the floor)
         self.reset()
 
@@ -153,7 +156,7 @@ class GateFilter:
                 r = np.r_[vel[:2] - x[K] * vt, h - (self.hgate - x[PW]), vel[2] - x[VW]]
                 # rows come at 50 Hz and their errors last longer than one row, hence the wide noise
                 for j, sd in enumerate((0.15, 0.15, 0.08, 0.2)):
-                    if j != 2 and not self.use_velocity:
+                    if j != 2 and not self.use_velocity or j >= 2 and abs(x[PU]) < self.over_stand:
                         continue
                     x, C = self._scalar(x, C, H[j], r[j], sd)
         return x, C
