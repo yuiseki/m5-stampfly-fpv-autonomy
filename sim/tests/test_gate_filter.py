@@ -1,0 +1,123 @@
+"""The estimator that turns corners and telemetry into the vehicle's position relative to the gate."""
+import numpy as np
+import pytest
+
+from stampfly_fpv import config, gate_corners as GC
+from stampfly_fpv.gate_filter import GateFilter, body_rot, camera_rot
+
+CFG = config.load(overrides=["setup=cardboard_table_short_measured"])
+CAM, P = CFG["camera"], GC.corner_points(CFG["course"])
+
+
+class Flight:
+    """A made-up approach: 1.05 m in front, swaying, then forward at 0.3 m/s; telemetry with a flow scale error, a
+    camera mounted at an unknown angle, late frames."""
+
+    def __init__(self, seed=0, mount=(-0.25, 0.03), psi=0.12, scale=0.68, noise=1.0, outliers=0.05, latency=0.03):
+        self.rng = np.random.default_rng(seed)
+        self.mount, self.psi, self.scale, self.noise, self.outliers, self.latency = mount, psi, scale, noise, outliers, latency
+
+    def truth(self, t):
+        f = max(0.0, t - 4.0)
+        p = np.array([-1.05 + 0.3 * f, 0.06 * np.sin(1.3 * t), -0.05 + 0.06 * np.sin(0.9 * t)])
+        v = np.array([0.3 * (t > 4), 0.078 * np.cos(1.3 * t), 0.054 * np.cos(0.9 * t)])
+        ay = -0.1014 * np.sin(1.3 * t)
+        return p, v, np.array([np.arctan(ay / 9.81), 0.0, 0.03 * np.sin(0.5 * t)])      # rpy (yaw from take-off)
+
+    def telemetry(self, t):
+        p, v, a = self.truth(t)
+        c, s = np.cos(self.psi), np.sin(self.psi)                                       # gate -> take-off frame
+        vt = np.array([c * v[0] + s * v[1], -s * v[0] + c * v[1], v[2]]) * [self.scale, self.scale, 1]
+        r = self.rng
+        return dict(t=t, att=a + r.normal(0, 0.004, 3), vel=vt + r.normal(0, 0.03, 3), height=0.779 - p[2] + r.normal(0, 0.01))
+
+    def corners(self, t):
+        p, _, a = self.truth(t)
+        Rb = body_rot(a[0], a[1], a[2] + self.psi)
+        cam = p + Rb @ np.array(CFG["vehicle"]["camera"]["position"])
+        uv, z = GC.project(P, cam, Rb @ camera_rot(*self.mount), CAM)
+        vis = (z > 0.02) & (uv[:, 0] > 0) & (uv[:, 0] < 639) & (uv[:, 1] > 0) & (uv[:, 1] < 479)
+        uv = uv + self.rng.normal(0, self.noise, uv.shape)
+        bad = self.rng.random(8) < self.outliers
+        uv[bad] = self.rng.uniform([0, 0], [640, 480], (bad.sum(), 2))
+        return uv, vis | bad
+
+    def run(self, end, blind=None):
+        f, err, t, k = GateFilter(CFG), [], 0.0, 0
+        while t < end:
+            f.telemetry(**self.telemetry(t))
+            while (k + 1) / 41 + self.latency <= t:
+                k += 1
+                tc = k / 41
+                uv, use = self.corners(tc)
+                if blind and blind[0] < tc < blind[1]:
+                    use[:] = False
+                f.frame(tc, uv, use)
+            if f.ready:
+                s = f.state(t)
+                p, v, a = self.truth(t)
+                err.append(np.r_[t, s.p - p, s.v - v, s.yaw - (a[2] + self.psi), s.std[:3]])
+            t += 0.02
+        self.f = f
+        return np.array(err)
+
+
+def test_finds_the_position_the_mounting_angle_and_the_flow_scale():
+    fl = Flight()
+    e = fl.run(6.8)
+    late = e[e[:, 0] > 2.5]
+    assert np.sqrt((late[:, 1:4] ** 2).mean(0)).max() < 0.02
+    assert np.sqrt((late[:, 4:7] ** 2).mean(0)).max() < 0.08
+    assert np.abs(late[:, 7]).max() < np.radians(2.5)
+    assert fl.f.mount == pytest.approx(fl.mount, abs=np.radians(1.0))
+
+
+def test_coasts_without_corners_and_says_it_is_less_sure():
+    e = Flight(seed=1).run(6.0, blind=(5.3, 6.1))
+    before, end = e[(e[:, 0] > 5.0) & (e[:, 0] < 5.3)], e[-1]
+    assert np.linalg.norm(end[1:4]) < 0.10
+    assert end[8:10].max() > 1.5 * before[:, 8:10].max()
+
+
+def test_does_not_start_on_wrong_corners():
+    f = GateFilter(CFG)
+    r = np.random.default_rng(0)
+    for i in range(80):
+        f.telemetry(t=i * 0.02, att=np.zeros(3), vel=np.zeros(3), height=0.8)
+        f.frame(i * 0.02, r.uniform([0, 0], [640, 480], (8, 2)), np.ones(8, bool))
+    assert not f.ready
+
+
+def test_wrong_corners_do_not_move_it():
+    a, b = Flight(seed=2, outliers=0.0).run(5.0), Flight(seed=2, outliers=0.25).run(5.0)
+    assert np.sqrt((b[b[:, 0] > 2.5][:, 1:4] ** 2).mean()) < np.sqrt((a[a[:, 0] > 2.5][:, 1:4] ** 2).mean()) + 0.01
+
+
+@pytest.mark.parametrize("seed", range(3, 15))
+def test_starts_right_from_many_noisy_beginnings(seed):
+    r = np.random.default_rng(100 + seed)
+    fl = Flight(seed=seed, psi=r.uniform(-0.25, 0.25), mount=(np.radians(r.uniform(-17, -5)), np.radians(r.uniform(-2, 2))),
+                noise=2.0, outliers=0.15)
+    e = fl.run(5.0)
+    late = e[e[:, 0] > 2.5]
+    assert np.sqrt((late[:, 1:4] ** 2).mean(0)).max() < 0.03
+
+
+@pytest.mark.parametrize("shift", [{1: 0.35, 6: -0.35}, {1: 0.4}, {0: -0.5, 1: -0.3}, {6: 0.6}])
+def test_starts_again_when_it_is_wrong(shift):
+    """Move a running filter away from the truth (its covariance unchanged): it must not stay there. The first shift
+    is the hard one: to the side with the heading turned to match, the image hardly changes."""
+    fl, f = Flight(seed=4), GateFilter(CFG)
+    t, k = 0.0, 0
+    moved = False
+    while t < 5.5:
+        f.telemetry(**fl.telemetry(t))
+        while (k + 1) / 41 + 0.03 <= t:
+            k += 1
+            f.frame(k / 41, *fl.corners(k / 41))
+        if t > 1.5 and not moved:
+            for i, d in shift.items():
+                f.x[i] += d
+            moved = True
+        t += 0.02
+    assert f.ready and np.linalg.norm(f.state(t).p - fl.truth(t)[0]) < 0.05
