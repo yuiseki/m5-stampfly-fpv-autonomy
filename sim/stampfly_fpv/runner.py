@@ -11,6 +11,7 @@ import struct
 import sys
 import threading
 import time
+from collections import deque
 from pathlib import Path
 
 import numpy as np
@@ -26,12 +27,14 @@ from xcam import forward  # noqa: E402
 class ForwardedFrames:
     """Receive forwarded frames on a UDP port and keep the newest one (decoded, at the policy resolution).
     clock: "sender" takes the arrival time the recorder wrote into the datagram (recorder on this computer);
-    "arrival" takes the time it got here, for a recorder on another computer, whose clock differs by an unknown
-    amount. The way between the two computers then adds to `latency`."""
+    "arrival" is for a recorder on another computer, whose clock differs by an unknown amount: the difference is
+    taken from the fastest datagram of the last 10 s, so a frame held up on the way counts as old as it is. Only the
+    fastest way itself (1 to 3 ms over a home network) is missed."""
 
     def __init__(self, bind, size, latency, clock="sender"):
         assert clock in ("sender", "arrival")
         self.clock = clock
+        self._trips = deque()       # (time here, time here - sender's time) of the last 10 s
         host, port = bind.rsplit(":", 1)
         self.size, self.latency = size, latency
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -64,8 +67,17 @@ class ForwardedFrames:
                 continue
             img = policy_image(bgr, self.size)
             with self._lock:
-                self._new = ((t_here if self.clock == "arrival" else t_wall) - self.latency, fid, img)
+                self._new = (self._here(t_wall, t_here) - self.latency, fid, img)
                 self.received += 1
+
+    def _here(self, t_sent, t_here):
+        """The recorder's arrival time on this computer's clock."""
+        if self.clock == "sender":
+            return t_sent
+        self._trips.append((t_here, t_here - t_sent))
+        while self._trips[0][0] < t_here - 10.0:
+            self._trips.popleft()
+        return t_sent + min(d for _, d in self._trips)
 
     def take(self):
         """The newest frame that arrived since the last take(), as (t_capture, frame_id, image), or None."""

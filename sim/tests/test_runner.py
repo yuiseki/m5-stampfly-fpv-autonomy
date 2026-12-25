@@ -135,18 +135,21 @@ def test_shadow_phase_ignores_the_vehicle_state():
     assert ph.step(100.02, telem(pos=(3.0, 0.0, 0.0), state="IDLE_GROUND", inhibit=True))[0] == "sticks"
 
 
-def test_frames_from_another_computer_are_timed_by_their_arrival():
-    """The forwarding computer's clock is not this one's: clock="arrival" ignores the time in the datagram."""
+def test_frames_from_another_computer_keep_their_age():
+    """The forwarding computer's clock is off by an unknown amount (clock="arrival"): a frame that took 80 ms longer
+    on the way than the others is 80 ms older, not new."""
     rx = ForwardedFrames("127.0.0.1:0", (64, 48), latency=0.03, clock="arrival")
     try:
         tx = forward.Forwarder(f"127.0.0.1:{rx.port}")
         ok, jpeg = cv2.imencode(".jpg", np.full((480, 640, 3), 90, np.uint8))
-        t0 = time.time()
-        assert ok and tx.send(5.0, 1, jpeg.tobytes())             # a clock that is decades off
-        while rx.received < 1 and time.time() - t0 < 2:
-            time.sleep(0.005)
-        t_cap, fid, _ = rx.take()
-        assert fid == 1 and -0.05 < t_cap - (t0 - 0.03) < 0.5
+        off, got = -12345.678, []                                     # the other clock
+        for i, late in enumerate((0.0, 0.0, 0.08)):
+            now = time.time()
+            assert ok and tx.send(now + off - late, i, jpeg.tobytes())
+            while rx.received <= i and time.time() - now < 2:
+                time.sleep(0.002)
+            got.append(rx.take()[0] - now)
+        assert abs(got[1] + 0.03) < 0.03 and abs(got[2] + 0.11) < 0.03
     finally:
         rx.close()
 
