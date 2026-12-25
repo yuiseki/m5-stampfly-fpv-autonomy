@@ -3,6 +3,7 @@
 #include "esp_log.h"
 #include "esp_wifi.h"
 #include "esp_event.h"
+#include "esp_timer.h"
 #include "esp_netif.h"
 #include "nvs_flash.h"
 #include "lwip/inet.h"
@@ -46,7 +47,9 @@ static const net_t s_nets[] = {
 };
 #define N_NETS ((int)(sizeof(s_nets) / sizeof(s_nets[0])))
 static int s_net;               // the one being tried or in use
-static bool s_was_up;           // it has given an address since the last disconnect
+static bool s_up;               // s_net has given an address and not been lost since
+static int64_t s_keep_until_us; // after losing a network that worked: keep trying it until then
+#define KEEP_AFTER_LOSS_US 60000000
 static volatile uint32_t s_ap_ip;
 
 uint32_t stream_dst_ip(void)
@@ -75,15 +78,15 @@ static void on_wifi(void *arg, esp_event_base_t base, int32_t id, void *data)
         ESP_LOGW(TAG, "wifi disconnected reason=%d, reconnecting", d->reason);
         xEventGroupClearBits(s_ev, EV_GOT_IP);
         s_ap_ip = 0;
-        // after losing a working link start from the preferred network, after a failed try go to the next
-        use_net(s_was_up ? 0 : (s_net + 1) % N_NETS);
-        s_was_up = false;
+        if (s_up) s_keep_until_us = esp_timer_get_time() + KEEP_AFTER_LOSS_US;
+        s_up = false;
+        if (esp_timer_get_time() >= s_keep_until_us) use_net((s_net + 1) % N_NETS);
         esp_wifi_connect();
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         ip_event_got_ip_t *e = data;
         ESP_LOGI(TAG, "XCAM_IP " IPSTR " on %s", IP2STR(&e->ip_info.ip), s_nets[s_net].ssid);
         s_ap_ip = s_nets[s_net].own_ap ? e->ip_info.gw.addr : 0;
-        s_was_up = true;
+        s_up = true;
         g_renew_sock = true;
         xEventGroupSetBits(s_ev, EV_GOT_IP);
     }

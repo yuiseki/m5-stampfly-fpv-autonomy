@@ -8,7 +8,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 HOST=${1:?usage: scripts/send_builds.sh <ssh host> [xiao | bridge | vehicle ...]}; shift
 REAL="$(realpath "$ROOT")"
-DEST=${REMOTE_REPO:-${REAL#"$HOME"/}}
+DEST=${REMOTE_REPO:-${REAL#"$HOME"/}}; DEST=${DEST#/}
 [ $# -gt 0 ] || set -- xiao bridge vehicle
 files=(local.env)
 for t in "$@"; do
