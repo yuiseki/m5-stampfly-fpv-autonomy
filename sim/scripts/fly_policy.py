@@ -217,7 +217,7 @@ def fly(a, link, pilot, frames, log, interrupts, tracker=None):
         if t.tof_bottom_mm > a.max_alt * 1000:
             return f"too high: tof {t.tof_bottom_mm} mm"
         est = tracker.state() if tracker else None
-        over_table = est is not None and abs(est.p[0]) < 0.35          # the ToF measures the table under the gate
+        over_table = est is not None and tracker.filter.over_stand(est.p[0], 0.08)          # the ToF measures the table under the gate
         if 0 < t.tof_bottom_mm < a.min_alt * 1000 and not over_table:
             return f"too low: tof {t.tof_bottom_mm} mm"
         if 0 < t.battery_mv < a.min_bat * 1000:

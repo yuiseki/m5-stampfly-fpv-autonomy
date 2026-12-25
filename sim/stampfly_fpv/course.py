@@ -24,6 +24,10 @@ class Course:
     # None (a Course built without them) is the same as K = 0.
     clutter: Optional[jnp.ndarray] = None
     clutter_rgb: Optional[jnp.ndarray] = None
+    # the stand of every gate when course.table has a shape: [round (1 or 0), front, back, side, height,
+    # open side] (see stand_dims);
+    # None: the stand is the one in the fixed boxes of gate_boxes
+    stand: Optional[jnp.ndarray] = None
 
 
 def gate_rot(yaw):
@@ -42,6 +46,9 @@ def gate_boxes(cfg_course):
       gate_stand "table": the frame stands on a side table (cfg_course["table"]: square top of side `top`, height
           `height` to the top surface, `thickness`, and two square legs of side `leg` at the corners of one side,
           v < 0, as on a C-shaped sofa table), shape (7, 2, 3): top, then the two legs.
+          With a `shape` ("round" or "square") in cfg_course["table"] instead of `top`: stand_dims, on four legs,
+          shape (9, 2, 3). These boxes are then those of the nominal stand; stand_boxes puts in an episode's own. The
+          top of a round one is the box around it: Env._collides and render.render_rays round it.
     The ends that reach the floor are set per gate from its height in boxes_for."""
     h = cfg_course["gate_inner"] / 2
     b = cfg_course["gate_border"]
@@ -58,6 +65,9 @@ def gate_boxes(cfg_course):
         return jnp.array(bars + [[[-d, -0.015, o], [d, 0.015, FLOOR]]])
     if stand == "table":
         t = cfg_course["table"]
+        if "shape" in t:
+            fixed = jnp.concatenate([jnp.array(bars), jnp.zeros((5, 2, 3))])
+            return stand_boxes(fixed, stand_dims(cfg_course), o, t["thickness"], t["leg"])
         s, th, lg = t["top"] / 2, t["thickness"], t["leg"]
         return jnp.array(bars + [
             [[-s, -s, o], [s, s, o + th]],                       # the top, its upper surface under the frame
@@ -65,6 +75,58 @@ def gate_boxes(cfg_course):
             [[s - lg, -s, o + th], [s, -s + lg, FLOOR]],
         ])
     raise ValueError(f"unknown gate_stand {stand!r}")
+
+
+OPEN_SIDES = ("none", "front", "back", "left", "right")
+
+
+def stand_dims(cc):
+    """course.table with a shape -> [round, front, back, side, height, open side] [m]: from the gate's plane to the edge
+    in front of it and behind it, and from its middle to the sides; open side: index in OPEN_SIDES of the side without
+    legs. None without a shape."""
+    t = cc.get("table") or {}
+    if cc.get("gate_stand") != "table" or "shape" not in t:
+        return None
+    if t["shape"] not in ("round", "square"):
+        raise ValueError(f"unknown table shape {t['shape']!r}")
+    if t["shape"] == "round" and not t["front"] == t["back"] == t["side"]:
+        raise ValueError("a round table has front = back = side = its radius")
+    return jnp.array([float(t["shape"] == "round"), t["front"], t["back"], t["side"], t["height"],
+                      OPEN_SIDES.index(t.get("open_side", "none"))], jnp.float32)
+
+
+def stand_boxes(boxes, stand, below, thickness, leg):
+    """boxes (9, 2, 3) with the top and the four legs of `stand` (stand_dims), its surface at w = below."""
+    rnd, f, b, s = stand[0], stand[1], stand[2], stand[3]
+    top = jnp.array([[-f, -s, below], [b, s, below + thickness]])
+    # a round stool's legs stand inside its rim
+    k = jnp.where(rnd > 0.5, 0.7, 1.0)
+    legs = [jnp.array([[u0, v0, below + thickness], [u0 + leg, v0 + leg, FLOOR]])
+            for u0 in (-k * f, k * b - leg) for v0 in (-k * s, k * s - leg)]
+    legs = jnp.stack(legs)                               # front left, front right, back left, back right
+    gone = jnp.array([[0, 0, 0, 0], [1, 1, 0, 0], [0, 0, 1, 1], [1, 0, 1, 0], [0, 1, 0, 1]], bool)[stand[5].astype(jnp.int32)]
+    legs = jnp.where(gone[:, None, None], CLUTTER_OFF, legs)
+    return boxes.at[4:].set(jnp.concatenate([top[None], legs]))
+
+
+def sample_stand(key, sc):
+    """A stand from randomize.stand: a round stool with probability round_prob, otherwise a table."""
+    k = jax.random.split(key, 8)
+    u = lambda i, r: jax.random.uniform(k[i], (), minval=r[0], maxval=r[1])      # noqa: E731
+    rnd = jax.random.bernoulli(k[0], sc["round_prob"])
+    r = u(1, sc["radius"])
+    size = jnp.where(rnd, jnp.stack([r, r, r]), jnp.stack([u(2, sc["front"]), u(3, sc["back"]), u(4, sc["side"])]))
+    c = jax.random.bernoulli(k[6], sc["c_shaped_prob"]) & ~rnd
+    side = jnp.where(c, jax.random.randint(k[7], (), 1, len(OPEN_SIDES)), 0)
+    return jnp.concatenate([rnd[None].astype(jnp.float32), size, jnp.stack([u(5, sc["height"]), side.astype(jnp.float32)])])
+
+
+def episode_boxes(boxes, cc, stand):
+    """The gate-local boxes of an episode: gate_boxes(cc) with the episode's stand (Course.stand)."""
+    if stand is None:
+        return boxes
+    t = cc["table"]
+    return stand_boxes(boxes, stand, boxes[1, 1, 2], t["thickness"], t["leg"])
 
 
 def gate_centre_height(cc):
@@ -77,7 +139,7 @@ def gate_centre_height(cc):
 
 def box_kinds(n_boxes):
     """Surface of each box by index (the layouts of gate_boxes): 0 frame, 1 post or leg (metal), 2 table top."""
-    return {5: (0, 0, 0, 0, 1), 7: (0, 0, 0, 0, 2, 1, 1)}[n_boxes]
+    return {5: (0, 0, 0, 0, 1), 7: (0, 0, 0, 0, 2, 1, 1), 9: (0, 0, 0, 0, 2, 1, 1, 1, 1)}[n_boxes]
 
 
 def boxes_for(boxes, gate_z):
@@ -256,13 +318,17 @@ def sample(key, cc, randomize=False, rc=None):
     lim = room[:2] / 2 - margin
     xy = jnp.clip(xy - centre, -lim, lim)
     start_xy = jnp.clip(start_xy - centre, -lim, lim)
-    gz = -jnp.full((MAX_GATES,), gate_centre_height(cc)) + (u(k[6], -1.0, 1.0, (MAX_GATES,)) * cc.get("gate_height_jitter", 0.15) if randomize else 0.0)
+    stand = stand_dims(cc)
+    if stand is not None and randomize and rc.get("stand"):
+        stand = sample_stand(jax.random.fold_in(key, 556), rc["stand"])
+    centre_h = gate_centre_height(cc) if stand is None else stand[4] + cc["gate_inner"] / 2 + cc["gate_border"]
+    gz = -jnp.full((MAX_GATES,), centre_h) + (u(k[6], -1.0, 1.0, (MAX_GATES,)) * cc.get("gate_height_jitter", 0.15) if randomize else 0.0)
     pos = jnp.concatenate([xy, gz[:, None]], 1)
     sh = -u(k[7], cc["start_height"][0], cc["start_height"][1])
     syaw = jnp.arctan2(xy[0, 1] - start_xy[1], xy[0, 0] - start_xy[0]) + \
         u(jax.random.fold_in(key, 99), -1.0, 1.0) * jnp.radians(cc["start_yaw_deg"])
     clutter, clutter_rgb = sample_clutter(jax.random.fold_in(key, 555), cc, xy, yaws, n, start_xy)
-    return Course(pos, yaws, jnp.asarray(n), jnp.concatenate([start_xy, sh[None]]), syaw, clutter, clutter_rgb)
+    return Course(pos, yaws, jnp.asarray(n), jnp.concatenate([start_xy, sh[None]]), syaw, clutter, clutter_rgb, stand)
 
 
 def sample_circuit(key, cc, randomize=False, rc=None):

@@ -67,6 +67,22 @@ def _box_hits(o, d, bmin, bmax):
     return jnp.where(hit, tnear, jnp.inf), jnp.argmax(tn, -1)
 
 
+def _disc_hits(o, d, radius, w0, w1):
+    """An upright round top about the local w axis between w0 and w1 (N,): t (inf if no hit) and the axis (2 for its
+    flat faces, 0 for its rim)."""
+    a = jnp.maximum(d[:, 0] ** 2 + d[:, 1] ** 2, 1e-12)
+    b = o[:, 0] * d[:, 0] + o[:, 1] * d[:, 1]
+    disc = b * b - a * (o[:, 0] ** 2 + o[:, 1] ** 2 - radius ** 2)
+    root = jnp.sqrt(jnp.maximum(disc, 0.0))
+    r0, r1 = (-b - root) / a, (-b + root) / a
+    dw = jnp.where(jnp.abs(d[:, 2]) < 1e-9, 1e-9, d[:, 2])
+    ta, tb = (w0 - o[:, 2]) / dw, (w1 - o[:, 2]) / dw
+    f0, f1 = jnp.minimum(ta, tb), jnp.maximum(ta, tb)
+    near, far = jnp.maximum(r0, f0), jnp.minimum(r1, f1)
+    hit = (disc > 0) & (far >= jnp.maximum(near, 0.0)) & (near > 1e-4)
+    return jnp.where(hit, near, jnp.inf), jnp.where(f0 > r0, 2, 0)
+
+
 def _wall_panels(col, along, z, wall_id, dom):
     """Panels on the walls (Domain.panel_*): the last panel that contains the point wins. Windows get a light
     mullion down the middle, curtains vertical folds, posters / TVs a flat colour."""
@@ -166,11 +182,20 @@ def render_rays(xy, pos, quat, dom, crs, boxes, room, light=1.0, images=None, bg
         t_room = jnp.where(on, bt, t_room)
     # gates
     used = jnp.arange(crs.pos.shape[0]) < crs.num
+    stand = getattr(crs, "stand", None)
+    if stand is not None:
+        leg, thick = boxes[5, 1, 0] - boxes[5, 0, 0], boxes[4, 1, 2] - boxes[4, 0, 2]
+        boxes = C.stand_boxes(boxes, stand, boxes[4, 0, 2], thick, leg)
 
     def per_gate(gp, gy):
         Rg = C.gate_rot(gy)
         bx = C.boxes_for(boxes, gp[2])
-        t, axis = _box_hits(jnp.broadcast_to((o - gp) @ Rg, d.shape), d @ Rg, bx[:, 0], bx[:, 1])
+        ol, dl = jnp.broadcast_to((o - gp) @ Rg, d.shape), d @ Rg
+        t, axis = _box_hits(ol, dl, bx[:, 0], bx[:, 1])
+        if stand is not None:                                  # a round top instead of the box around it
+            tr, ar = _disc_hits(ol, dl, stand[1], bx[4, 0, 2], bx[4, 1, 2])
+            t = t.at[:, 4].set(jnp.where(stand[0] > 0.5, tr, t[:, 4]))
+            axis = axis.at[:, 4].set(jnp.where(stand[0] > 0.5, ar, axis[:, 4]))
         return t, axis
     tg, axg = jax.vmap(per_gate)(crs.pos, crs.yaw)           # (G, N, B)
     tg = jnp.where(used[:, None, None], tg, jnp.inf)

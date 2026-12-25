@@ -92,6 +92,22 @@ def posts_past_the_bars(boxes, e):
     return boxes.at[2:4, 0, 2].set(-o - e).at[2:4, 1, 2].set(o + e)
 
 
+def above_the_stand(p, stand, below):
+    """A camera over the stand's top is above it, not in it or under it."""
+    over = (p[0] > -stand[1] - 0.05) & (jnp.abs(p[1]) < stand[3] + 0.05)
+    return p.at[2].set(jnp.where(over, jnp.minimum(p[2], below - 0.04), p[2]))
+
+
+def hidden_by_the_stand(p, P, stand, below, thickness):
+    """Which of the corners P (8, 3) the stand's top hides from a camera at p (gate frame)."""
+    to = P.at[:, 2].add(-0.003) - p                      # the lowest corners rest on the top itself
+    o = jnp.broadcast_to(p, to.shape)
+    f, b, s = stand[1:4]
+    tb, _ = Rn._box_hits(o, to, jnp.array([[-f, -s, below]]), jnp.array([[b, s, below + thickness]]))
+    td, _ = Rn._disc_hits(o, to, f, below, below + thickness)
+    return jnp.where(stand[0] > 0.5, td, tb[:, 0]) < 0.99
+
+
 def make_sampler(env, cam, photos=None, photo_prob=0.0):
     """photos (N, h, w, 3) uint8, larger than 240 x 320: sharp pictures without a gate. In photo_prob of the images
     the rendered gate and its table are drawn over a random cut of one. A background that is always softer than the
@@ -111,6 +127,9 @@ def make_sampler(env, cam, photos=None, photo_prob=0.0):
         kd, kc, kp, kl, kg, kf, kn, ke, kb, ku = jax.random.split(key, 10)
         dom, crs = env.sample_domain(kd), C.sample(kc, env.cc, True, env.rc)
         p, R = sample_pose(kp, -crs.pos[0, 2])
+        below = env.boxes[1, 1, 2]                                                          # the frame's lower edge
+        if crs.stand is not None:
+            p = above_the_stand(p, crs.stand, below)
         # the gate against the light: its brightness is drawn apart from the room's
         lum = jnp.exp(jax.random.uniform(kl, (2,), minval=-1.9, maxval=0.4))
         dom = dom.replace(gate_rgb=dom.gate_rgb * lum[0], table_rgb=dom.table_rgb * lum[1], cam_pos=dom.vp.com,
@@ -134,6 +153,9 @@ def make_sampler(env, cam, photos=None, photo_prob=0.0):
             over = small(col * mask[:, None]) + (1 - small(mask))[..., None] * jnp.clip(cut(kb), 0, 1)
             img = jnp.where(jax.random.bernoulli(ku, photo_prob), over, img)
         uv, _ = GC.project(P, p, R, cam, fov_scale=fov)
+        if crs.stand is not None:
+            hid = hidden_by_the_stand(p, P, crs.stand, below, env.cc["table"]["thickness"])
+            uv = jnp.where(hid[:, None], -1e4, uv)
         return photometric(kn, img), jnp.where(gate, uv, -1e4)
     return one
 

@@ -1,0 +1,33 @@
+# The measured cardboard gate on a round stool or a small side table. For flying at another place, before its
+# stand is known. Every randomised episode draws another stand (randomize.stand); the sizes under course.table are the
+# nominal ones. To fly, copy this file, enter the measured sizes and remove nothing else.
+#   front, back   from the gate's plane to the table's edge on the side the vehicle comes from, and behind the gate
+#   side          from the gate's middle to the table's left and right edge
+#   round         shape: round, and front = back = side = the stool's radius
+#   open_side     a C-shaped table has no legs on this side: front, back, left or right (none: four legs)
+# Big tables are left out: position hold takes over 0.3 m behind the gate, and there the downward sensors should see the
+# floor again. So are high ones: from the height the vehicle holds after take-off (about 0.5 m) the upper corners of a
+# gate on a stand of more than about 0.6 m would be out of the camera's view.
+base: cardboard_table_short_measured.yaml
+course:
+  room: [3.6, 3.0, 2.4]
+  start_distance: [0.8, 1.4]    # well in front of the deepest table
+  table:
+    shape: round                # round or square (rectangular)
+    front: 0.16
+    back: 0.16
+    side: 0.16
+    height: 0.45
+    thickness: 0.03
+    leg: 0.03
+
+randomize:
+  stand:
+    round_prob: 0.5
+    radius: [0.14, 0.20]        # [m] round stools
+    front: [0.10, 0.25]         # [m] tables: about 0.3 m square, the gate not always in the middle
+    back: [0.10, 0.25]
+    side: [0.14, 0.24]
+    c_shaped_prob: 0.7          # tables on two legs at one side, any side (sofa tables); otherwise four legs
+    height: [0.40, 0.60]        # [m] both
+    palette_prob: 0.7           # the top's colour from the furniture palette, otherwise table_rgb

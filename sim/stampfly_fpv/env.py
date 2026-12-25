@@ -289,7 +289,13 @@ class Env:
         wbk, bgk = next(k), next(k)
         pb = r.get("background_prob", None)     # chance that an episode has the baked background (else the plain room)
         use_bg = nd.use_bg if pb is None else jax.random.bernoulli(bgk, pb).astype(jnp.float32)
-        return dict(gate_rgb=nd.gate_rgb * g((3,)), post_rgb=nd.post_rgb * g((3,)), table_rgb=nd.table_rgb * g((3,)),
+        top = nd.table_rgb
+        pp = (r.get("stand") or {}).get("palette_prob", 0.0)       # any furniture's colour for the stand's top
+        if pp > 0:
+            kp = jax.random.split(jax.random.fold_in(key, 557), 2)
+            pal = jnp.asarray(C.CLUTTER_PALETTE)
+            top = jnp.where(jax.random.bernoulli(kp[0], pp), pal[jax.random.randint(kp[1], (), 0, pal.shape[0])], top)
+        return dict(gate_rgb=nd.gate_rgb * g((3,)), post_rgb=nd.post_rgb * g((3,)), table_rgb=top * g((3,)),
                     floor_rgb=nd.floor_rgb * g((1, 3)) * (1 + 0.3 * (g((2, 1)) - 1)), wall_rgb=nd.wall_rgb * g((4, 3)),
                     ceil_rgb=nd.ceil_rgb * g((3,)), floor_planks=planks,
                     wb=jax.random.uniform(wbk, (3,), minval=1 - w, maxval=1 + w), use_bg=use_bg,
@@ -472,8 +478,12 @@ class Env:
 
         def gate_hit(gp, gy):
             pl = C.gate_rot(gy).T @ (pos - gp)
-            bx = C.boxes_for(self.boxes, gp[2])
+            bx = C.boxes_for(C.episode_boxes(self.boxes, self.cc, crs.stand), gp[2])
             q = jnp.clip(pl, bx[:, 0], bx[:, 1])
+            if crs.stand is not None:                         # the nearest point of a round top
+                rho = jnp.linalg.norm(pl[:2])
+                disc = jnp.concatenate([pl[:2] * jnp.minimum(1.0, crs.stand[1] / jnp.maximum(rho, 1e-6)), q[4, 2:]])
+                q = q.at[4].set(jnp.where(crs.stand[0] > 0.5, disc, q[4]))
             return jnp.any(jnp.linalg.norm(pl - q, axis=1) < r)
         used = jnp.arange(crs.pos.shape[0]) < crs.num
         hits = jax.vmap(gate_hit)(crs.pos, crs.yaw) & used

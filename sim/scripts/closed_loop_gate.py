@@ -10,6 +10,7 @@ camera mounting and light.
          --episodes 30 --override setup=cardboard_table_short_measured
 """
 import argparse
+import copy
 import csv
 import json
 import sys
@@ -68,7 +69,12 @@ def main():
         dom, crs = s.domain, s.course
         Rg, gp = np.asarray(C.gate_rot(crs.yaw[0])), np.asarray(crs.pos[0])
         now, fr = [0.0], Frames()
-        tr = GateTracker(cfg, find, fr, clock=lambda: now[0])
+        mine = cfg
+        if crs.stand is not None:             # the flight tool is told the measured sizes of the stand
+            rnd, front, back, side, height = (float(x) for x in crs.stand[:5])
+            mine = copy.deepcopy(cfg)
+            mine["course"]["table"].update(shape="round" if rnd > 0.5 else "square", front=front, back=back, side=side, height=height)
+        tr = GateTracker(mine, find, fr, clock=lambda: now[0])
         pilot = StatePilot(a.policy, tr.filter.hgate, int(cfg["action"]["history"]))
         scale, yaw0 = rng.uniform(0.6, 1.1), float(crs.start_yaw) + rng.normal(0, 0.05)
         lat, seen_h = float(dom.cam_latency), [None]
@@ -85,7 +91,12 @@ def main():
             v = np.asarray(s.body.vel)
             vt = np.array([(c_ * v[0] + s_ * v[1]) * scale, (-s_ * v[0] + c_ * v[1]) * scale, v[2]]) + rng.normal(0, 0.03, 3)
             r = Rg.T @ (p - gp)
-            under = table["height"] if table and np.abs(r[:2]).max() < table["top"] / 2 else 0.0
+            under = 0.0
+            if crs.stand is not None:
+                on = np.hypot(r[0], r[1]) < front if rnd > 0.5 else -front < r[0] < back and abs(r[1]) < side
+                under = height if on else 0.0
+            elif table and np.abs(r[:2]).max() < table["top"] / 2:
+                under = table["height"]
             h = -p[2] - under
             seen_h[0] = h if seen_h[0] is None else seen_h[0] + 0.1 * (h - seen_h[0])       # its estimator follows in 0.2 s
             m = SimpleNamespace(state_name="FLYING", stick_inhibit=False, vel=vt, pos=[0, 0, -seen_h[0]], tof_bottom_mm=1000 * h,
@@ -135,7 +146,7 @@ def main():
         passed = int(s.gate) > 0
         ok = passed and int(s.outcome) in (0, 1) and rel[0] > 0.12
         E = np.array([[r[1] - r[4], r[2] - r[5], r[3] - r[6]] for r in rows if r[1] > -0.3 and np.isfinite(r[4])]).reshape(-1, 3)
-        results.append(dict(ok=bool(ok), passed=passed, why=why, found_s=round(found, 2), flight_s=round(now[0] - found, 2),
+        results.append(dict(stand=None if crs.stand is None else [round(float(x), 2) for x in crs.stand], ok=bool(ok), passed=passed, why=why, found_s=round(found, 2), flight_s=round(now[0] - found, 2),
                             miss_cm=None if not passed else round(100 * float(s.gate_err[0]), 1),
                             err_cm=None if not len(E) else round(100 * float(np.sqrt((E ** 2).sum(1)).max()), 1),
                             hover_duty=round(float(V.hover_duty(dom.vp, V.hover_voltage(dom.vp))), 2)))

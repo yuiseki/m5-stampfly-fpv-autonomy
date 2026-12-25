@@ -65,7 +65,7 @@ def state(u, v=0.0, w=0.0, age=0.02, sd=0.02):
 class Tracker:
     """Flies through the gate at 1.5 m/s of test time as soon as it is asked."""
     half, n = 0.205, 0
-    filter = SimpleNamespace(used=8)
+    filter = SimpleNamespace(used=8, over_stand=lambda u, more=0.0: abs(u) < 0.27 + more)
 
     def __init__(self, s=None):
         self.s, self.t0 = s, None
