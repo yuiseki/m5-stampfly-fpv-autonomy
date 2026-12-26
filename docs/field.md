@@ -6,7 +6,7 @@ XIAO 専用のアクセスポイントを Raspberry Pi で出し、映像を受�
 XIAO --(2.4 GHz)--> Raspberry Pi --(LAN か 5 GHz)--> ノート PC --(USB)--> 中継機 --(ESP-NOW)--> StampFly
 ```
 
-作者の構成は Raspberry Pi 5 (内蔵 Wi-Fi で家のネット、USB の Wi-Fi ドングルでアクセスポイント)、MacBook (Apple M4 Max)、中継機の M5Stamp-S3Bat です。2026-12-25 に、機体を床に置いたままで通しました。この構成ではまだ飛ばしていません。
+作者の構成は Raspberry Pi 5 (内蔵 Wi-Fi で家のネット、USB の Wi-Fi ドングルでアクセスポイント)、MacBook (Apple M4 Max)、中継機の M5Stamp-S3Bat です。2026-12-25 に機体を床に置いたままで通し、2026-12-26 に出先でこの構成で飛びました ([結果](sim/gate-state.md))。出先では家の Wi-Fi の遅れが大きかったので (平均 334 ms)、Raspberry Pi とノート PC を LAN ケーブルでつなぎました (0.6 ms)。
 
 ## 準備
 
@@ -39,6 +39,22 @@ XIAO --(2.4 GHz)--> Raspberry Pi --(LAN か 5 GHz)--> ノート PC --(USB)--> �
 
 一度つながったアクセスポイントが消えると、XIAO は 60 秒間は同じものを呼び続け、その後で他のネットワークも試します。
 
+## XIAO の送信出力を下げる
+
+XIAO は StampFly のすぐ隣で映像を送り続けるので、出力が強いと StampFly の ESP-NOW を妨げます。作者の機体では、出力だけを交互に変えて 2 回ずつ測りました (2026-12-26、機体は床の上)。
+
+| XIAO の出力 | 機体からのテレメトリ | 最長の間隔 | 映像 |
+|---|---|---|---|
+| 20 dBm (既定) | 毎秒 31、32 回 | 203、149 ms | 41 fps |
+| 8 dBm | 毎秒 50、50 回 | 94、71 ms | 41 fps |
+
+```sh
+.venv/bin/python host/tools/xc.py <XIAO のアドレス> set txpwr=8
+.venv/bin/python host/tools/xc.py <XIAO のアドレス> save        # 電源を切っても残す
+```
+
+アクセスポイントのチャンネルも場所によって差が出ます。出先の部屋では、6 では床の上の機体から映像がほとんど届かず、5 では 41 fps で届きました。理由は分かっていません。変えるときは `nmcli con mod stampfly-ap 802-11-wireless.channel 5` です。
+
 ## 出先で書き込む
 
 ビルドには ESP-IDF が要りますが、書き込みは esptool だけでできます。ビルドしたものを送り、出先の Raspberry Pi に XIAO、StampFly、中継機のどれかを USB でつないで書き込みます。書き込み先は MAC で決まるので、違う機器には書き込みません。
@@ -48,4 +64,4 @@ scripts/build.sh xiao && scripts/send_builds.sh <ssh のホスト名> xiao      
 ESPTOOL=<esptool の場所> scripts/flash.sh xiao                                # Raspberry Pi で (vehicle、bridge も同じ)
 ```
 
-作者は XIAO をこの方法で書き込みました。StampFly と中継機は、Raspberry Pi からはまだ書き込んでいません。
+作者は XIAO と StampFly をこの方法で書き込みました。中継機は MacBook に挿したまま、`PORT=/dev/cu.usbmodem… scripts/flash.sh bridge` で書き込みました。
