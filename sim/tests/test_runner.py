@@ -413,3 +413,12 @@ def test_the_log_keeps_what_the_vehicle_felt(tmp_path):
     log.close()
     r = next(iter(__import__("csv").DictReader(open(tmp_path / "f.csv"))))
     assert (r["m1"], r["m4"], r["gz"], r["flow_squal"], r["ax_avg"]) == ("870", "769", "0.3", "105", "")
+
+
+def test_a_battery_that_sags_too_far_is_not_flown_through_the_gate(tmp_path, capsys):
+    link, log = FlightLink(battery_mv=4200), fly_policy.Log(tmp_path / "v.csv")
+    up = link.takeoff
+    link.takeoff = lambda: (setattr(link.telem, "battery_mv", 3680), up())[1]
+    assert fly_policy.fly(fast_args(tmp_path), link, FakePilot(), LiveFrames(), log, [0]) == 0
+    log.close()
+    assert link.calls == ["takeoff", "land"] and link.sticks == [] and "weak battery: 3.68 V" in capsys.readouterr().out
