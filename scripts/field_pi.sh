@@ -18,10 +18,15 @@
 # vehicle again.
 # While it is up the Pi's Bluetooth is off: the Pi 5's Wi-Fi and Bluetooth share a chip and an antenna, and on the
 # author's Pi the way to the router took over 30 ms in 3 % of the packets with it on and in 0.3 % with it off.
+# FIELD_PAUSE in local.env: system units to stop while it is up, e.g. one that scans the Wi-Fi or needs the Bluetooth.
 set -euo pipefail
 PATH=$PATH:/usr/sbin:/sbin        # rfkill, iw
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck disable=SC1091
+[ ! -f "$ROOT/local.env" ] || source "$ROOT/local.env"
 PROFILE=${AP_PROFILE:-stampfly-ap}
+read -ra PAUSE <<< "${FIELD_PAUSE:-}"
+PAUSED=${XDG_RUNTIME_DIR:-/tmp}/stampfly-field-paused
 OUT=${FIELD_OUT:-$HOME/stampfly_recordings}
 UNIT=stampfly-field-rec
 DASH=stampfly-dashboard
@@ -42,6 +47,9 @@ case "${1:-}" in
     TO=${2:?usage: scripts/field_pi.sh up <policy computer address>}
     [ "$(nmcli -g GENERAL.STATE con show "$PROFILE" 2>/dev/null)" = activated ] || sudo nmcli con up "$PROFILE" >/dev/null
     if rfkill list bluetooth 2>/dev/null | grep -q "Soft blocked: no"; then sudo rfkill block bluetooth; touch "$BTMARK"; fi
+    for u in "${PAUSE[@]}"; do
+      if systemctl is-active -q "$u"; then sudo systemctl stop "$u"; echo "$u" >> "$PAUSED"; fi
+    done
     echo "access point up on $(dev) ($(ap_ip)); waiting up to 90 s for the XIAO"
     IP=""
     for _ in $(seq 25); do IP=$(xiao_ip) && break; sleep 3; done
@@ -59,6 +67,7 @@ case "${1:-}" in
     systemctl --user stop "$UNIT" 2>/dev/null || true
     sudo nmcli con down "$PROFILE" >/dev/null 2>&1 || true
     if [ -e "$BTMARK" ]; then sudo rfkill unblock bluetooth; rm -f "$BTMARK"; fi
+    if [ -e "$PAUSED" ]; then while read -r u; do sudo systemctl start "$u"; done < "$PAUSED"; rm -f "$PAUSED"; fi
     echo "access point down" ;;
   clients) clients ;;
   dashboard)
