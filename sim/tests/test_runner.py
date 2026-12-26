@@ -403,3 +403,13 @@ def test_it_climbs_to_the_asked_height_before_the_policy(tmp_path):
     assert fly_policy.fly(fast_args(tmp_path, "--hold-height", "0.73"), link, FakePilot(), LiveFrames(), log, [0]) == 0
     log.close()
     assert link.calls == ["takeoff", "climb", "hover", "hover", "land"]
+
+
+def test_the_log_keeps_what_the_vehicle_felt(tmp_path):
+    t = FlightLink().telem
+    t.motor, t.gyro, t.flow_squal = (870, 758, 836, 769), [0.1, -0.2, 0.3], 105
+    log = fly_policy.Log(tmp_path / "f.csv")
+    log.row("hold", t)
+    log.close()
+    r = next(iter(__import__("csv").DictReader(open(tmp_path / "f.csv"))))
+    assert (r["m1"], r["m4"], r["gz"], r["flow_squal"], r["ax_avg"]) == ("870", "769", "0.3", "105", "")

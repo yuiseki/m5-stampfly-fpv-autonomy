@@ -94,10 +94,15 @@ def parse_args(argv=None):
     return ap.parse_args(argv)
 
 
+# what the vehicle did and felt, to explain a fall afterwards (telemetry frame -> names of its values)
+FELT = {"motor": ("m1", "m2", "m3", "m4"), "gyro": ("gx", "gy", "gz"), "accel_xy_avg": ("ax_avg", "ay_avg"), "accel_z_avg": ("az_avg",),
+        "flow_dx": ("flow_dx",), "flow_dy": ("flow_dy",), "flow_squal": ("flow_squal",), "rssi": ("rssi",)}
+
+
 class Log:
     def __init__(self, path):
         self.f = open(path, "w", newline="")
-        self.w = csv.DictWriter(self.f, fieldnames=FIELDS, restval="")
+        self.w = csv.DictWriter(self.f, fieldnames=list(FIELDS) + [n for names in FELT.values() for n in names], restval="")
         self.w.writeheader()
         self.t0 = time.monotonic()
 
@@ -108,6 +113,10 @@ class Log:
                      battery_mv=t.battery_mv, thrust_n=f"{t.thrust_n:.4f}",
                      **{k: f"{v:.4f}" for k, v in zip(("x", "y", "z", "vx", "vy", "vz", "roll", "pitch", "yaw"),
                                                       list(t.pos) + list(t.vel) + list(t.att))})
+            for k, names in FELT.items():
+                v = getattr(t, k, None)
+                if v is not None:
+                    r.update({n: f"{x:.4g}" for n, x in zip(names, v if isinstance(v, (list, tuple)) else [v])})
         if sticks is not None:
             r.update({k: f"{v:.4f}" for k, v in zip(("stick_thr", "stick_roll", "stick_pitch", "stick_yaw"), sticks)})
         if info:
