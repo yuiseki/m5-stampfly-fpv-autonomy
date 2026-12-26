@@ -69,3 +69,9 @@ def test_the_horizon_tilts_and_moves_like_the_view(model):
 
 def test_battery_colours_follow_the_flight_limits():
     assert [D.battery_color(v) for v in (3.3, 3.6, 3.9)] == [D.BAD, D.WARN, D.GOOD]
+
+
+def test_usb_power_is_not_shown_as_an_empty_battery(model):
+    model.on_telem(telem(battery_mv=1680))
+    im = D.draw(model.snapshot(), None)
+    assert not (im[70:120, D.VW:] == D.BAD).all(2).any()

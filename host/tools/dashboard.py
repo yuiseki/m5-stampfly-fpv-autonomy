@@ -42,6 +42,7 @@ TEXT, DIM = (235, 235, 230), (150, 145, 138)
 GOOD, WARN, BAD = (120, 210, 90), (60, 190, 250), (70, 70, 245)
 CYAN, ORANGE = (230, 200, 70), (60, 150, 250)
 LOW_V, WEAK_V = 3.4, 3.75                          # [V] land now; too weak to fly on (docs/sim/gate-state.md)
+NO_BATTERY_V = 2.5                                  # the reading on USB power alone is 1.68 V
 STALE = 1.0                                        # [s] without news: show it as gone
 
 
@@ -122,7 +123,8 @@ def draw_side(im, s):
         text(im, t.mode_name.replace("_", " "), x0, 58, 0.45, DIM)
         v = t.battery_mv / 1000.0
         text(im, "BATTERY", x0, 92, 0.42, DIM)
-        text(im, f"{v:.2f} V", x1, 96, 0.75, battery_color(v), 2, right=True)
+        on_usb = v < NO_BATTERY_V
+        text(im, "USB" if on_usb else f"{v:.2f} V", x1, 96, 0.75, DIM if on_usb else battery_color(v), 2, right=True)
         cv2.rectangle(im, (x0, 104), (x1, 114), GRID, 1)
         cv2.rectangle(im, (x0 + 1, 105), (x0 + 1 + int((x1 - x0 - 2) * max(0.0, min(1.0, (v - 3.3) / 0.95))), 113), battery_color(v), -1)
         text(im, "HEIGHT", x0, 146, 0.42, DIM)
