@@ -52,6 +52,10 @@ def main():
     ap.add_argument("--every", type=int, default=1, help="look at every n-th frame only (a slow computer)")
     ap.add_argument("--extra-latency", type=float, default=0.0, help="[s] more from frame to position (a slow computer)")
     ap.add_argument("--nominal", action="store_true")
+    ap.add_argument("--floor-step", type=float, nargs=2, metavar=("LOW", "HIGH"),
+                    help="[m] something flat of this height lies on the floor somewhere on the way (a treadmill, a mattress), "
+                         "0.7 m by 1.4 m: the downward sensor measures its top. Its place and height differ per episode")
+    ap.add_argument("--floor-step-ahead", action="store_true", help="with --floor-step: always across the way in front of the gate")
     ap.add_argument("--out", help="directory for one .csv per episode and summary.json")
     ap.add_argument("--frames-dir", help="write what the policy flies on here: every second camera image, the corners found marked")
     ap.add_argument("--override", action="append", default=[])
@@ -80,6 +84,13 @@ def main():
         pilot = StatePilot(a.policy, tr.filter.hgate, int(cfg["action"]["history"]))
         scale, yaw0 = rng.uniform(0.6, 1.1), float(crs.start_yaw) + rng.normal(0, 0.05)
         lat, seen_h = float(dom.cam_latency), [None]
+        step_rng = np.random.default_rng([a.seed, ep])       # apart from rng: the same flights with and without a step
+        lump = None
+        if a.floor_step:
+            size = np.array([0.7, 1.4])[:: 1 if step_rng.random() < 0.5 else -1] / 2
+            lump = step_rng.uniform([-0.9, -0.5], [0.7, 0.5]), size, step_rng.uniform(*a.floor_step)
+            if a.floor_step_ahead:
+                lump = np.array([-0.55, step_rng.uniform(-0.3, 0.3)]), np.array([0.2, 0.7]), lump[2]
         poses, k, phase, rows, why = [], 0, None, [], "not ready"
         sticks = np.array([float(dom.hover_thr), 0.0, 0.0, 0.0])
 
@@ -99,9 +110,14 @@ def main():
                 under = height if on else 0.0
             elif table and np.abs(r[:2]).max() < table["top"] / 2:
                 under = table["height"]
+            if lump and not under and (np.abs(r[:2] - lump[0]) < lump[1]).all():
+                under = lump[2]
             h = -p[2] - under
-            seen_h[0] = h if seen_h[0] is None else seen_h[0] + 0.1 * (h - seen_h[0])       # its estimator follows in 0.2 s
-            m = SimpleNamespace(state_name="FLYING", stick_inhibit=False, vel=vt, pos=[0, 0, -seen_h[0]], tof_bottom_mm=1000 * h,
+            was = seen_h[0]
+            seen_h[0] = h if was is None else was + 0.1 * (h - was)       # its estimator follows in 0.2 s
+            if lump and was is not None and abs(h - was) > 0.05:           # and takes the step for a climb or a descent of its own
+                vt[2] = -(seen_h[0] - was) / 0.02
+            m = SimpleNamespace(state_name="FLYING", stick_inhibit=False, vel=vt, pos=[0, 0, -seen_h[0]], tof_bottom_mm=1000 * h / (np.cos(e[0]) * np.cos(e[1])),
                                 att=[e[0] + float(dom.vp.att_bias[0]), e[1] + float(dom.vp.att_bias[1]), e[2] - yaw0],
                                 gyro=np.asarray(s.body.omega) + rng.normal(0, 0.02, 3))
             tr.telemetry(m)

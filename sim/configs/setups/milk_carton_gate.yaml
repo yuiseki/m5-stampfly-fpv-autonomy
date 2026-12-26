@@ -1,7 +1,19 @@
-# A gate of 1-litre milk cartons (7 cm square) on a round stool or a small side table: four bars of 48 cm, each end
-# against the side of the next bar. The sizes are the design's; enter the measured ones once it is built.
+# A gate of 1-litre milk cartons on a round stool. Eight cartons opened flat, not cut: each folded back into a 7 cm
+# square tube of 24 cm (the gable straightened), two of them joined bottom to bottom make a bar of 48 cm. Four bars,
+# each end against the side of the next one, leave an opening of 48 - 7 = 41 cm. The stool is measured; the gate's
+# sizes are the design's until it is built.
 base: gate_on_stand.yaml
 course:
   gate_inner: 0.41
   gate_border: 0.07
   gate_depth: 0.07
+  table:
+    shape: round
+    front: 0.16                 # the seat: 0.32 m across, 0.44 m high, 0.022 m thick
+    back: 0.16
+    side: 0.16
+    height: 0.44
+    thickness: 0.022
+    leg: 0.03
+randomize:
+  stand: null                   # this stool, not a random one

@@ -59,7 +59,8 @@ def main():
     f, rows, bad, n, used = GateFilter(cfg), [], 0, 0, []
     for w, kind, d in sorted(ev, key=lambda e: e[:2]):
         if kind == 0:
-            f.telemetry(w, num(d, "roll", "pitch", "yaw"), num(d, "vx", "vy", "vz"), -float(d["z"]))
+            f.telemetry(w, num(d, "roll", "pitch", "yaw"), num(d, "vx", "vy", "vz"), -float(d["z"]),
+                        tof=float(d["tof_mm"]) / 1000.0)
             continue
         mj.seek(int(d[0]))
         bgr = jpeg_strict.decode_bgr(mj.read(int(d[1])))
@@ -83,6 +84,7 @@ def main():
     A = np.array(rows)
     print(f"{n} frames, {bad} broken, running from {A[0, 0]:+.1f} s; corners used per frame: "
           + " ".join(f"{k}:{np.mean(np.array(used) == k):.0%}" for k in range(9)))
+    print(f"height of the floor under the vehicle at the end {f.floor:+.2f} m" + ("" if f.stepped < 0 else f", last step at {f.stepped - pol:+.1f} s"))
     print(f"camera mount pitch {A[-1, 8]:.1f} roll {A[-1, 9]:.1f} deg, flow scale {A[-1, 10]:.2f}")
     if truth:
         tw = np.array([q["wall"] for q in truth])

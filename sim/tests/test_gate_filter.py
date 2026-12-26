@@ -184,3 +184,32 @@ def test_one_image_read_the_wrong_way_does_not_restart_a_filter_its_corners_agre
     monkeypatch.setattr(GateFilter, "_alone", twin)
     fl.run(3.0)
     assert fl.f.ready and fl.f.restarts == 0
+
+
+@pytest.mark.parametrize("step", [0.10, 0.20])
+def test_something_flat_on_the_floor_is_not_a_change_of_height(step):
+    """Crossing a treadmill: the range to the floor jumps, and the vehicle's own height and climb rate follow it."""
+    fl = Flight(outliers=0.0)
+    plain, seen = fl.telemetry, []
+
+    def telemetry(t):
+        d = plain(t)
+        under = step if -0.80 < fl.truth(t)[0][0] < -0.45 else 0.0
+        d["tof"] = d["height"] - under
+        was = seen[-1] if seen else d["tof"]
+        seen.append(was + 0.1 * (d["tof"] - was))
+        if abs(d["tof"] - was) > 0.05:
+            d["vel"][2] = -(seen[-1] - was) / 0.02
+        d["height"] = seen[-1]
+        return d
+    fl.telemetry = telemetry
+    e = fl.run(6.9)
+    late = e[e[:, 0] > 4.5]
+    assert np.abs(late[:, 3]).max() < 0.05 and np.abs(late[:, 6]).max() < 0.20
+
+
+def test_climbing_is_not_a_step():
+    f = GateFilter(CFG)
+    for i in range(60):
+        f.telemetry(0.02 * i, [0.0, 0.0, 0.0], [0.0, 0.0, -0.5], 0.1 + 0.01 * i, tof=0.1 + 0.01 * i)
+    assert f.floor == 0.0 and f.tel[-1][3] == pytest.approx(0.69)

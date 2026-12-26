@@ -43,7 +43,8 @@ class GateTracker:
         height = -telem.pos[2] if flying else telem.tof_bottom_mm / 1000.0
         with self._lock:
             self.filter.use_velocity = flying
-            self.filter.telemetry(self.clock() if t is None else t, telem.att, telem.vel, height)
+            self.filter.telemetry(self.clock() if t is None else t, telem.att, telem.vel, height,
+                                  tof=telem.tof_bottom_mm / 1000.0)
 
     def look(self):
         """Take the newest frame, if there is a new one. True if there was."""
