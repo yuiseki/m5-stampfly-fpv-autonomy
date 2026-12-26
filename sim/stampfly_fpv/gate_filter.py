@@ -54,6 +54,7 @@ class State(NamedTuple):
 
 STEP = 0.07                  # [m] a range to the floor that changes by this much within STEP_WINDOW s: the floor changed
 STEP_WINDOW, STEP_OVER, CLIMB_WRONG = 0.10, 0.08, 0.6     # [s] ... the change takes, the vehicle's climb rate is wrong for
+SAME = 0.20                  # [m] near the gate's stand: a range that fits neither the floor nor its top this well is an edge
 MARGIN = 40.0                # [px] a corner expected farther than this outside the 640x480 picture is not looked for
 
 
@@ -67,8 +68,9 @@ class GateFilter:
             t["height"] + cc["gate_inner"] / 2 + cc["gate_border"] if cc.get("gate_stand") == "table" else cc["gate_height"])
         self.pixel_std, self.gate_sigma = pixel_std, gate_sigma
         # over a table that carries the gate the vehicle's downward sensor measures the table, and its height and
-        # climb rate go wrong with it: they are not used within this distance of the gate's plane [m]
-        self.stand = None
+        # climb rate go wrong with it: within this distance of the gate's plane [m] the climb rate is not used, and the
+        # range is either to the floor or to the table's top, whichever agrees with the height so far
+        self.stand, self.top = None, float(t.get("height", 0.0))
         if cc.get("gate_stand") == "table":
             self.stand = tuple(t[k] + 0.12 if "shape" in t else t["top"] / 2 + 0.12 for k in ("front", "back", "side"))
         self.use_velocity = True         # False while the vehicle does not estimate it (in the hand, on the floor)
@@ -106,7 +108,7 @@ class GateFilter:
         on the same clock as the frames. tof: the downward sensor's range [m]. With it the height is the range and what
         lies under the vehicle: a sudden change of the range is a step of the floor (a treadmill, a mattress), which the
         vehicle's own height and climb rate take for a movement."""
-        trust_h, trust_climb = True, True
+        trust_h, trust_climb, down = True, True, None
         if tof is not None:
             down = float(tof) * np.cos(att[0]) * np.cos(att[1])
             before = [q for q in self.ranges if t - STEP_WINDOW - 1e-6 <= q[0]]
@@ -117,6 +119,8 @@ class GateFilter:
             else:
                 if self.ranges and self.ranges[-1][0] < self.stepped:             # across it: the height has not jumped
                     self.floor = self.ranges[-1][2] - down
+                    if self.x is not None and self.over_stand(self.x[PU], 0.15, self.x[PV]):       # known heights here
+                        self.floor = min((0.0, self.top, self.floor), key=lambda f: abs(f - self.floor) + 0.1 * (f not in (0.0, self.top)))
                     before = []
                 if before and abs(down - before[0][1]) > STEP and self.x is not None:
                     self.stepped, trust_h = t, False
@@ -126,7 +130,8 @@ class GateFilter:
                     self.ranges.append((t, down, down + self.floor))
             height = down + self.floor
             trust_climb = t > self.stepped + CLIMB_WRONG
-        self.tel.append((t, np.asarray(att, float), np.asarray(vel, float), float(height), trust_h, trust_climb))
+        self.tel.append((t, np.asarray(att, float), np.asarray(vel, float), float(height), trust_h, trust_climb,
+                         down if tof is not None and tof > 0.0 else None))
 
     def frame(self, t, uv, use):
         """Corners of the image captured at t: pixels (8, 2) and which of them were detected."""
@@ -163,7 +168,7 @@ class GateFilter:
             if a[0] <= t:
                 f = (t - a[0]) / max(b[0] - a[0], 1e-9)
                 d = (b[1] - a[1] + np.pi) % (2 * np.pi) - np.pi
-                return t, a[1] + f * d, a[2] + f * (b[2] - a[2]), a[3] + f * (b[3] - a[3]), a[4] and b[4], a[5] and b[5]
+                return t, a[1] + f * d, a[2] + f * (b[2] - a[2]), a[3] + f * (b[3] - a[3]), a[4] and b[4], a[5] and b[5], b[6]
         return T[0]
 
     def _advance(self, x, C, t0, t1, correct):
@@ -172,7 +177,7 @@ class GateFilter:
         n = max(1, int(np.ceil((t1 - t0) / 0.02))) if t1 > t0 else 0
         for i in range(n):
             dt = (t1 - t0) / n
-            _, att, vel, h, trust_h, trust_climb = self._at(t0 + (i + 0.5) * dt)
+            _, att, vel, h, trust_h, trust_climb, down_range = self._at(t0 + (i + 0.5) * dt)
             R = body_rot(att[0], att[1], att[2] + x[PSI])
             down = max(R[2, 2], 0.3)
             a = -G / down * R[:2, 2]                                    # level flight: the thrust carries the weight
@@ -193,10 +198,15 @@ class GateFilter:
                 H[0, [VU, VV, PSI, K]] = x[K] * c, x[K] * s, x[K] * vt[1], vt[0]
                 H[1, [VU, VV, PSI, K]] = -x[K] * s, x[K] * c, -x[K] * vt[0], vt[1]
                 H[2, PW], H[3, VW] = -1.0, 1.0
+                near = self.over_stand(x[PU], v=x[PV])
+                if near and down_range is not None:
+                    own = self.hgate - x[PW]
+                    h = min((down_range, down_range + self.top), key=lambda z: abs(z - own))
+                    trust_h = trust_h and abs(h - own) < SAME                # trust_h: not on the edge itself
                 r = np.r_[vel[:2] - x[K] * vt, h - (self.hgate - x[PW]), vel[2] - x[VW]]
                 # rows come at 50 Hz and their errors last longer than one row, hence the wide noise
                 for j, sd in enumerate((0.15, 0.15, 0.08, 0.2)):
-                    if j != 2 and not self.use_velocity or j >= 2 and self.over_stand(x[PU], v=x[PV]):
+                    if j != 2 and not self.use_velocity or near and (j == 3 or j == 2 and down_range is None):
                         continue
                     if j == 2 and not trust_h or j == 3 and not trust_climb:
                         continue

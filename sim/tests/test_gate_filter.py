@@ -213,3 +213,30 @@ def test_climbing_is_not_a_step():
     for i in range(60):
         f.telemetry(0.02 * i, [0.0, 0.0, 0.0], [0.0, 0.0, -0.5], 0.1 + 0.01 * i, tof=0.1 + 0.01 * i)
     assert f.floor == 0.0 and f.tel[-1][3] == pytest.approx(0.69)
+
+
+@pytest.mark.parametrize("climb", [0.0, 0.20, -0.15])
+def test_the_height_stays_right_over_the_stool_without_corners(climb):
+    """The last 0.4 m in front of the gate and the way over its stool, as in the flights of 2026-12-26: no corners, a
+    climb that begins there, readings between the floor and the stool's top on its edge."""
+    cfg = config.load(overrides=["setup=milk_carton_gate"])
+    f = GateFilter(cfg)
+    top, rng = cfg["course"]["table"]["height"], np.random.default_rng(0)
+    height = lambda t: 0.67 + climb * max(t - 0.3, 0.0)                              # noqa: E731
+    f.x, f.t = np.zeros(10), 0.0
+    f.x[:6] = -0.38, 0.0, f.hgate - height(0.0), 0.5, 0.0, 0.10                      # sinking, it thinks
+    f.x[9] = 1.0
+    f.C = np.diag([.03, .03, .03, .15, .15, .12, .02, .02, .02, .1]) ** 2
+    own, worst = height(0.0), 0.0
+    for i in range(-20, 75):
+        t = 0.02 * i
+        u = -0.38 + 0.5 * max(t, 0.0)
+        under = top * np.clip((0.19 - abs(u)) / 0.04, 0.0, 1.0)                      # 4 cm of edge
+        tof = height(t) - under + rng.normal(0, 0.004)
+        was, own = own, own + 0.4 * (tof - own)
+        f.telemetry(t, [0.0, 0.0, 0.0], [0.5, 0.0, -(own - was) / 0.02], own, tof=tof)
+        if t > 0:
+            f.x, f.C = f._advance(f.x, f.C, f.t, t, correct=True)
+            f.t = t
+            worst = max(worst, abs(f.hgate - f.x[2] - height(t)))
+    assert f.x[0] > 0.28 and worst < 0.06
