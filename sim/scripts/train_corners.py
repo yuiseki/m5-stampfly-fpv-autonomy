@@ -108,10 +108,28 @@ def hidden_by_the_stand(p, P, stand, below, thickness):
     return jnp.where(stand[0] > 0.5, td, tb[:, 0]) < 0.99
 
 
-def make_sampler(env, cam, photos=None, photo_prob=0.0):
+def print_on_frame(key, col, pts, plain, half, outer, thick):
+    """A frame made of printed boxes (milk cartons, parcels) and tape instead of one plain material: pieces of a few
+    colours, fixed to the frame, with the shading of the plain one. col (N, 3): the picture of a frame of colour `plain`;
+    pts (N, 3): what each pixel sees, in the gate frame; half, outer, thick: half the opening, the frame and its depth."""
+    k = jax.random.split(key, 7)
+    e = 0.002
+    r = jnp.maximum(jnp.abs(pts[:, 1]), jnp.abs(pts[:, 2]))
+    on = (jnp.abs(pts[:, 0]) < thick + e) & (r > half - e) & (jnp.abs(pts[:, 1]) < outer + 0.04) & (jnp.abs(pts[:, 2]) < outer + e)
+    size = jax.random.uniform(k[0], (3,), minval=0.012, maxval=0.09)
+    cell = jnp.floor((pts + 10.0 + jax.random.uniform(k[1], (3,))) / size).astype(jnp.int32)
+    which = jax.random.choice(k[2], 4, (997,), p=jnp.array([0.55, 0.2, 0.15, 0.1]))
+    colours = jax.random.uniform(k[3], (4, 3), minval=0.02, maxval=0.95)
+    colours = colours.at[0].set(jnp.where(jax.random.bernoulli(k[4], 0.6), jax.random.uniform(k[5], (), minval=0.6, maxval=0.95), colours[0]))
+    c = colours[which[(cell @ jnp.array([73, 179, 283])) % 997]]
+    shade = col.sum(1) / jnp.maximum(plain.sum(), 1e-3)
+    return jnp.where(on[:, None], jnp.clip(c * shade[:, None], 0.0, 1.0), col)
+
+
+def make_sampler(env, cam, photos=None, photo_prob=0.0, print_prob=0.0):
     """photos (N, h, w, 3) uint8, larger than 240 x 320: sharp pictures without a gate. In photo_prob of the images
     the rendered gate and its table are drawn over a random cut of one. A background that is always softer than the
-    gate teaches the network to look for sharp edges, not for gates."""
+    gate teaches the network to look for sharp edges, not for gates. In print_prob of them the frame is printed."""
     xy = Rn.pixel_rays(cam, 640, 480)
     P = jnp.asarray(GC.corner_points(env.cc), jnp.float32)
 
@@ -144,6 +162,14 @@ def make_sampler(env, cam, photos=None, photo_prob=0.0):
         boxes = posts_past_the_bars(env.boxes, jax.random.uniform(ke, (), minval=0.0, maxval=0.035))
         pos = crs.pos[0] + Rg @ p
         col, depth = Rn.render_rays(xy, pos, q, dom, crs, boxes, env.room, images=env.wall_images, bg=env.background)
+        if print_prob > 0:
+            ray = jnp.concatenate([xy / fov, jnp.ones((xy.shape[0], 1))], 1)
+            pts = p + (ray / jnp.linalg.norm(ray, axis=1, keepdims=True)) @ R.T * depth[:, None]
+            half = env.cc["gate_inner"] / 2
+            lit = jnp.exp(jax.random.uniform(jax.random.fold_in(key, 77), (), minval=-1.9, maxval=0.4))
+            printed = print_on_frame(jax.random.fold_in(key, 78), col, pts, dom.gate_rgb / lit, half, half + env.cc["gate_border"],
+                                     env.cc["gate_depth"] / 2)
+            col = jnp.where(gate & jax.random.bernoulli(jax.random.fold_in(key, 79), print_prob), printed, col)
         small = lambda a: a.reshape((240, 2, 320, 2) + a.shape[1:]).mean((1, 3))          # noqa: E731
         img = small(col)
         if photos is not None:
@@ -182,13 +208,14 @@ def main():
     ap.add_argument("--init", help="start from this corners.pkl")
     ap.add_argument("--photos", help=".npz with rgb (N, h, w, 3) uint8, h > 240, w > 320: sharp photos without the gate")
     ap.add_argument("--photo-prob", type=float, default=0.7)
+    ap.add_argument("--print-prob", type=float, default=0.0, help="share of images with a frame of printed boxes (milk cartons)")
     ap.add_argument("--preview", help="write a sheet of training images with their labels here and stop")
     ap.add_argument("--override", action="append", default=[])
     a = ap.parse_args()
     cfg = config.load(overrides=a.override)
     env, cam = Env(cfg, randomize=True), cfg["camera"]
     photos = jnp.asarray(np.load(a.photos)["rgb"]) if a.photos else None
-    one = make_sampler(env, cam, photos, a.photo_prob)
+    one = make_sampler(env, cam, photos, a.photo_prob, a.print_prob)
     sample = jax.jit(jax.vmap(one))
     if a.preview:
         import cv2

@@ -105,3 +105,15 @@ def test_one_image_gives_the_same_as_in_a_batch():
     p = net.init(jax.random.PRNGKey(0), x)
     both, one = net.apply(p, x), net.apply(p, x[0])
     assert one.shape == (120, 160, 8) and np.allclose(both[0], one, atol=1e-3)
+
+
+def test_print_stays_on_the_frame():
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    from train_corners import print_on_frame
+    pts = jnp.array([[-0.035, 0.0, 0.24], [-0.035, 0.24, 0.1], [-0.035, 0.0, 0.0], [0.6, 0.0, 0.24], [-0.035, 0.0, 0.31], [-0.2, 0.24, 0.1]])
+    plain = jnp.array([0.5, 0.4, 0.3])
+    for i in range(5):
+        out = print_on_frame(jax.random.PRNGKey(i), jnp.tile(plain, (6, 1)), pts, plain, 0.205, 0.275, 0.035)
+        assert (np.abs(np.asarray(out - plain)).max(1) > 1e-6).tolist() == [True, True, False, False, False, False]
