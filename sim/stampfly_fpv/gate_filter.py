@@ -282,8 +282,8 @@ class GateFilter:
                     best = c
             if best is None:
                 return None
-            if best[1] < 6.0:
-                if best[0] or best[2][0] > -0.15:
+            if best[1] < 6.0 and not best[0]:               # an impossible angle that fits: one wrong corner can do that
+                if best[2][0] > -0.15:
                     return None
                 return best[2] - body_rot(att[0], att[1], best[3]) @ self.off, best[3] - att[2], best[4], best[5], len(idx)
             idx = np.delete(idx, np.argmax(best[6]))

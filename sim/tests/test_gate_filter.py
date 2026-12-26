@@ -240,3 +240,15 @@ def test_the_height_stays_right_over_the_stool_without_corners(climb):
             f.t = t
             worst = max(worst, abs(f.hgate - f.x[2] - height(t)))
     assert f.x[0] > 0.28 and worst < 0.06
+
+
+def test_one_wrong_corner_does_not_turn_the_view_into_an_impossible_one():
+    """Seen on the real gate: one outer corner found 20 px off made the pose from the side, with a camera mounted askew, fit all
+    eight best. The image was thrown away as impossible, every time, and the gate was never found."""
+    f = GateFilter(config.load(overrides=["setup=milk_carton_gate"]))
+    uv = np.array([[214, 187], [317, 180], [324, 280], [226, 288], [196, 171], [314, 162], [344, 294], [209, 307]], float)
+    for t in (0.0, 0.02):
+        f.telemetry(t, [0, 0, 0], [0, 0, 0], 0.7, tof=0.7)
+    p, yaw, pitch, roll, n = f._alone(0.02, uv, np.ones(8, bool))
+    assert n == 7 and np.allclose(p, [-1.57, 0.11, -0.15], atol=0.06)
+    assert abs(yaw) < np.radians(5) and abs(roll) < np.radians(6)
