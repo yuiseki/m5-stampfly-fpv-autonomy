@@ -8,6 +8,8 @@
 #   scripts/field_pi.sh status
 #   scripts/field_pi.sh down                               stop, access point off
 #   scripts/field_pi.sh clients                            what has joined the access point
+#   scripts/field_pi.sh dashboard [off]                    video and telemetry on this Pi's own screen (after up 127.0.0.1,
+#                                                          with the ESP-NOW bridge on this Pi's USB)
 #
 # On the policy computer: fly_policy.py --frames 0.0.0.0:5611 --frames-clock arrival ...
 # The access point is a NetworkManager profile, by default "stampfly-ap" (AP_PROFILE), with ipv4.method shared and the
@@ -22,6 +24,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PROFILE=${AP_PROFILE:-stampfly-ap}
 OUT=${FIELD_OUT:-$HOME/stampfly_recordings}
 UNIT=stampfly-field-rec
+DASH=stampfly-dashboard
 BTMARK=${XDG_RUNTIME_DIR:-/tmp}/stampfly-field-bluetooth-was-on
 PY="$ROOT/.venv/bin/python"
 dev() { nmcli -g connection.interface-name con show "$PROFILE"; }
@@ -58,5 +61,10 @@ case "${1:-}" in
     if [ -e "$BTMARK" ]; then sudo rfkill unblock bluetooth; rm -f "$BTMARK"; fi
     echo "access point down" ;;
   clients) clients ;;
+  dashboard)
+    systemctl --user stop "$DASH" 2>/dev/null || true
+    [ "${2:-}" = off ] && exit 0
+    systemd-run --user --unit="$DASH" -q -p Restart=on-failure -p RestartSec=2 --working-directory="$ROOT" "$PY" host/tools/dashboard.py
+    sleep 2; systemctl --user is-active "$DASH" ;;
   *) sed -n '2,20p' "$0"; exit 2 ;;
 esac
