@@ -4,15 +4,17 @@ base: gate_on_stand.yaml
 course:
   loop: true
   loop_radius: 0.75             # [m] the way back leads past a point this far beside the gate's centre
-  loop_side: 1                  # 1: round the right side (seen flying through), -1: round the left
+  loop_side: -1                 # 1: round the right side (seen flying through), -1: round the left. Back any other way
+                                #   (the other side, over the top, through the opening) ends the episode
   laps: 3                       # passes per episode
   num_gates: 1
   random_num_gates: false
   gate_at_centre: true
   room: [3.6, 3.6, 2.4]
   episode_time: 8.0             # [s] per lap
-  hand_over: 0.3
-  stop_beyond: 0.6
+  hand_over: 0.0                # an episode ends with its last pass: every lap looks the same to the policy
+  stop_beyond: 0.0
+  stop_time: 0.0
 reward:
   time: 0.05                    # takes back what looking at the gate earns; without it hovering in front pays best
   pass_speed: 10.0

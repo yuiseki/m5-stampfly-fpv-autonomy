@@ -542,6 +542,8 @@ class Env:
         passed = crossed_fwd & inside
         missed = (crossed_fwd & ~inside & (jnp.abs(pc[1]) < 1.5) & (jnp.abs(pc[2]) < 1.5)) | \
                  (crossed_back & inside)
+        if self.loop:                                 # the way back in front of the gate: beside it, on the asked side
+            missed = missed | (crossed_back & (self.loop_side * pc[1] < self.half))
         err = jnp.sqrt(pc[1] ** 2 + pc[2] ** 2)
         gate_err = jnp.where(passed, s1.gate_err.at[g].set(err), s1.gate_err)
         gate = s1.gate + passed.astype(jnp.int32)
@@ -569,7 +571,7 @@ class Env:
         dist = jnp.linalg.norm(goal - s1.body.pos)
         prev_d = jnp.where(passed, jnp.linalg.norm(goal - s0.body.pos), s0.prev_dist)
         if self.loop:                                 # between two passes the goal is the gate again, by the way round
-            dist = jnp.where(through, dist, self.loop_dist(p1, p1[0] >= 0))
+            dist = jnp.where(through, dist, self.loop_dist(p1, (p1[0] >= 0) | missed))
             prev_d = jnp.where(passed & ~through, self.loop_dist(p0, True), prev_d)
         rw = self.rw
         R = V.quat_to_rot(s1.body.quat)

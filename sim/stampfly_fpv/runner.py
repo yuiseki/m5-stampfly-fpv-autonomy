@@ -154,9 +154,13 @@ class GatePhase:
         the opening within the last 0.25 m,
       - when no corner has corrected the position for `max_blind` s, or the tracker lost the gate,
       - after `duration` s, or when the vehicle leaves FLYING or refuses sticks.
+    laps > 1: a policy trained to loop through one gate (setups/loop_one_gate.yaml) flies on until that many passes. On
+    the way back the camera sees no gate, so after the first pass up to `max_blind_loop` s without a corner are allowed.
     """
 
-    def __init__(self, pilot, tracker, hover_thr, duration, half, hand_over=0.3, clearance=0.05, max_blind=1.2, send=True):
+    def __init__(self, pilot, tracker, hover_thr, duration, half, hand_over=0.3, clearance=0.05, max_blind=1.2, send=True,
+                 laps=1, max_blind_loop=5.0):
+        self.laps, self.passes, self.u, self.max_blind_loop = laps, 0, None, max_blind_loop
         self.pilot, self.tracker, self.duration, self.half = pilot, tracker, duration, half
         self.hand_over, self.clearance, self.max_blind, self.send = hand_over, clearance, max_blind, send
         pilot.reset(hover_thr)
@@ -174,14 +178,21 @@ class GatePhase:
         if s is None:
             return "end", "lost the gate", {}
         info = dict(frame_id=self.tracker.n, frame_age=s.age, est=s, used=self.tracker.filter.used)
-        if s.p[0] >= self.hand_over:
-            return "end", "through the gate", info
+        if self.laps > 1:
+            crossed = self.u is not None and self.u < 0 <= s.p[0]
+            self.u = s.p[0]
+            if crossed and np.abs(s.p[1:3]).max() >= self.half:
+                return "end", f"past the gate, {100 * np.abs(s.p[1:3]).max():.0f} cm off its centre", info
+            self.passes += crossed
+        if s.p[0] >= self.hand_over and (self.laps == 1 or self.passes >= self.laps):
+            return "end", "through the gate" + (f" {self.passes} times" if self.laps > 1 else ""), info
         if now - self.t0 >= self.duration:
             return "end", "duration", info
-        if s.age > self.max_blind:
+        if s.age > (self.max_blind_loop if self.passes else self.max_blind):
             return "end", f"no corner for {s.age:.1f} s", info
         off = float(np.abs(s.p[1:3]).max())
-        if -0.25 < s.p[0] < 0.0 and off > self.half - self.clearance:
+        coming = self.laps == 1 or (s.v[0] > 0 and off < 0.5)                      # not on the way back beside the gate
+        if -0.25 < s.p[0] < 0.0 and off > self.half - self.clearance and coming:
             return "end", f"{100 * off:.0f} cm off the centre at the gate", info
         if self.send:
             if telem.state_name != "FLYING":

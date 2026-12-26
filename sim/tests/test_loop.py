@@ -1,4 +1,6 @@
 """One gate flown round and round (course.loop): through it, round its side, back in front, and through again."""
+from types import SimpleNamespace
+
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -6,6 +8,8 @@ import pytest
 
 from stampfly_fpv import config, course as C, vehicle as V
 from stampfly_fpv.env import Env
+from stampfly_fpv.gate_filter import GateFilter, State
+from stampfly_fpv.runner import GatePhase
 
 
 @pytest.fixture(scope="module")
@@ -29,7 +33,7 @@ def hover(env, s):
 def test_the_way_round_gets_shorter_all_along(env):
     R = env.loop_radius
     way = [(0.05, 0, 0), (0.4, 0.2 * R, 0), (0.4, 0.8 * R, 0), (0.01, R, 0), (-0.01, R, 0), (-0.4, 0.8 * R, 0), (-0.4, 0, 0), (-0.05, 0, 0)]
-    d = [float(env.loop_dist(jnp.array(p), p[0] >= 0)) for p in way]
+    d = [float(env.loop_dist(jnp.array((p[0], p[1] * env.loop_side, p[2])), p[0] >= 0)) for p in way]
     assert d[0] == pytest.approx(2 * R, abs=0.02) and d[-1] == pytest.approx(0.05, abs=1e-3)
     assert d[3] == pytest.approx(d[4], abs=0.03) and d[2] < d[0] and all(a > b - 1e-6 for a, b in zip(d[2:], d[3:]))
 
@@ -41,21 +45,28 @@ def test_a_pass_goes_on_to_the_next_lap_without_a_penalty(env):
     assert float(s.prev_dist) == pytest.approx(2 * env.loop_radius, abs=0.05)
 
 
-def test_back_round_the_side_is_no_miss_but_back_through_is(env):
+@pytest.mark.parametrize("rel, ends", [((0.005, 1.0, 0.0), False),       # round the asked side
+                                       ((0.005, -1.0, 0.0), True),       # round the other side
+                                       ((0.005, 0.0, 0.0), True),        # back through the opening
+                                       ((0.005, 0.0, -0.5), True)])      # back over the top
+def test_the_way_back_leads_round_the_asked_side_only(env, rel, ends):
     s0 = env.reset(jax.random.PRNGKey(0)).replace(gate=jnp.asarray(1))
-    s, _, done, _ = env.step(put(env, s0, (0.005, env.loop_radius, 0), (-0.8, 0, 0)), hover(env, s0))
-    assert not bool(done) and int(s.gate) == 1
-    s, _, done, _ = env.step(put(env, s0, (0.005, 0, 0), (-0.8, 0, 0)), hover(env, s0))
-    assert bool(done) and int(s.outcome) == 3
+    rel = (rel[0], rel[1] * env.loop_radius * env.loop_side, rel[2])
+    s, _, done, _ = env.step(put(env, s0, rel, (-0.8, 0, 0)), hover(env, s0))
+    assert bool(done) == ends and int(s.gate) == 1 and int(s.outcome) == (3 if ends else 0)
+
+
+def test_the_wrong_side_earns_nothing_for_being_in_front_again(env):
+    s0 = env.reset(jax.random.PRNGKey(0)).replace(gate=jnp.asarray(1))
+    _, r, done, _ = env.step(put(env, s0, (0.005, -env.loop_radius * env.loop_side, 0.0), (-0.8, 0, 0)), hover(env, s0))
+    assert bool(done) and float(r) < -env.rw["crash"] + 0.5
 
 
 def test_the_last_pass_ends_it(env):
+    """At the pass itself: the policy sees the same on every lap and cannot fly the end of the last one differently."""
     s = put(env, env.reset(jax.random.PRNGKey(0)).replace(gate=jnp.asarray(2)), (-0.005, 0, 0), (0.8, 0, 0))
-    for _ in range(40):
-        s, _, done, _ = env.step(s, hover(env, s))
-        if bool(done):
-            break
-    assert int(s.gate) == 3 and int(s.outcome) == 1
+    s, _, done, _ = env.step(s, hover(env, s))
+    assert bool(done) and int(s.gate) == 3 and int(s.outcome) == 1
 
 
 def test_the_estimate_drifts_only_while_the_gate_is_out_of_view():
@@ -74,3 +85,56 @@ def test_there_is_room_to_go_round(env):
     for i in range(20):
         c = env.reset(jax.random.PRNGKey(i)).course
         assert float(jnp.abs(c.pos[0][1])) + env.loop_radius + env.radius < float(env.room[1]) / 2
+
+
+class Way:
+    """A tracker whose estimate follows the given states, one per step."""
+    half, n = 0.205, 0
+
+    def __init__(self, states):
+        self.s, self.filter = list(states), SimpleNamespace(used=0)
+
+    def state(self, now=None):
+        return self.s.pop(0) if len(self.s) > 1 else self.s[0]
+
+
+def est(u, v=0.0, fwd=0.5, age=0.0):
+    return State(np.array([u, v, 0.0]), np.array([fwd, 0.0, 0.0]), 0.0, np.full(10, 0.02), age)
+
+
+def phase(states, laps):
+    pilot = SimpleNamespace(reset=lambda h: None, act=lambda *a: (0.5, 0, 0, 0))
+    ph = GatePhase(pilot, Way(states), 0.6, 60.0, 0.205, laps=laps)
+    m = SimpleNamespace(state_name="FLYING", stick_inhibit=False, att=[0, 0, 0], gyro=[0, 0, 0])
+    for i in range(len(states)):
+        kind, out, _ = ph.step(0.02 * i, m)
+        if kind == "end":
+            return i, out
+    return len(states), None
+
+
+ROUND = [est(-0.1), est(0.1), est(0.35, age=0.8), est(0.1, 0.75, -0.5, 2.0), est(-0.1, 0.75, -0.5, 3.0), est(-0.6, 0.2, 0.2)]
+
+
+def test_the_flight_phase_goes_on_for_the_laps_asked():
+    assert phase(ROUND, 1) == (2, "through the gate")
+    assert phase(ROUND + [est(-0.1), est(0.1), est(0.35)], 2) == (8, "through the gate 2 times")
+
+
+def test_the_flight_phase_ends_when_the_loop_goes_wrong():
+    assert "off the centre" in phase(ROUND + [est(-0.1, 0.19)], 2)[1]
+    assert "past the gate" in phase(ROUND + [est(-0.3, 0.4), est(0.05, 0.4)], 2)[1]
+    assert "no corner" in phase(ROUND[:4] + [est(-0.5, 0.75, -0.5, 6.0)], 2)[1]
+    assert "no corner" in phase([est(-0.5, age=1.5)], 2)[1]                       # before the first pass as ever
+
+
+def test_beside_the_stand_the_height_counts_and_behind_the_gate_corners_do_not():
+    cfg = config.load(overrides=["setup=loop_one_gate"])
+    f = GateFilter(cfg)
+    assert f.over_stand(0.0) and f.over_stand(0.0, v=0.2) and not f.over_stand(0.0, v=0.75)
+    for i in range(3):
+        f.telemetry(0.02 * i, [0, 0, 0], [0, 0, 0], 0.7)
+    f.x, f.C, f.t, f.last_fix = np.zeros(10), np.eye(10) * 0.01, 0.0, -1.0
+    f.x[0], f.x[9] = 0.6, 0.8
+    f.frame(0.04, np.full((8, 2), 300.0), np.ones(8, bool))                       # the back of the gate looks like its front
+    assert f.used == 0 and f.last_fix == -1.0 and f.elsewhere == 0

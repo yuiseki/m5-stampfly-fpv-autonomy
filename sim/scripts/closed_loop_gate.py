@@ -48,6 +48,7 @@ def main():
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--duration", type=float, default=8.0)
     ap.add_argument("--hand-over", type=float, default=0.3)
+    ap.add_argument("--laps", type=int, default=1, help="passes in a row, with setup=loop_one_gate and its policy")
     ap.add_argument("--every", type=int, default=1, help="look at every n-th frame only (a slow computer)")
     ap.add_argument("--extra-latency", type=float, default=0.0, help="[s] more from frame to position (a slow computer)")
     ap.add_argument("--nominal", action="store_true")
@@ -55,7 +56,7 @@ def main():
     ap.add_argument("--frames-dir", help="write what the policy flies on here: every second camera image, the corners found marked")
     ap.add_argument("--override", action="append", default=[])
     a = ap.parse_args()
-    cfg = config.load(overrides=a.override)
+    cfg = config.load(overrides=a.override + ([f"course.laps={a.laps}"] if a.laps > 1 else []))
     env = Env(cfg, randomize=not a.nominal)
     cam, table = cfg["camera"], cfg["course"].get("table")
     xy = Rn.pixel_rays(cam, 640, 480)
@@ -135,13 +136,13 @@ def main():
             now[0] += 0.02
         found = now[0]
         if gate_ready(tr.state(), env.half):
-            phase = GatePhase(pilot, tr, float(dom.hover_thr), a.duration, env.half, a.hand_over)
+            phase = GatePhase(pilot, tr, float(dom.hover_thr), a.duration * a.laps, env.half, a.hand_over, laps=a.laps)
             while True:
                 kind, out, info = phase.step(now[0], m)
                 rel = Rg.T @ (np.asarray(s.body.pos) - gp)
                 est = info.get("est")
                 rows.append([now[0] - found, *rel, *([np.nan] * 3 if est is None else est.p), *(out if kind == "sticks" else [np.nan] * 4),
-                             info.get("used", 0)])
+                             info.get("used", 0), np.nan if est is None else est.age])
                 if kind == "end":
                     why = out
                     break
@@ -153,9 +154,9 @@ def main():
                 m = look_and_listen()
         rel = Rg.T @ (np.asarray(s.body.pos) - gp)
         passed = int(s.gate) > 0
-        ok = passed and int(s.outcome) in (0, 1) and rel[0] > 0.12
+        ok = passed and int(s.outcome) in (0, 1) and rel[0] > 0.12 if a.laps == 1 else int(s.gate) >= a.laps
         E = np.array([[r[1] - r[4], r[2] - r[5], r[3] - r[6]] for r in rows if r[1] > -0.3 and np.isfinite(r[4])]).reshape(-1, 3)
-        results.append(dict(stand=None if crs.stand is None else [round(float(x), 2) for x in crs.stand], ok=bool(ok), passed=passed, why=why, found_s=round(found, 2), flight_s=round(now[0] - found, 2),
+        results.append(dict(stand=None if crs.stand is None else [round(float(x), 2) for x in crs.stand], ok=bool(ok), passed=passed, passes=int(s.gate), why=why, found_s=round(found, 2), flight_s=round(now[0] - found, 2),
                             miss_cm=None if not passed else round(100 * float(s.gate_err[0]), 1),
                             err_cm=None if not len(E) else round(100 * float(np.sqrt((E ** 2).sum(1)).max()), 1),
                             hover_duty=round(float(V.hover_duty(dom.vp, V.hover_voltage(dom.vp))), 2)))
@@ -164,7 +165,7 @@ def main():
             Path(a.out).mkdir(parents=True, exist_ok=True)
             with open(Path(a.out) / f"{ep:03d}.csv", "w", newline="") as g:
                 w = csv.writer(g)
-                w.writerow("t,u,v,w,est_u,est_v,est_w,thr,roll,pitch,yaw,corners".split(","))
+                w.writerow("t,u,v,w,est_u,est_v,est_w,thr,roll,pitch,yaw,corners,age".split(","))
                 w.writerows([[f"{x:.4f}" for x in r] for r in rows])
     n = len(results)
     err = [r["err_cm"] for r in results if r["err_cm"] is not None]

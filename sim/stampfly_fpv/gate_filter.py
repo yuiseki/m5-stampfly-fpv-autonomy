@@ -65,13 +65,13 @@ class GateFilter:
         # climb rate go wrong with it: they are not used within this distance of the gate's plane [m]
         self.stand = None
         if cc.get("gate_stand") == "table":
-            self.stand = tuple(t[k] + 0.12 if "shape" in t else t["top"] / 2 + 0.12 for k in ("front", "back"))
+            self.stand = tuple(t[k] + 0.12 if "shape" in t else t["top"] / 2 + 0.12 for k in ("front", "back", "side"))
         self.use_velocity = True         # False while the vehicle does not estimate it (in the hand, on the floor)
         self.reset()
 
-    def over_stand(self, u, more=0.0):
-        """Is the vehicle, u [m] behind the gate's plane, over the gate's stand (or within `more` of it)?"""
-        return self.stand is not None and -self.stand[0] - more < u < self.stand[1] + more
+    def over_stand(self, u, more=0.0, v=0.0):
+        """Is the vehicle, u [m] behind the gate's plane and v to its right, over the gate's stand (or within `more`)?"""
+        return self.stand is not None and -self.stand[0] - more < u < self.stand[1] + more and abs(v) < self.stand[2] + more
 
     def reset(self):
         self.x = self.C = self.t = None
@@ -111,6 +111,8 @@ class GateFilter:
             return
         self.x, self.C = self._advance(self.x, self.C, self.t, t, correct=True)
         self.t = t
+        if self.x[PU] > 0:                   # from behind the gate looks as from in front: its corners would mislead
+            return
         self._corners(t, uv, use)
         self._check(t, uv, use)
 
@@ -162,7 +164,7 @@ class GateFilter:
                 r = np.r_[vel[:2] - x[K] * vt, h - (self.hgate - x[PW]), vel[2] - x[VW]]
                 # rows come at 50 Hz and their errors last longer than one row, hence the wide noise
                 for j, sd in enumerate((0.15, 0.15, 0.08, 0.2)):
-                    if j != 2 and not self.use_velocity or j >= 2 and self.over_stand(x[PU]):
+                    if j != 2 and not self.use_velocity or j >= 2 and self.over_stand(x[PU], v=x[PV]):
                         continue
                     x, C = self._scalar(x, C, H[j], r[j], sd)
         return x, C
