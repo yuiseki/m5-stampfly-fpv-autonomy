@@ -40,7 +40,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "host"))
 from sfa.link import Link  # noqa: E402
-from sfa.sticks import hover_throttle  # noqa: E402
+from sfa.sticks import hover_throttle, settled_hover_throttle  # noqa: E402
 
 from stampfly_fpv import config  # noqa: E402
 from stampfly_fpv.deploy import SPEED_LIMIT, StatePilot, StudentPilot  # noqa: E402
@@ -67,7 +67,7 @@ def parse_args(argv=None):
                     help="arrival: record.py runs on another computer (give --frames 0.0.0.0:5611)")
     ap.add_argument("--shadow", action="store_true", help="send no sticks and do not take off: log only")
     ap.add_argument("--seconds", type=float, default=10.0, help="[s] shadow: how long to run")
-    ap.add_argument("--hold", type=float, default=4.0, help="[s] position hold after FLYING before the policy")
+    ap.add_argument("--hold", type=float, default=5.0, help="[s] position hold after FLYING before the policy")
     ap.add_argument("--duration", type=float, default=1.5, help="[s] the longest the policy has the sticks")
     ap.add_argument("--max-distance", type=float, default=2.5,
                     help="[m] hand back when the vehicle's estimate has moved this far")
@@ -264,10 +264,11 @@ def fly(a, link, pilot, frames, log, interrupts, tracker=None):
         bad = [None]
 
         def hold_bad(t):
+            hold.append((time.monotonic(), hover_throttle(t), -t.vel[2]))
             bad[0] = guard(t) or (None if t.state_name == "FLYING" else f"left FLYING ({t.state_name})")
             return bad[0] is not None
 
-        thr = []
+        hold = []                              # (time [s], throttle, climb rate) of position hold
         r = wait(hold_bad, a.hold - 1.0, "hold")
         if r == "timeout" and tracker:
             r = wait(lambda t: hold_bad(t) or gate_ready(tracker.state(), tracker.half), a.find_timeout, "hold")
@@ -276,11 +277,11 @@ def fly(a, link, pilot, frames, log, interrupts, tracker=None):
             elif r == "ok" and bad[0] is None:
                 r = "timeout"                      # ready: on to measuring the hover throttle
         if r == "timeout":
-            r = wait(lambda t: thr.append(hover_throttle(t)) or hold_bad(t), 1.0, "hold")
+            r = wait(hold_bad, 1.0, "hold")
         if r != "timeout":
             reason = bad[0] if r == "ok" else r
         else:
-            hover = sum(thr) / len(thr)
+            hover = settled_hover_throttle(hold)
             if tracker:
                 s = tracker.state()
                 print(f"GATE POLICY: at most {a.duration:g} s, hover throttle {hover:.3f}, from "

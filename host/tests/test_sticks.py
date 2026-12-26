@@ -4,7 +4,7 @@ import sys
 from types import SimpleNamespace
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from sfa.sticks import StickHold, hover_throttle, undo_deadband  # noqa: E402
+from sfa.sticks import StickHold, hover_throttle, settled_hover_throttle, undo_deadband  # noqa: E402
 
 
 def telem(pos=(0, 0, -0.5), vel=(0, 0, 0), att=(0, 0, 0), thrust_n=0.336):
@@ -93,3 +93,13 @@ def test_move_shifts_the_target_along_the_heading():
     assert abs(h.target[0] - 1.0) < 1e-9 and abs(h.target[1] - 2.3) < 1e-9 and h.target[2] == -0.5
     thr, roll, pitch, yaw = h.step(telem(pos=(1.0, 2.0, -0.5), att=(0, 0, math.pi / 2)))
     assert pitch < -0.05 and roll == 0.0                        # nose down: towards the target ahead
+
+
+def test_settled_hover_throttle_ignores_the_takeoff_and_a_climb_that_starts():
+    # 2 s of sinking after the takeoff, then 3 s at 2 % more thrust than hover, which speeds the climb up
+    s = [(i * 0.02, 0.60, 0.0) for i in range(100)] + [(2 + i * 0.02, 0.70 * 1.02, i * 0.02 * 0.02 * 9.81) for i in range(151)]
+    assert abs(settled_hover_throttle(s) - 0.70) < 0.002
+
+
+def test_settled_hover_throttle_of_a_short_hold_is_the_mean():
+    assert abs(settled_hover_throttle([(0.0, 0.6, 0.0), (0.02, 0.8, 0.3)]) - 0.7) < 1e-9

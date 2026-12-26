@@ -15,7 +15,8 @@
 // responsible for the height). Stick mode ends back in position hold, at the current place, when
 //   - no STICK frame came for stick_timeout_ms, or a HOVER / LAND / EMERGENCY action or a VEL frame arrives,
 //   - the estimated height leaves [stick_floor_m, stick_ceiling_m] or the estimated horizontal speed exceeds
-//     stick_max_speed; STICK is then refused until a HOVER action,
+//     stick_max_speed; STICK is then refused until a HOVER action. The floor counts only after stick_low_ms without
+//     a break: over a stool or a table the estimate follows the downward sensor to its top (hardware, 2026-12-26),
 //   - the vehicle stops FLYING.
 // On the way out roll, pitch and yaw go neutral at once but the throttle stays at its last value for
 // stick_stop_delay_ms: until the stock StateTask has applied the switch the vehicle is still in STABILIZE, where a
@@ -57,6 +58,7 @@ public:
         uint32_t stick_stop_delay_ms = 100; // the stock `stop` follows the switch back to position hold by this
         float stick_deadband = 0.05f;       // as sf_command applies to roll, pitch and yaw
         float stick_floor_m = 0.2f;         // estimated height limits of stick mode
+        uint32_t stick_low_ms = 1500;       // below stick_floor_m for this long: longer than a pass over a table
         float stick_ceiling_m = 1.6f;
         float stick_max_speed = 2.0f;       // [m/s] estimated horizontal speed limit of stick mode
     };
@@ -124,6 +126,8 @@ private:
     bool stick_used_ = false;   // a STICK frame was accepted once: neutral sticks flow from now on
     bool stick_active_ = false;
     bool stick_inhibit_ = false;
+    bool stick_low_ = false;       // the estimate is below stick_floor_m, since stick_low_us_
+    uint32_t stick_low_us_ = 0;
     uint32_t stick_first_us_ = 0; // when priming began
     uint32_t last_stick_us_ = 0;
     float stick_thr_ = 0.0f;      // the last accepted throttle

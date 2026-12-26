@@ -24,6 +24,16 @@ def hover_throttle(telem):
     return telem.thrust_n / FULL_THRUST_N
 
 
+def settled_hover_throttle(samples, window=3.0):
+    """The hover throttle from (time [s], throttle, climb rate [m/s]) of position hold: the mean over the last window
+    seconds, without the thrust that went into a change of the climb rate. On the author's vehicle the mean over one
+    second varied by 3 %, this by 0.5 %; 3 % too little and a policy flew 15 cm too low (2026-12-26)."""
+    last = [s for s in samples if s[0] >= samples[-1][0] - window]
+    mean = sum(s[1] for s in last) / len(last)
+    dt = last[-1][0] - last[0][0]
+    return mean / (1.0 + (last[-1][2] - last[0][2]) / dt / G) if dt > 0.5 else mean
+
+
 def undo_deadband(x):
     """The stick that the firmware's deadband turns into x (x in [-1, 1])."""
     x = max(-1.0, min(1.0, x))

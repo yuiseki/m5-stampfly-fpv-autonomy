@@ -43,7 +43,7 @@ done
 [ -f "$B/flash_args" ] || { echo "missing $B/flash_args; run scripts/build.sh $target"; exit 2; }
 DEV=${PORT:-$(by_id "$MAC")}
 [ -e "$DEV" ] || { echo "FLASH FAILED: $DEV not present (is the $target plugged in?)"; exit 3; }
-if command -v fuser >/dev/null && fuser "$DEV" >/dev/null 2>&1; then
+if command -v fuser >/dev/null && [ -n "$(fuser "$DEV" 2>/dev/null)" ]; then   # macOS: exit code 0 also when unused
   echo "FLASH FAILED: $DEV is open in another program (close the monitor or the link first)"; exit 4
 fi
 cd "$B"

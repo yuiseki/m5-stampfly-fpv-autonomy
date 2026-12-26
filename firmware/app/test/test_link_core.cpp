@@ -668,7 +668,28 @@ void test_stick_mode_ends_at_the_height_limits_and_stays_out_until_hover()
     assert(!(core.flags() & SFA_TF_STICK_INHIBIT));
     feed(core, fx, stick(4, 0.6f, 0, 0, 0), t + 60000, flying(1.0f));   // primed long ago: active at once
     assert(core.flags() & SFA_TF_STICK_ACTIVE);
-    feed(core, fx, stick(5, 0.1f, 0, 0, 0), t + 80000, flying(0.19f));  // below stick_floor_m (0.2)
+}
+
+// Streams sticks every 20 ms for ms at an estimated height. Returns the time after it.
+uint32_t sticks_at(LinkCore& core, Fake& fx, uint32_t t, uint32_t ms, float height)
+{
+    for (uint32_t i = 0; i < ms / 20; i++, t += 20000) {
+        feed(core, fx, stick(static_cast<uint16_t>(100 + i), 0.6f, 0, 0, 0), t, flying(height));
+        core.tick(t + 1000, flying(height), fx);
+    }
+    return t;
+}
+
+void test_a_pass_over_a_table_does_not_end_stick_mode_but_staying_low_does()
+{
+    LinkCore core(cfg()); Fake fx;
+    uint32_t t = stream_sticks(core, fx, 1000000, 6, 0.6f, 0, 0, 0);
+    t = sticks_at(core, fx, t, 1200, 0.1f);                              // below stick_floor_m (0.2) for 1.2 s
+    assert(core.flags() & SFA_TF_STICK_ACTIVE);
+    t = sticks_at(core, fx, t, 100, 0.6f);                               // the floor again: the count starts anew
+    t = sticks_at(core, fx, t, 1200, 0.1f);
+    assert(core.flags() & SFA_TF_STICK_ACTIVE);
+    sticks_at(core, fx, t, 400, 0.1f);                                   // 1.6 s without a break
     assert(!(core.flags() & SFA_TF_STICK_ACTIVE) && (core.flags() & SFA_TF_STICK_INHIBIT));
 }
 
@@ -789,6 +810,7 @@ int main()
     test_vel_frame_leaves_stick_mode();
     test_land_and_emergency_leave_stick_mode_first();
     test_stick_mode_ends_at_the_height_limits_and_stays_out_until_hover();
+    test_a_pass_over_a_table_does_not_end_stick_mode_but_staying_low_does();
     test_stick_mode_ends_above_the_speed_limit_and_stays_out_until_hover();
     test_hover_action_keeps_the_throttle_until_the_mode_switch_is_through();
     test_emergency_and_leaving_flight_drop_the_throttle_at_once();

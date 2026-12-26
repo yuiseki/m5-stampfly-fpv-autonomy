@@ -70,7 +70,7 @@ void LinkCore::on_frame(const uint8_t src_mac[6], const uint8_t* p, size_t n, ui
         last_cmd_seq_ = f.seq;
         last_cmd_us_ = now_us;
         if (stick_active_) leave_stick(now_us, fx, f.action == SFA_ACT_HOVER, f.action != SFA_ACT_EMERGENCY);
-        if (f.action == SFA_ACT_HOVER) stick_inhibit_ = false;
+        if (f.action == SFA_ACT_HOVER) stick_inhibit_ = stick_low_ = false;
         send_ack(SFA_T_ACTION, f.seq, handle_action(f.action, v, fx), fx);
         break;
     }
@@ -124,7 +124,11 @@ void LinkCore::handle_stick(const SfaStick& f, uint32_t now_us, const View& v, E
         stick_first_us_ = now_us;
     }
     if (elapsed_ms(now_us, stick_first_us_) < cfg_.stick_prime_ms) return; // tick() is showing "position hold"
-    if (v.altitude_m < cfg_.stick_floor_m || v.altitude_m > cfg_.stick_ceiling_m ||
+    const bool low = v.altitude_m < cfg_.stick_floor_m;
+    if (low && !stick_low_) stick_low_us_ = now_us;
+    stick_low_ = low;
+    if ((low && elapsed_ms(now_us, stick_low_us_) >= cfg_.stick_low_ms) || v.altitude_m > cfg_.stick_ceiling_m ||
+        !std::isfinite(v.altitude_m) ||
         !(v.speed_h_mps <= cfg_.stick_max_speed)) { // also true for NaN
         stick_inhibit_ = true;
         if (stick_active_) leave_stick(now_us, fx, true);
