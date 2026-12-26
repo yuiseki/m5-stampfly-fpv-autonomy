@@ -234,8 +234,9 @@ class FlightLink:
         self.sticks.append(s)
 
     def set_velocity(self, vx, vy, up, yaw):
-        self.calls.append("climb")
-        self.telem.pos = [0.0, 0.0, -0.73]
+        if self.calls[-1] != "climb":
+            self.calls.append("climb")
+        self.telem.pos = [0.0, 0.0, self.telem.pos[2] - 0.2 * up]
 
     def hover(self):
         self.calls.append("hover")
@@ -402,7 +403,7 @@ def test_it_climbs_to_the_asked_height_before_the_policy(tmp_path):
     link.telem.pos = [0.0, 0.0, -0.58]
     assert fly_policy.fly(fast_args(tmp_path, "--hold-height", "0.73"), link, FakePilot(), LiveFrames(), log, [0]) == 0
     log.close()
-    assert link.calls == ["takeoff", "climb", "hover", "hover", "land"]
+    assert link.calls == ["takeoff", "climb", "hover", "hover", "land"] and abs(-link.telem.pos[2] - 0.73) < 0.03
 
 
 def test_the_log_keeps_what_the_vehicle_felt(tmp_path):

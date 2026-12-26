@@ -323,10 +323,17 @@ def fly(a, link, pilot, frames, log, interrupts, tracker=None):
         if r == "timeout" and (v := sorted(volts)[len(volts) // 2] / 1000) < a.min_hover_bat:
             r, bad[0] = "ok", f"weak battery: {v:.2f} V in hover"
         target = a.hold_height if a.hold_height is not None else getattr(tracker.filter, "hgate", 0.0) if tracker else 0.0
-        if r == "timeout" and target and -link.telem.pos[2] < target - 0.03:
-            link.set_velocity(0.0, 0.0, 0.2, 0.0)
-            r = wait(lambda t: hold_bad(t) or -t.pos[2] >= target - 0.02, 3.0, "climb")
-            r = "timeout" if r == "ok" and bad[0] is None else r           # there, or as high as 3 s took it
+        if r == "timeout" and target:
+            settled = [None]                       # since when it has been there
+
+            def at_height(t):
+                """Steer the climb rate by what is left: stopping a steady climb carried it 6..14 cm too high."""
+                left, up, now = target + t.pos[2], -t.vel[2], time.monotonic()
+                link.set_velocity(0.0, 0.0, max(-0.2, min(0.2, left)), 0.0)
+                settled[0] = (settled[0] or now) if abs(left) < 0.03 and abs(up) < 0.06 else None
+                return settled[0] is not None and now - settled[0] > 0.3
+            r = wait(lambda t: hold_bad(t) or at_height(t), 5.0, "climb")
+            r = "timeout" if r == "ok" and bad[0] is None else r           # there, or as near as 5 s took it
             if r == "timeout":
                 print(f"hover at {-link.telem.pos[2]:.2f} m:", link.hover(), flush=True)
         if r == "timeout":
