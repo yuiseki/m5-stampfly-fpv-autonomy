@@ -5,10 +5,12 @@
 #   XIAO --Wi-Fi--> Pi (this script: record.py) --LAN--> policy computer (fly_policy.py) --USB--> bridge --> StampFly
 #
 #   scripts/field_pi.sh up <policy computer's address>     access point on, record and forward; then power the vehicle
+#   scripts/field_pi.sh watch [address]                    the same without recording, by default for this Pi's own screen;
+#                                                          the vehicle may be switched on and off at any time
 #   scripts/field_pi.sh status
 #   scripts/field_pi.sh down                               stop, access point off
 #   scripts/field_pi.sh clients                            what has joined the access point
-#   scripts/field_pi.sh dashboard [off]                    video and telemetry on this Pi's own screen (after up 127.0.0.1,
+#   scripts/field_pi.sh dashboard [off]                    video and telemetry on this Pi's own screen (after watch,
 #                                                          with the ESP-NOW bridge on this Pi's USB)
 #
 # On the policy computer: fly_policy.py --frames 0.0.0.0:5611 --frames-clock arrival ...
@@ -43,13 +45,20 @@ xiao_ip() {   # the client that answers as an XIAO camera
   return 1
 }
 case "${1:-}" in
-  up)
-    TO=${2:?usage: scripts/field_pi.sh up <policy computer address>}
+  up|watch)
+    if [ "$1" = up ]; then TO=${2:?usage: scripts/field_pi.sh up <policy computer address>}; else TO=${2:-127.0.0.1}; fi
     [ "$(nmcli -g GENERAL.STATE con show "$PROFILE" 2>/dev/null)" = activated ] || sudo nmcli con up "$PROFILE" >/dev/null
     if rfkill list bluetooth 2>/dev/null | grep -q "Soft blocked: no"; then sudo rfkill block bluetooth; touch "$BTMARK"; fi
     for u in "${PAUSE[@]}"; do
       if systemctl is-active -q "$u"; then sudo systemctl stop "$u"; echo "$u" >> "$PAUSED"; fi
     done
+    if [ "$1" = watch ]; then
+      systemctl --user stop "$UNIT" 2>/dev/null || true
+      systemctl --user reset-failed "$UNIT" 2>/dev/null || true
+      systemd-run --user --unit="$UNIT" --collect -q -p Restart=on-failure -p RestartSec=2 --working-directory="$ROOT" \
+        "$PY" -u host/tools/relay.py "$TO:5611"
+      echo "access point up on $(dev) ($(ap_ip)); forwarding to $TO:5611, not recording"; exit 0
+    fi
     echo "access point up on $(dev) ($(ap_ip)); waiting up to 90 s for the XIAO"
     IP=""
     for _ in $(seq 25); do IP=$(xiao_ip) && break; sleep 3; done
@@ -62,6 +71,9 @@ case "${1:-}" in
     echo "XIAO $IP, recording to $D, forwarding to $TO:5611"; tail -2 "$D/record.log" ;;
   status)
     systemctl --user is-active "$UNIT" || true
+    if systemctl --user show "$UNIT" -p ExecStart --value | grep -q relay.py; then
+      echo "not recording"; journalctl --user -u "$UNIT" -n 3 --no-pager -o cat; exit 0
+    fi
     L=$(ls -td "$OUT"/*/ 2>/dev/null | head -1); [ -n "$L" ] && { echo "$L"; tail -3 "$L/record.log"; } ;;
   down)
     systemctl --user stop "$UNIT" 2>/dev/null || true
@@ -76,5 +88,5 @@ case "${1:-}" in
     [ "${2:-}" = off ] && exit 0
     systemd-run --user --unit="$DASH" --collect -q -p Restart=on-failure -p RestartSec=2 --working-directory="$ROOT" "$PY" host/tools/dashboard.py
     sleep 2; systemctl --user is-active "$DASH" ;;
-  *) sed -n '2,20p' "$0"; exit 2 ;;
+  *) sed -n '2,22p' "$0"; exit 2 ;;
 esac
