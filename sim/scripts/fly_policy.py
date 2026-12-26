@@ -50,6 +50,7 @@ STEP = 0.02
 FIELDS = ["t", "wall", "phase", "state", "mode", "flags", "tof_mm", "x", "y", "z", "vx", "vy", "vz", "roll", "pitch",
           "yaw", "battery_mv", "thrust_n", "stick_thr", "stick_roll", "stick_pitch", "stick_yaw", "frame_id",
           "frame_age", "moved", "est_u", "est_v", "est_w", "est_vu", "est_vv", "est_vw", "est_yaw", "est_sd", "corners"]
+LINK = ["cmd_lag"]           # [s] sfa.link.Link.cmd_lag: how old the sticks are that the vehicle flies on
 
 
 def parse_args(argv=None):
@@ -106,9 +107,9 @@ FELT = {"motor": ("m1", "m2", "m3", "m4"), "gyro": ("gx", "gy", "gz"), "accel_xy
 class Log:
     def __init__(self, path):
         self.f = open(path, "w", newline="")
-        self.w = csv.DictWriter(self.f, fieldnames=list(FIELDS) + [n for names in FELT.values() for n in names], restval="")
+        self.w = csv.DictWriter(self.f, fieldnames=list(FIELDS) + LINK + [n for names in FELT.values() for n in names], restval="")
         self.w.writeheader()
-        self.t0 = time.monotonic()
+        self.t0, self.link = time.monotonic(), None
 
     def row(self, phase, t, sticks=None, info=None):
         r = dict(t=f"{time.monotonic() - self.t0:.4f}", wall=f"{time.time():.4f}", phase=phase)
@@ -121,6 +122,9 @@ class Log:
                 v = getattr(t, k, None)
                 if v is not None:
                     r.update({n: f"{x:.4g}" for n, x in zip(names, v if isinstance(v, (list, tuple)) else [v])})
+        lag = getattr(self.link, "cmd_lag", None)
+        if lag is not None:
+            r["cmd_lag"] = f"{lag:.4f}"
         if sticks is not None:
             r.update({k: f"{v:.4f}" for k, v in zip(("stick_thr", "stick_roll", "stick_pitch", "stick_yaw"), sticks)})
         if info:
@@ -203,6 +207,7 @@ def session(a, pilot, frames, tracker=None):
     rc = 1
     try:
         with Link.open(a.port, on_telem=tracker.telemetry if tracker else None) as link:
+            log.link = link
             if tracker:
                 tracker.start()
             rc = fly(a, link, pilot, frames, log, interrupts, tracker)
@@ -360,7 +365,8 @@ def fly(a, link, pilot, frames, log, interrupts, tracker=None):
                 phase = PolicyPhase(pilot, frames, hover, a.duration, a.max_distance, a.max_frame_age,
                                     speed_limit=a.speed_limit)
             why, n = run_phase(phase, link, log, guard, lambda: interrupts[0] > 0)
-            print("hover:", link.hover(), f"(policy phase ended by: {why}; {n} steps, {phase.n_frames} frames)",
+            lag = getattr(link, "cmd_lag", None)
+            print("hover:", link.hover(), f"(sticks {1e3 * (lag or 0):.0f} ms old at the end; policy phase ended by: {why}; {n} steps, {phase.n_frames} frames)",
                   flush=True)
             reason = f"policy phase ended by: {why}"
             if why != "ctrl-c":

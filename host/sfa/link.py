@@ -29,6 +29,8 @@ class Link:
         self.bridge = None
         self._t_telem = None
         self._seq = 0
+        self._sent = {}  # seq -> when it was sent, of the last 256
+        self.cmd_lag = None  # [s] from sending the newest frame the vehicle has heard to knowing that it has
         self._wlock = threading.Lock()
         self._acks = {}
         self._pongs = {}
@@ -55,6 +57,8 @@ class Link:
     def _next_seq(self):
         with self._wlock:
             self._seq = (self._seq + 1) & 0xFFFF
+            self._sent[self._seq] = time.monotonic()
+            self._sent.pop((self._seq - 256) & 0xFFFF, None)
             return self._seq
 
     def mute(self, on):
@@ -89,6 +93,8 @@ class Link:
                 with self._cv:
                     if f.type == "telem":
                         self.telem, self._t_telem = f, time.monotonic()
+                        sent = self._sent.get(f.last_cmd_seq)
+                        self.cmd_lag = None if sent is None else self._t_telem - sent - f.cmd_age_ms / 1000
                         if self.on_telem:
                             try:
                                 self.on_telem(f)
@@ -136,21 +142,26 @@ class Link:
             return self._acks.pop(key).result_name
 
     # ------------------------------------------------------------------ commands
-    def _action(self, act, timeout):
-        seq = self._next_seq()
-        self._write(proto.action(seq, act))
-        return self._wait_ack(proto.T_ACTION, seq, timeout)
+    def _action(self, act, timeout, again=None):
+        """again [s]: repeat it this often until it is acknowledged (for actions that may arrive twice)."""
+        seq, end = self._next_seq(), time.monotonic() + timeout
+        while True:
+            self._write(proto.action(seq, act))
+            left = end - time.monotonic()
+            r = self._wait_ack(proto.T_ACTION, seq, min(left, again) if again else left)
+            if r != "timeout" or time.monotonic() >= end:
+                return r
 
     def takeoff(self, timeout=1.0):
         return self._action(proto.ACT_TAKEOFF, timeout)
 
     def land(self, timeout=1.0):
         self._vel = self._sticks = None
-        return self._action(proto.ACT_LAND, timeout)
+        return self._action(proto.ACT_LAND, timeout, again=0.1)
 
     def hover(self, timeout=1.0):
         self._vel = self._sticks = None
-        return self._action(proto.ACT_HOVER, timeout)
+        return self._action(proto.ACT_HOVER, timeout, again=0.1)
 
     def emergency(self, timeout=1.0):
         """Motors off at once (the craft falls). The only command that stops the motors in the air."""

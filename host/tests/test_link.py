@@ -264,3 +264,30 @@ def test_an_exception_in_on_telem_does_not_stop_reading():
         port.push(telem(seq=2))
         assert wait_for(lambda: seen == [1, 2])
         assert link.telem.seq == 2 and link.callback_errors == 1
+
+
+def test_hover_and_land_are_repeated_until_acknowledged():
+    """One lost frame left the vehicle on its own for a second after the gate."""
+    port = FakePort()
+    with Link(port, heartbeat_hz=0.001) as link:
+        def answer_the_third():
+            assert wait_for(lambda: len([f for f in port.frames() if f[3] == proto.T_ACTION]) >= 3)
+            f = [f for f in port.frames() if f[3] == proto.T_ACTION]
+            assert f[0] == f[1] == f[2]
+            port.push(ack(proto.T_ACTION, struct.unpack_from("<H", f[0], 4)[0]))
+        th = threading.Thread(target=answer_the_third)
+        th.start()
+        assert link.hover() == "ok"
+        th.join()
+
+
+def test_the_age_of_what_the_vehicle_has_heard():
+    port = FakePort()
+    with Link(port, heartbeat_hz=0.001) as link:
+        port.push(telem(seq=1, last_cmd_seq=999))
+        assert wait_for(lambda: link.telem is not None) and link.cmd_lag is None
+        seq = link._next_seq()
+        time.sleep(0.2)
+        port.push(telem(seq=2, last_cmd_seq=seq))
+        assert wait_for(lambda: link.cmd_lag is not None)
+        assert 0.1 < link.cmd_lag < 0.35

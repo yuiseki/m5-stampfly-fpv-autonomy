@@ -2,7 +2,8 @@
  * sfa_bridge — USB serial <-> ESP-NOW relay for the StampFly autonomy link. Runs on any ESP32-S3 with native USB.
  *
  * Host -> bridge: COBS-encoded sfa frames, each terminated by 0x00 (protocol/sfa_link.h). Every valid frame is sent
- * over ESP-NOW to the vehicle (unicast once found, broadcast before that).
+ * over ESP-NOW to the vehicle (unicast once found, broadcast before that), one at a time and of the setpoints only the
+ * newest (tx_latest.h).
  * Vehicle -> bridge: every valid sfa frame is forwarded to the host the same way.
  * Bridge -> host: SfaBridge status twice a second.
  *
@@ -25,6 +26,7 @@
 #include "freertos/task.h"
 #include "nvs_flash.h"
 #include "sfa_link.h"
+#include "tx_latest.h"
 
 #define HOP_DWELL_MS 600 /* longer than the 500 ms beacon period, so one dwell always catches a beacon */
 #define LOST_AFTER_MS 3000
@@ -46,6 +48,9 @@ static uint8_t s_channel = 1;
 static volatile uint32_t s_last_vehicle_ms;
 static volatile uint32_t s_tx_ok, s_tx_fail, s_rx_frames, s_rx_bad;
 static uint16_t s_status_seq;
+static tx_latest_t s_tx;
+static portMUX_TYPE s_tx_lock = portMUX_INITIALIZER_UNLOCKED;
+static TaskHandle_t s_tx_task;
 
 static uint32_t now_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
 
@@ -54,6 +59,10 @@ static void on_sent(const esp_now_send_info_t* info, esp_now_send_status_t st)
     (void)info;
     if (st == ESP_NOW_SEND_SUCCESS) s_tx_ok++;
     else s_tx_fail++;
+    taskENTER_CRITICAL(&s_tx_lock);
+    tx_done(&s_tx);
+    taskEXIT_CRITICAL(&s_tx_lock);
+    xTaskNotifyGive(s_tx_task);
 }
 
 static void on_recv(const esp_now_recv_info_t* info, const uint8_t* data, int len)
@@ -154,6 +163,25 @@ static void radio_task(void* arg)
     }
 }
 
+/* to the vehicle: the next frame as soon as the radio is done with the last */
+static void tx_task(void* arg)
+{
+    (void)arg;
+    tx_frame_t f;
+    for (;;) {
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(20));
+        taskENTER_CRITICAL(&s_tx_lock);
+        bool have = tx_next(&s_tx, now_ms(), &f);
+        taskEXIT_CRITICAL(&s_tx_lock);
+        if (have && esp_now_send(s_have_peer ? s_peer : BCAST, f.data, f.len) != ESP_OK) {
+            s_tx_fail++;
+            taskENTER_CRITICAL(&s_tx_lock);
+            tx_done(&s_tx); /* there will be no callback */
+            taskEXIT_CRITICAL(&s_tx_lock);
+        }
+    }
+}
+
 /* host -> vehicle */
 static void usb_task(void* arg)
 {
@@ -173,7 +201,10 @@ static void usb_task(void* arg)
             n_acc = 0;
             overflow = false;
             if (n == 0 || sfa_check(frame, n) < 0) continue;
-            esp_now_send(s_have_peer ? s_peer : BCAST, frame, n);
+            taskENTER_CRITICAL(&s_tx_lock);
+            tx_put(&s_tx, frame, (uint8_t)n);
+            taskEXIT_CRITICAL(&s_tx_lock);
+            xTaskNotifyGive(s_tx_task);
         }
     }
 }
@@ -197,6 +228,8 @@ void app_main(void)
     esp_wifi_start();
     esp_wifi_set_ps(WIFI_PS_NONE);          /* no power-save latency */
     set_channel(1);
+    tx_reset(&s_tx);
+    xTaskCreatePinnedToCore(tx_task, "tx", 4096, NULL, 7, &s_tx_task, 1);
     esp_now_init();
     esp_now_register_send_cb(on_sent);
     esp_now_register_recv_cb(on_recv);
