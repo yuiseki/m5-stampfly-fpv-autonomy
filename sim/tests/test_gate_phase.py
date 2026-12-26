@@ -81,7 +81,7 @@ TELEM = SimpleNamespace(state_name="FLYING", stick_inhibit=False, att=[0, 0, 0],
 
 
 @pytest.mark.parametrize("s, why", [(state(0.31), "through the gate"), (state(-0.6, age=1.5), "no corner"),
-                                    (state(-0.15, v=0.18), "off the centre"), (None, "lost the gate")])
+                                    (state(0.1, age=2.1), "no corner"), (state(-0.15, v=0.18), "off the centre"), (None, "lost the gate")])
 def test_what_ends_the_phase(checkpoint, s, why):
     tr = Tracker(s)
     if s is None:
@@ -93,6 +93,11 @@ def test_what_ends_the_phase(checkpoint, s, why):
 def test_off_the_centre_farther_away_is_the_policys_business(checkpoint):
     kind, sticks, info = GatePhase(StatePilot(checkpoint, 0.78), Tracker(state(-0.6, v=0.3)), 0.7, 5.0, 0.205).step(0.0, TELEM)
     assert kind == "sticks" and len(sticks) == 4 and info["est"].p[1] == 0.3
+
+
+def test_it_flies_on_blind_through_the_opening(checkpoint):
+    kind, *_ = GatePhase(StatePilot(checkpoint, 0.78), Tracker(state(0.1, age=1.5)), 0.7, 5.0, 0.205).step(0.0, TELEM)
+    assert kind == "sticks"
 
 
 def test_ready_only_when_sure_and_in_front():
