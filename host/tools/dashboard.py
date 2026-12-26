@@ -126,7 +126,8 @@ def draw_side(im, s):
         on_usb = v < NO_BATTERY_V
         text(im, "USB" if on_usb else f"{v:.2f} V", x1, 96, 0.75, DIM if on_usb else battery_color(v), 2, right=True)
         cv2.rectangle(im, (x0, 104), (x1, 114), GRID, 1)
-        cv2.rectangle(im, (x0 + 1, 105), (x0 + 1 + int((x1 - x0 - 2) * max(0.0, min(1.0, (v - 3.3) / 0.95))), 113), battery_color(v), -1)
+        if not on_usb:
+            cv2.rectangle(im, (x0 + 1, 105), (x0 + 1 + int((x1 - x0 - 2) * max(0.0, min(1.0, (v - 3.3) / 0.95))), 113), battery_color(v), -1)
         text(im, "HEIGHT", x0, 146, 0.42, DIM)
         text(im, f"{t.tof_bottom_mm / 1000.0:.2f} m", x1, 150, 0.75, CYAN, 2, right=True)
         text(im, "SPEED", x0, 180, 0.42, DIM)
