@@ -156,3 +156,31 @@ def test_finds_the_gate_again_after_being_carried_away():
         uv, use = fl.corners(t)
         f.frame(t, uv, use & (not away))
     assert f.ready and np.linalg.norm(f.state(t).p - fl.truth(t)[0]) < 0.05
+
+
+def test_things_seen_through_the_opening_are_not_taken_for_corners():
+    """In the last 20 cm the gate's corners are out of view; what the network then finds lies behind the gate."""
+    fl = Flight(outliers=0.0)
+    real = fl.corners
+
+    def corners(t):
+        uv, use = real(t)
+        if fl.truth(t)[0][0] > -0.22:
+            uv, use = np.tile([[250.0, 200.0]], (8, 1)) + fl.rng.normal(0, 60, (8, 2)), np.arange(8) < 3
+        return uv, use
+    fl.corners = corners
+    e = fl.run(7.4)                                   # 3 cm in front of the gate's plane
+    assert np.abs(e[-1, 1:4]).max() < 0.08 and np.abs(e[e[:, 0] > 6.5][:, 1:4]).max() < 0.10
+
+
+def test_one_image_read_the_wrong_way_does_not_restart_a_filter_its_corners_agree_with(monkeypatch):
+    """The pose of a flat gate from one image has a mirror twin, far from the gate hard to tell from the right one."""
+    fl = Flight(outliers=0.0)
+    alone = GateFilter._alone
+
+    def twin(self, t, uv, use, min_corners=5):
+        r = alone(self, t, uv, use, min_corners)
+        return r if r is None or self.x is None else (r[0], r[1] + np.radians(40), *r[2:])
+    monkeypatch.setattr(GateFilter, "_alone", twin)
+    fl.run(3.0)
+    assert fl.f.ready and fl.f.restarts == 0

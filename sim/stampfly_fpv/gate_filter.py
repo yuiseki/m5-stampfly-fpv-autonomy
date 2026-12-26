@@ -52,6 +52,9 @@ class State(NamedTuple):
     age: float           # [s] since the last frame that corrected the position
 
 
+MARGIN = 40.0                # [px] a corner expected farther than this outside the 640x480 picture is not looked for
+
+
 class GateFilter:
     def __init__(self, cfg, gate_height=None, pixel_std=4.0, gate_sigma=4.0):
         cc = cfg["course"]
@@ -193,7 +196,9 @@ class GateFilter:
                 d[j] += 1e-5
                 J[:, :, j] = (self._predict_uv(d, att)[0] - z) / 1e-5
             r = uv - z + J @ (x - self.x)                                # residual against the prior
-            ok = use & (depth > 0.03) & np.isfinite(r).all(1)
+            # only corners that should be in the picture: near the gate they are not, and what is found then lies behind it
+            seen = ((z > -MARGIN) & (z < np.array([640.0, 480.0]) + MARGIN)).all(1)
+            ok = use & seen & (depth > 0.03) & np.isfinite(r).all(1)
             for i in np.flatnonzero(ok):
                 S = J[i] @ self.C @ J[i].T + np.eye(2) * self.pixel_std ** 2
                 ok[i] = r[i] @ np.linalg.solve(S, r[i]) < self.gate_sigma ** 2
@@ -273,7 +278,8 @@ class GateFilter:
         r = self._alone(t, uv, use)
         if r is not None:
             far = np.linalg.norm(r[0] - self.x[:3]) > 0.3 or abs(_wrap(r[1] - self.x[PSI])) > np.radians(25)
-            self.elsewhere = self.elsewhere + 1 if far else 0
+            # one image alone has a mirror twin: it does not count against a filter that explains most of the corners
+            self.elsewhere = self.elsewhere + 1 if far and self.used < 0.7 * use.sum() else 0
         if use.sum() >= 4 and self.x[PU] < -0.5:
             self.agree.append(self.used / use.sum())
         if self.elsewhere >= 10 or (len(self.agree) == self.agree.maxlen and np.mean(self.agree) < 0.4):
