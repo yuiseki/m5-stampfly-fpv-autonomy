@@ -64,28 +64,31 @@ $LIM .venv/bin/python scripts/train_corners.py --out checkpoints/corners_mine --
 
 `--preview sheet.jpg` を付けると、訓練はせずに、訓練に使う画像と角の印を並べた絵を書き出します。訓練の前に目で確かめてください。
 
-**方策。** 作者は、真の位置を見る教師から始めて、見えるものを推定した状態に替え、条件を直しながら訓練を続けました。`teacher_short` の作り方は [setup.md](setup.md) にあります。60,000,000 ステップで約 55 分でした。
+**方策。** 何もない状態から 1 つのコマンドで育ちます。80,000,000 ステップで約 95 分でした。訓練中の成功率は 16,000,000 ステップ (約 20 分) で 0.87 に達し、その後はほとんど伸びていません。
 
 ```sh
-ONE="--override setup=cardboard_table_short_measured --override course.num_gates=1 --override course.room=[2.4,3.0,2.4] --override course.random_num_gates=false"
-FAST="--override reward.pass_speed=10.0 --override reward.pass_speed_cap=0.4"
-LINK="--override randomize.control_delay=[0.006,0.035]"
-T="$LIM .venv/bin/python scripts/train_teacher.py"
-$T --out checkpoints/teacher_heavy --init checkpoints/teacher_short/teacher.pkl --steps 30000000 $ONE
-$T --out checkpoints/teacher_pass --init checkpoints/teacher_heavy/teacher.pkl --steps 30000000 $ONE $FAST
-$T --state-policy --out checkpoints/state_home1 --init checkpoints/teacher_pass/teacher.pkl --steps 60000000 $ONE $FAST $LINK
-$T --state-policy --out checkpoints/state_home1b --init checkpoints/state_home1/teacher.pkl --steps 60000000 $ONE $FAST $LINK \
-    --override randomize.max_hover_duty=0.88 --override course.stop_beyond=0.45
-$T --state-policy --out checkpoints/state_home1c --init checkpoints/state_home1b/teacher.pkl --init-std 0.12 --steps 60000000 $ONE $FAST $LINK \
-    --override randomize.max_hover_duty=0.88 --override course.hand_over=0.30 --override course.stop_beyond=0.60
+ONE="--override setup=gate_on_stand --override course.num_gates=1 --override course.random_num_gates=false --override course.room=[3.6,3.0,2.4]"
+FLY="--override course.hand_over=0.3 --override course.stop_beyond=0.6 --override randomize.max_hover_duty=0.88 --override randomize.control_delay=[0.006,0.035]"
+$LIM .venv/bin/python scripts/train_teacher.py --state-policy --out checkpoints/state_mine --steps 80000000 $ONE $FLY \
+    --override reward.pass_speed=10.0 --override reward.time=0.05
 ```
+
+`reward.time` を外すと育ちません。ゲートを視野の中央に入れる報酬 (`reward.perception`、1 ステップに最大 0.05) が、くぐらずに浮いているだけで入り続けるからです。外して 46,000,000 ステップ訓練した方策は、成功率がほぼ 0、時間切れが 0.86 前後のままでした。この 1 項目だけを足すと育ちました。
+
+作者がそれまで使っていた `state_home1c` は、真の位置を見る教師から 5 段階訓練を継いだものです。同じ条件で比べた成績は変わりません。
+
+| 方策 | 作者の機体のモーターの偏り (4096 回) | 偏りがほぼ無い機体 (4096 回) | 全部をつないで (40 回) |
+|---|---|---|---|
+| `state_home1c` (5 段階) | 0.840 | 0.964 | 27 回 |
+| 上のコマンド | 0.843 | 0.965 | 29 回 |
+
+どれもシミュレーションの結果で、上のコマンドの方策はまだ実機で飛ばしていません。
 
 **通しで試す。**
 
 ```sh
-$LIM .venv/bin/python scripts/closed_loop_gate.py --policy checkpoints/state_home1c/teacher.pkl \
-    --corners checkpoints/corners_mine/corners.pkl --episodes 40 --override setup=gate_on_stand $LINK \
-    --override randomize.max_hover_duty=0.88 --override course.hand_over=0.3 --override course.stop_beyond=0.6
+$LIM .venv/bin/python scripts/closed_loop_gate.py --policy checkpoints/state_mine/teacher.pkl \
+    --corners checkpoints/corners_mine/corners.pkl --episodes 40 --override setup=gate_on_stand $FLY
 ```
 
 `--frames-dir <場所>` を付けると、機体のカメラの映像に見つけた角の印を付けて書き出します。

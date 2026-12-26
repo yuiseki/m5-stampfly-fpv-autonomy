@@ -37,7 +37,9 @@ def main():
     args = ap.parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    overrides = TRAIN_OVERRIDES + args.override
+    # courses of 1 to 3 gates in a big room, unless the setup is a loop round one gate in a room of its own
+    loop = config.load(overrides=args.override)["course"].get("loop", False)
+    overrides = ([] if loop else TRAIN_OVERRIDES) + args.override
     cfg = config.load(overrides=overrides)
     env = Env(cfg, randomize=not args.nominal)
     net, init, train = ppo.make_train(env, PPO, state_policy=args.state_policy)
