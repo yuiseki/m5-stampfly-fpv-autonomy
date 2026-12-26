@@ -68,6 +68,8 @@ def parse_args(argv=None):
     ap.add_argument("--shadow", action="store_true", help="send no sticks and do not take off: log only")
     ap.add_argument("--seconds", type=float, default=10.0, help="[s] shadow: how long to run")
     ap.add_argument("--hold", type=float, default=5.0, help="[s] position hold after FLYING before the policy")
+    ap.add_argument("--hold-height", type=float, help="[m] climb to this in position hold before the policy (default: with "
+                    "--gate-policy the height of the opening's centre; 0: stay at the stock takeoff height, about 0.58 m)")
     ap.add_argument("--duration", type=float, default=1.5, help="[s] the longest the policy has the sticks")
     ap.add_argument("--max-distance", type=float, default=2.5,
                     help="[m] hand back when the vehicle's estimate has moved this far")
@@ -86,6 +88,9 @@ def parse_args(argv=None):
     ap.add_argument("--hover-throttle", type=float, default=0.5,
                     help="shadow: the hover throttle the stick history starts with (in flight it is measured)")
     ap.add_argument("--i-have-approval", action="store_true")
+    ap.add_argument("--wait-for", metavar="FILE", help="load everything, then wait until this file exists (it is removed) "
+                    "and take off at once if both links are good: nobody should stand waiting for a takeoff")
+    ap.add_argument("--wait-timeout", type=float, default=1800.0, help="[s] with --wait-for: give up after this")
     return ap.parse_args(argv)
 
 
@@ -196,6 +201,23 @@ def session(a, pilot, frames, tracker=None):
     return rc
 
 
+def link_trouble(link, frames, seconds=2.0, telemetry=42.0, camera=30.0, gap=0.25):
+    """Watch both links for a moment. None if they are good enough to take off, or what is wrong."""
+    t0 = last = time.monotonic()
+    seq, n, worst, f0 = None, 0, 0.0, frames.received
+    while (now := time.monotonic()) - t0 < seconds:
+        t = link.telem
+        if t is not None and t.seq != seq:
+            worst, last, n, seq = max(worst, now - last), now, n + (seq is not None), t.seq
+        time.sleep(0.002)
+    worst = max(worst, time.monotonic() - last)
+    fps = (frames.received - f0) / seconds
+    print(f"links: telemetry {n / seconds:.0f}/s, longest gap {1e3 * worst:.0f} ms, camera {fps:.0f} frames/s", flush=True)
+    if n / seconds < telemetry or worst > gap:
+        return f"telemetry {n / seconds:.0f}/s with a gap of {1e3 * worst:.0f} ms"
+    return f"camera {fps:.0f} frames/s" if fps < camera else None
+
+
 def fly(a, link, pilot, frames, log, interrupts, tracker=None):
     def wait(pred, timeout, phase="", emergency_at=2):
         t0 = time.monotonic()
@@ -224,6 +246,20 @@ def fly(a, link, pilot, frames, log, interrupts, tracker=None):
             return f"battery {t.battery_mv} mV"
         return None
 
+    if a.wait_for:
+        go, t0 = Path(a.wait_for), time.monotonic()
+        go.unlink(missing_ok=True)                     # one left over from before is no approval
+        print("ready, waiting for", go, flush=True)
+        while not go.exists():
+            if interrupts[0] or time.monotonic() - t0 > a.wait_timeout:
+                print("not started")
+                return 1
+            time.sleep(0.02)
+        go.unlink()
+        why = link_trouble(link, frames)
+        if why:
+            print("refused:", why)
+            return 2
     if wait(lambda t: True, 3.0) != "ok":
         print("no telemetry")
         return 1
@@ -269,7 +305,18 @@ def fly(a, link, pilot, frames, log, interrupts, tracker=None):
             return bad[0] is not None
 
         hold = []                              # (time [s], throttle, climb rate) of position hold
-        r = wait(hold_bad, a.hold - 1.0, "hold")
+        target = a.hold_height if a.hold_height is not None else getattr(tracker.filter, "hgate", 0.0) if tracker else 0.0
+        r = "timeout"
+        if target and -link.telem.pos[2] < target - 0.03:
+            r = wait(hold_bad, 1.0, "hold")                                # the stock takeoff settles first
+            if r == "timeout":
+                link.set_velocity(0.0, 0.0, 0.2, 0.0)
+                r = wait(lambda t: hold_bad(t) or -t.pos[2] >= target - 0.02, 3.0, "climb")
+                r = "timeout" if r == "ok" and bad[0] is None else r       # there, or as high as 3 s took it
+                if r == "timeout":
+                    print(f"hover at {-link.telem.pos[2]:.2f} m:", link.hover(), flush=True)
+        if r == "timeout":
+            r = wait(hold_bad, a.hold - 1.0, "hold")
         if r == "timeout" and tracker:
             r = wait(lambda t: hold_bad(t) or gate_ready(tracker.state(), tracker.half), a.find_timeout, "hold")
             if r == "timeout":

@@ -1,4 +1,5 @@
 """The real-vehicle runner's pieces without a vehicle: forwarded frames in, the policy phase, the pilot's history."""
+import threading
 import time
 from types import SimpleNamespace
 
@@ -232,6 +233,10 @@ class FlightLink:
     def set_sticks(self, *s):
         self.sticks.append(s)
 
+    def set_velocity(self, vx, vy, up, yaw):
+        self.calls.append("climb")
+        self.telem.pos = [0.0, 0.0, -0.73]
+
     def hover(self):
         self.calls.append("hover")
         return "OK"
@@ -344,3 +349,57 @@ def test_pilot_clamps_the_pitch_stick_to_the_floor_and_remembers_what_it_sent():
     assert free[2] < 0.3 and held[2] == pytest.approx(0.3)
     assert np.allclose(held[[0, 1, 3]], free[[0, 1, 3]])
     assert pilot.act_hist[0, 2] == pytest.approx(0.3)
+
+
+# ------------------------------------------------------------------ loaded and waiting
+class Streaming:
+    """Telemetry and camera frames that arrive at given rates while someone watches."""
+
+    def __init__(self, telemetry=50, camera=41):
+        self.t0, self.rates, self.bad = time.monotonic(), (telemetry, camera), 0
+
+    @property
+    def telem(self):
+        return SimpleNamespace(seq=int((time.monotonic() - self.t0) * self.rates[0]))
+
+    @property
+    def received(self):
+        return int((time.monotonic() - self.t0) * self.rates[1])
+
+
+@pytest.mark.parametrize("telemetry, camera, wrong", [(50, 41, None), (30, 41, "telemetry"), (50, 5, "camera"), (0, 0, "telemetry")])
+def test_the_link_check(telemetry, camera, wrong):
+    s = Streaming(telemetry, camera)
+    why = fly_policy.link_trouble(s, s, seconds=0.5)
+    assert why is None if wrong is None else wrong in why
+
+
+def test_it_waits_for_the_file_and_an_old_one_does_not_count(tmp_path, monkeypatch):
+    go = tmp_path / "go"
+    go.touch()                                                   # left over from an earlier flight
+    link, log = FlightLink(battery_mv=4200), fly_policy.Log(tmp_path / "w.csv")
+    monkeypatch.setattr(fly_policy, "link_trouble", lambda *_: None)
+    a = fast_args(tmp_path, "--wait-for", str(go), "--wait-timeout", "0.3")
+    assert fly_policy.fly(a, link, FakePilot(), LiveFrames(), log, [0]) == 1 and link.calls == []
+    a.wait_timeout = 5.0
+    threading.Timer(0.3, go.touch).start()
+    assert fly_policy.fly(a, link, FakePilot(), LiveFrames(), log, [0]) == 0
+    assert link.calls[0] == "takeoff" and not go.exists()
+    log.close()
+
+
+def test_it_does_not_take_off_on_a_bad_link(tmp_path, monkeypatch, capsys):
+    go, link, log = tmp_path / "go", FlightLink(battery_mv=4200), fly_policy.Log(tmp_path / "b.csv")
+    monkeypatch.setattr(fly_policy, "link_trouble", lambda *_: "telemetry 12/s")
+    threading.Timer(0.1, go.touch).start()
+    assert fly_policy.fly(fast_args(tmp_path, "--wait-for", str(go)), link, FakePilot(), LiveFrames(), log, [0]) == 2
+    assert link.calls == [] and "telemetry 12/s" in capsys.readouterr().out
+    log.close()
+
+
+def test_it_climbs_to_the_asked_height_before_the_policy(tmp_path):
+    link, log = FlightLink(battery_mv=4200), fly_policy.Log(tmp_path / "h.csv")
+    link.telem.pos = [0.0, 0.0, -0.58]
+    assert fly_policy.fly(fast_args(tmp_path, "--hold-height", "0.73"), link, FakePilot(), LiveFrames(), log, [0]) == 0
+    log.close()
+    assert link.calls == ["takeoff", "climb", "hover", "hover", "land"]

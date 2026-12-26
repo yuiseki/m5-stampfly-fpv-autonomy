@@ -52,6 +52,7 @@ def main():
     ap.add_argument("--every", type=int, default=1, help="look at every n-th frame only (a slow computer)")
     ap.add_argument("--extra-latency", type=float, default=0.0, help="[s] more from frame to position (a slow computer)")
     ap.add_argument("--nominal", action="store_true")
+    ap.add_argument("--hover-error", type=float, default=0.0, help="the measured hover throttle is wrong by this")
     ap.add_argument("--floor-step", type=float, nargs=2, metavar=("LOW", "HIGH"),
                     help="[m] something flat of this height lies on the floor somewhere on the way (a treadmill, a mattress), "
                          "0.7 m by 1.4 m: the downward sensor measures its top. Its place and height differ per episode")
@@ -152,7 +153,7 @@ def main():
             now[0] += 0.02
         found = now[0]
         if gate_ready(tr.state(), env.half):
-            phase = GatePhase(pilot, tr, float(dom.hover_thr), a.duration * a.laps, env.half, a.hand_over, laps=a.laps)
+            phase = GatePhase(pilot, tr, float(dom.hover_thr) + a.hover_error, a.duration * a.laps, env.half, a.hand_over, laps=a.laps)
             while True:
                 kind, out, info = phase.step(now[0], m)
                 rel = Rg.T @ (np.asarray(s.body.pos) - gp)
