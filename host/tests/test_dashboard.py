@@ -75,3 +75,71 @@ def test_usb_power_is_not_shown_as_an_empty_battery(model):
     model.on_telem(telem(battery_mv=1680))
     im = D.draw(model.snapshot(), None)
     assert not (im[70:120, D.VW:] == D.BAD).all(2).any()
+
+
+def news(t_telem=-1e9, t_image=-1e9):
+    return SimpleNamespace(t_telem=t_telem, t_image=t_image)
+
+
+def test_the_screensaver_starts_after_five_minutes_without_any_news():
+    s = D.Saver(300.0, now=0.0)
+    assert not s.active(299.0, news()) and s.active(300.0, news())
+    assert not D.Saver(0.0, now=0.0).active(1e6, news())                    # 0 turns it off
+
+
+@pytest.mark.parametrize("kind", ["t_telem", "t_image"])
+def test_telemetry_or_video_ends_it_at_once_and_holds_it_off(kind):
+    s = D.Saver(300.0, now=0.0)
+    assert s.active(400.0, news())
+    assert not s.active(400.1, news(**{kind: 400.05}))
+    assert not s.active(700.0, news(**{kind: 400.05})) and s.active(700.1, news(**{kind: 400.05}))
+
+
+def test_a_touch_ends_it_for_another_five_minutes():
+    s = D.Saver(300.0, now=0.0)
+    assert s.active(400.0, news())
+    s.touch(400.0)
+    assert not s.active(699.0, news()) and s.active(700.0, news())
+
+
+def test_the_snapshot_tells_when_the_last_news_came(model):
+    model.on_telem(telem())
+    model.now += 500
+    model.on_jpeg(b"x")
+    s = model.snapshot()
+    assert s.telem is None and (s.t_telem, s.t_image) == (100.0, 600.0)
+
+
+def test_the_logo_stays_on_the_screen_and_changes_colour_at_each_wall(tmp_path):
+    s, seen, places = D.Saver(300.0, now=0.0, logo=str(tmp_path / "none.png")), set(), set()
+    for i in range(3000):
+        color = s.color
+        x, y, vx, vy = s.x, s.y, s.vx, s.vy
+        im = s.draw(i / 30.0)
+        ys, xs = np.nonzero(im.any(2))
+        assert im.shape == (D.H, D.W, 3) and len(xs) > 200
+        assert 0 <= s.x <= D.W - D.LOGO_W and 0 <= s.y <= D.H - D.LOGO_H
+        assert xs.min() >= int(s.x) and xs.max() < int(s.x) + D.LOGO_W and ys.min() >= int(s.y) and ys.max() < int(s.y) + D.LOGO_H
+        assert (s.color != color) == ((s.vx, s.vy) != (vx, vy))
+        seen.add(s.color)
+        places.add((int(s.x), int(s.y)))
+    assert len(seen) == len(D.LOGO_COLORS) and len(places) > 1000
+    s.draw(5000.0)                                                          # a long pause does not throw it off the screen
+    assert 0 <= s.x <= D.W - D.LOGO_W and 0 <= s.y <= D.H - D.LOGO_H
+
+
+def test_the_logos_shape_is_the_alpha_of_the_picture(tmp_path):
+    import cv2
+    rgba = np.zeros((60, 100, 4), np.uint8)                                 # black on transparent, like the usual logo file
+    rgba[:, :50, 3] = 255
+    cv2.imwrite(str(tmp_path / "logo.png"), rgba)
+    mask = D.load_logo(str(tmp_path / "logo.png"))
+    assert mask.shape == (D.LOGO_H, D.LOGO_W) and mask[:, :60].min() > 250 and mask[:, 80:].max() < 5
+
+
+def test_only_a_touchscreen_counts_as_touch(tmp_path):
+    for name, key in (("event0", "10000000000000 0"), ("event1", "400 0 0 0 0 0"), ("event2", "ffffc000000000 3ff 0 400000320fc200 1 0"), ("event3", "0")):
+        d = tmp_path / name / "device" / "capabilities"
+        d.mkdir(parents=True)
+        (d / "key").write_text(key + "\n")
+    assert D.touch_devices(tmp_path) == ["/dev/input/event1"]

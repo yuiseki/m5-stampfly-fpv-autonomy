@@ -9,6 +9,9 @@ no browser. Made for a Raspberry Pi with a 720x480 display and the ESP-NOW bridg
 Watch only: the vehicle gets nothing but the link's heartbeat. The dashboard owns the bridge's serial port, so stop it
 before running a flight tool on this computer. The bridge may be plugged in later or pulled out: it is looked for again
 every second (by BRIDGE_MAC of local.env, else the first Espressif device).
+
+Five minutes without telemetry and without video (--saver) bring a bouncing logo; a touch, telemetry or video ends it.
+The logo is any PNG with an alpha channel (--logo, default ~/images/dvd-logo.png); without the file it is a word.
 """
 import argparse
 import csv
@@ -16,6 +19,7 @@ import glob
 import math
 import mmap
 import os
+import select
 import signal
 import socket
 import struct
@@ -43,6 +47,9 @@ GOOD, WARN, BAD = (120, 210, 90), (60, 190, 250), (70, 70, 245)
 CYAN, ORANGE = (230, 200, 70), (60, 150, 250)
 LOW_V, WEAK_V = 3.4, 3.75                          # [V] land now; too weak to fly on (docs/sim/gate-state.md)
 NO_BATTERY_V = 2.5                                  # the reading on USB power alone is 1.68 V
+LOGO_W, LOGO_H = 140, 84                           # the bouncing logo, its colours and speed [px/s] are those of
+LOGO_COLORS = ((80, 80, 255), (255, 200, 80), (120, 255, 120), (80, 220, 255), (255, 120, 220), (80, 150, 255))
+LOGO_SPEED = (62.5, 50.0)                          # yuiseki/pi-maplibre-native-slint-touch
 STALE = 1.0                                        # [s] without news: show it as gone
 
 
@@ -76,7 +83,7 @@ class Model:
             now = self.clock()
             rate = lambda q: sum(t > now - 2.0 for t in q) / 2.0                 # noqa: E731
             return SimpleNamespace(now=now, telem=self.telem if now - self.t_telem < STALE else None,
-                                   jpeg=self.image if now - self.t_image < STALE else None, t_image=self.t_image,
+                                   jpeg=self.image if now - self.t_image < STALE else None, t_image=self.t_image, t_telem=self.t_telem,
                                    telem_rate=rate(self.telem_times), fps=rate(self.image_times),
                                    history=list(self.history), bridge=self.bridge)
 
@@ -182,6 +189,47 @@ def draw(s, frame):
     return im
 
 
+# ------------------------------------------------------------------ screensaver
+def load_logo(path):
+    """The logo's shape (LOGO_H, LOGO_W) from the PNG's alpha channel, or a word if there is no such picture."""
+    im = cv2.imread(os.path.expanduser(path), cv2.IMREAD_UNCHANGED)
+    if im is not None and im.ndim == 3 and im.shape[2] == 4:
+        return cv2.resize(im[:, :, 3], (LOGO_W, LOGO_H), interpolation=cv2.INTER_AREA)
+    mask = np.zeros((LOGO_H, LOGO_W), np.uint8)
+    cv2.putText(mask, "StampFly", (6, LOGO_H // 2 + 8), cv2.FONT_HERSHEY_SIMPLEX, 0.9, 255, 2, cv2.LINE_AA)
+    return mask
+
+
+class Saver:
+    """A bouncing logo after `after` seconds without telemetry, video or touch (0: never)."""
+
+    def __init__(self, after, now, logo="~/images/dvd-logo.png"):
+        self.after, self.t_touch, self.mask = after, now, load_logo(logo)
+        self.x, self.y, (self.vx, self.vy) = 40.0, 40.0, LOGO_SPEED
+        self.color, self.t = 0, None
+
+    def touch(self, now):
+        self.t_touch = now
+
+    def active(self, now, s):
+        return self.after > 0 and now - max(self.t_touch, s.t_telem, s.t_image) >= self.after
+
+    def draw(self, now):
+        dt = 0.0 if self.t is None else min(now - self.t, 0.1)
+        self.t = now
+        v = self.vx, self.vy
+        self.x, self.y = self.x + self.vx * dt, self.y + self.vy * dt
+        if not 0 <= self.x <= W - LOGO_W:
+            self.x, self.vx = (0.0, abs(self.vx)) if self.x < 0 else (float(W - LOGO_W), -abs(self.vx))
+        if not 0 <= self.y <= H - LOGO_H:
+            self.y, self.vy = (0.0, abs(self.vy)) if self.y < 0 else (float(H - LOGO_H), -abs(self.vy))
+        if (self.vx, self.vy) != v:
+            self.color = (self.color + 1) % len(LOGO_COLORS)
+        im, x, y = np.zeros((H, W, 3), np.uint8), int(self.x), int(self.y)
+        im[y:y + LOGO_H, x:x + LOGO_W] = self.mask[..., None] / 255.0 * LOGO_COLORS[self.color]
+        return im
+
+
 # ------------------------------------------------------------------ screen
 class Framebuffer:
     """/dev/fb0, with the text console cleared and its cursor hidden, which would blink through the picture."""
@@ -242,6 +290,34 @@ def read_bridge(model, port, stop):
             stop.wait(1.0)
 
 
+def touch_devices(root="/sys/class/input"):
+    """The input devices that report BTN_TOUCH: not the keyboards and buttons, which HDMI and audio devices pretend to be."""
+    found = []
+    for f in sorted(Path(root).glob("event*/device/capabilities/key")):
+        words = f.read_text().split()[::-1]        # of 64 bits, the highest first
+        if len(words) > 0x14A // 64 and int(words[0x14A // 64], 16) >> 0x14A % 64 & 1:
+            found.append(f"/dev/input/{f.parents[2].name}")
+    return found
+
+
+def read_touch(saver, stop, clock=time.monotonic):
+    while not stop.is_set():
+        fds = []
+        try:
+            for dev in touch_devices():
+                fds.append(os.open(dev, os.O_RDONLY | os.O_NONBLOCK))
+            while fds and not stop.is_set():
+                for fd in select.select(fds, [], [], 0.3)[0]:
+                    if os.read(fd, 4096):
+                        saver.touch(clock())
+        except OSError as e:                       # no permission (group input), or unplugged: look again
+            print(f"touch: {e}", file=sys.stderr)
+        finally:
+            for fd in fds:
+                os.close(fd)
+        stop.wait(5.0)
+
+
 def read_frames(model, bind, stop):
     host, port = bind.rsplit(":", 1)
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
@@ -280,17 +356,23 @@ def main():
     ap.add_argument("--png", help="write one picture here after --seconds instead of using the screen")
     ap.add_argument("--seconds", type=float, default=0.0, help="end after this long (0: run on)")
     ap.add_argument("--replay", help="show this flight log instead of the bridge")
+    ap.add_argument("--saver", type=float, default=300.0, help="[s] without telemetry and video until the screensaver (0: never)")
+    ap.add_argument("--logo", default="~/images/dvd-logo.png", help="a PNG with an alpha channel for the screensaver")
     a = ap.parse_args()
     stop, model = threading.Event(), Model()
+    saver = Saver(a.saver, time.monotonic(), a.logo)
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: stop.set())
     threads = [threading.Thread(target=read_frames, args=(model, a.frames, stop), daemon=True),
                threading.Thread(target=replay, args=(model, a.replay, stop), daemon=True) if a.replay else
                threading.Thread(target=read_bridge, args=(model, a.port, stop), daemon=True)]
+    if not a.png:
+        threads.append(threading.Thread(target=read_touch, args=(saver, stop), daemon=True))
     for t in threads:
         t.start()
     screen = None if a.png else Framebuffer(a.fb)
     frame, shown, t0, drawn, busy, im = None, None, time.monotonic(), 0, 0.0, None
+    saving = False
     try:
         while not stop.is_set() and (not a.seconds or time.monotonic() - t0 < a.seconds):
             t = time.monotonic()
@@ -300,7 +382,10 @@ def main():
             elif s.t_image != shown:
                 new = cv2.imdecode(np.frombuffer(s.jpeg, np.uint8), cv2.IMREAD_COLOR)
                 frame, shown = new if new is not None else frame, s.t_image
-            im = draw(s, frame)
+            if saver.active(s.now, s) != saving:
+                saving = not saving
+                print("screensaver", "on" if saving else "off", flush=True)
+            im = saver.draw(s.now) if saving else draw(s, frame)
             if screen:
                 screen.show(im)
             drawn, busy = drawn + 1, busy + time.monotonic() - t
