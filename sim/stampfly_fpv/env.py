@@ -163,7 +163,13 @@ class Env:
         self.room = jnp.asarray(self.cc["room"], jnp.float32)
         self.half = self.cc["gate_inner"] / 2
         self.circuit = bool(self.cc.get("circuit", False))     # gates in a closed loop, flown for `laps` laps
-        self.laps = int(self.cc.get("laps", 1)) if self.circuit else 1
+        # loop: one gate flown round and round for `laps` passes, on the way back past a point loop_radius beside it
+        self.loop = bool(self.cc.get("loop", False)) and not self.circuit
+        self.loop_radius = float(self.cc.get("loop_radius", 0.75))
+        self.loop_side = float(self.cc.get("loop_side", 1))
+        if self.loop and (self.cc["num_gates"] != 1 or self.cc.get("random_num_gates", False)):
+            raise ValueError("course.loop is flown round one gate: course.num_gates=1, course.random_num_gates=false")
+        self.laps = int(self.cc.get("laps", 1)) if self.circuit or self.loop else 1
         # stop_time > 0: after the last gate the episode goes on for this long; the vehicle has to stop (reward.stop
         # on |v|^2) without hitting anything, and only then is it a success (not on circuits)
         self.stop_time = 0.0 if self.circuit else float(self.cc.get("stop_time", 0.0))
@@ -398,6 +404,10 @@ class Env:
         g = self._gate_index(s.gate, s.course)
         x = (C.gate_rot(s.course.yaw[g]).T @ (s.body.pos - s.course.pos[g]))[0]
         coast = x > -ec["coast_from"]
+        if self.loop:                                 # nor is there a position while the camera looks elsewhere
+            to = s.course.pos[g] - s.body.pos
+            axis = V.quat_to_rot(s.body.quat) @ self.cam_axis_body(s.domain)
+            coast = coast | (axis @ to < jnp.cos(jnp.radians(ec["see_deg"])) * jnp.linalg.norm(to))
         f = jnp.exp(-dt / ec["wander_time"])
         q = jnp.sqrt(1 - f * f)
         e = s.est
@@ -422,6 +432,7 @@ class Env:
         nxt = Rg.T @ (crs.pos[g2] - crs.pos[g])
         dyaw = crs.yaw[g2] - crs.yaw[g]
         last = (s.gate >= crs.num * self.laps - 1).astype(jnp.float32)
+        last = jnp.ones(()) if self.loop else last          # every lap of a loop is flown alike, as a single gate
         return self.assemble_state_obs(rel, vel, V.quat_to_rot(q), s.body.omega, crs.pos[g][2],
                                        s.act_hist.at[:, 0].add(self.STATE_HOVER - s.domain.hover_thr), nxt, dyaw, last)
 
@@ -498,6 +509,12 @@ class Env:
             return jnp.minimum(gate, crs.num * self.laps - 1) % crs.num
         return jnp.minimum(gate, crs.num - 1)
 
+    def loop_dist(self, p, behind):
+        """Distance still to fly to the gate's centre from p (gate frame) in a loop round one gate: straight on in front
+        of the gate, past the point beside it from behind."""
+        beside = jnp.array([0.0, self.loop_side * self.loop_radius, 0.0])
+        return jnp.where(behind, jnp.linalg.norm(p - beside) + self.loop_radius, jnp.linalg.norm(p))
+
     def gate_index(self, s):
         return self._gate_index(s.gate, s.course)
 
@@ -551,6 +568,9 @@ class Env:
         goal = crs.pos[gn] + jnp.where(through, self.stop_beyond, 0.0) * C.gate_rot(crs.yaw[gn])[:, 0]
         dist = jnp.linalg.norm(goal - s1.body.pos)
         prev_d = jnp.where(passed, jnp.linalg.norm(goal - s0.body.pos), s0.prev_dist)
+        if self.loop:                                 # between two passes the goal is the gate again, by the way round
+            dist = jnp.where(through, dist, self.loop_dist(p1, p1[0] >= 0))
+            prev_d = jnp.where(passed & ~through, self.loop_dist(p0, True), prev_d)
         rw = self.rw
         R = V.quat_to_rot(s1.body.quat)
         axis = R @ self.cam_axis_body(s1.domain)

@@ -1,0 +1,23 @@
+# One gate flown round and round: through it, round its side, back in front of it, and through again. The gate and its
+# stands are those of gate_on_stand. The room is what the loop needs at least; measure yours before flying.
+base: gate_on_stand.yaml
+course:
+  loop: true
+  loop_radius: 0.75             # [m] the way back leads past a point this far beside the gate's centre
+  loop_side: 1                  # 1: round the right side (seen flying through), -1: round the left
+  laps: 3                       # passes per episode
+  num_gates: 1
+  random_num_gates: false
+  gate_at_centre: true
+  room: [3.6, 3.6, 2.4]
+  episode_time: 8.0             # [s] per lap
+  hand_over: 0.3
+  stop_beyond: 0.6
+reward:
+  time: 0.05                    # takes back what looking at the gate earns; without it hovering in front pays best
+  pass_speed: 10.0
+randomize:
+  max_hover_duty: 0.88
+  control_delay: [0.006, 0.035]
+estimator:
+  see_deg: 35                   # the gate's centre farther than this from the optical axis: no position from the camera

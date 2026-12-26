@@ -53,6 +53,7 @@ course:
   circuit: false                # true: num_gates gates in a closed loop, flown round and round (course.sample_circuit)
   laps: 2                       # circuit: laps per episode
   circuit_oval: 0.0             # circuit: the ring is squashed into an oval by up to this fraction (0 = a circle)
+  loop: false                   # true: one gate flown round and round, `laps` passes (setups/loop_one_gate.yaml)
   circuit_start: 0.55           # circuit: the start is this many gate spacings before gate 0, on the loop
 
 vehicle_radius: 0.06            # [m] collision sphere (motor tips about 0.04 m from the centre, plus guards)
