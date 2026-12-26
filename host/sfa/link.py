@@ -180,7 +180,7 @@ class Link:
         """Angle-mode sticks while FLYING: throttle [0, 1] is direct thrust (the caller holds the height), roll
         right / pitch nose up / yaw clockwise in [-1, 1] (tilt = stick * 30 deg, yaw rate = stick * 5 rad/s).
         Streamed until changed. The vehicle goes back to position hold 0.1 s after the stream stops
-        (stop_stream(), hover(), set_velocity()), and when its estimated height leaves 0.2..1.6 m or its estimated
+        (stop_stream(), hover(), set_velocity()), and when its estimated height exceeds 1.6 m, stays below 0.2 m for 1.5 s, or its estimated
         horizontal speed exceeds 2 m/s; after those two it refuses sticks until hover()."""
         if not proto.finite(throttle, roll, pitch, yaw):
             raise ValueError("sticks must be finite")
