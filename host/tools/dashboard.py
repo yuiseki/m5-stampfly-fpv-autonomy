@@ -12,7 +12,6 @@ every second (by BRIDGE_MAC of local.env, else the first Espressif device).
 """
 import argparse
 import csv
-import fcntl
 import glob
 import math
 import mmap
@@ -182,8 +181,7 @@ def draw(s, frame):
 
 # ------------------------------------------------------------------ screen
 class Framebuffer:
-    """/dev/fb0, with the text console kept from drawing over it."""
-    KDSETMODE, KD_TEXT, KD_GRAPHICS = 0x4B3A, 0, 1
+    """/dev/fb0, with the text console cleared and its cursor hidden, which would blink through the picture."""
 
     def __init__(self, path="/dev/fb0", tty="/dev/tty1"):
         info = Path("/sys/class/graphics") / Path(path).name
@@ -196,8 +194,8 @@ class Framebuffer:
         self.mem = np.frombuffer(self.map, np.uint8).reshape(self.h, self.stride)
         self.tty = None
         try:
-            self.tty = os.open(tty, os.O_RDWR)
-            fcntl.ioctl(self.tty, self.KDSETMODE, self.KD_GRAPHICS)
+            self.tty = os.open(tty, os.O_WRONLY | os.O_NOCTTY)
+            os.write(self.tty, b"\033[?25l\033[2J\033[H")
         except OSError as e:
             print(f"{tty}: {e}; the console may write over the picture", file=sys.stderr)
 
@@ -211,7 +209,7 @@ class Framebuffer:
     def close(self):
         self.mem[:] = 0
         if self.tty is not None:
-            fcntl.ioctl(self.tty, self.KDSETMODE, self.KD_TEXT)
+            os.write(self.tty, b"\033[?25h")
             os.close(self.tty)
 
 
