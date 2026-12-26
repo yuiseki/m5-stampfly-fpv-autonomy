@@ -7,10 +7,12 @@
  * Bridge -> host: SfaBridge status twice a second.
  *
  * Finding the vehicle: the vehicle broadcasts telemetry at 2 Hz until a bridge talks to it. Until telemetry is heard
- * (or after 3 s without it) the bridge hops channels 1..13, 600 ms each, and locks on the first vehicle it hears.
+ * (or after 3 s without it) the bridge hops channels 1..13, 600 ms each, and stays on the one where it hears a vehicle
+ * loudest (chan_scan.h): a close one is also heard on the channels next to its own.
  */
 #include <string.h>
 
+#include "chan_scan.h"
 #include "driver/usb_serial_jtag.h"
 #include "esp_event.h"
 #include "esp_mac.h"
@@ -31,6 +33,7 @@
 
 typedef struct {
     uint8_t mac[6];
+    int8_t rssi;
     uint8_t len;
     uint8_t data[SFA_MAX_FRAME];
 } rx_item_t;
@@ -58,6 +61,7 @@ static void on_recv(const esp_now_recv_info_t* info, const uint8_t* data, int le
     if (len <= 0 || len > SFA_MAX_FRAME) return;
     rx_item_t it;
     memcpy(it.mac, info->src_addr, 6);
+    it.rssi = info->rx_ctrl ? info->rx_ctrl->rssi : -127;
     it.len = (uint8_t)len;
     memcpy(it.data, data, len);
     xQueueSend(s_rx, &it, 0);
@@ -108,6 +112,9 @@ static void radio_task(void* arg)
     (void)arg;
     rx_item_t it;
     uint32_t next_hop = now_ms() + HOP_DWELL_MS, next_status = now_ms();
+    bool scanning = true; /* from app_main: on channel 1, nothing heard yet */
+    chan_scan_t scan;
+    chan_scan_reset(&scan);
     for (;;) {
         if (xQueueReceive(s_rx, &it, pdMS_TO_TICKS(10)) == pdTRUE) {
             int t = sfa_check(it.data, it.len);
@@ -120,16 +127,24 @@ static void radio_task(void* arg)
                     add_peer(s_peer);
                 }
                 if (memcmp(it.mac, s_peer, 6) == 0) {
-                    s_last_vehicle_ms = now_ms();
+                    if (scanning) chan_scan_heard(&scan, s_channel, it.rssi);
+                    else s_last_vehicle_ms = now_ms();
                     s_rx_frames++;
                     host_write_frame(it.data, it.len);
                 }
             }
         }
         uint32_t now = now_ms();
-        bool lost = !s_have_peer || now - s_last_vehicle_ms > LOST_AFTER_MS;
-        if (lost && (int32_t)(now - next_hop) >= 0) {
-            set_channel(s_channel % 13 + 1);
+        if (!scanning && now - s_last_vehicle_ms > LOST_AFTER_MS) {
+            scanning = true;
+            chan_scan_reset(&scan);
+            set_channel(1);
+            next_hop = now + HOP_DWELL_MS;
+        } else if (scanning && (int32_t)(now - next_hop) >= 0) {
+            bool stay;
+            set_channel(chan_scan_next(&scan, s_channel, &stay));
+            scanning = !stay;
+            s_last_vehicle_ms = now;
             next_hop = now + HOP_DWELL_MS;
         }
         if ((int32_t)(now - next_status) >= 0) {
