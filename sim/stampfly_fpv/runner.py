@@ -206,7 +206,9 @@ class GatePhase:
                 return "end", "stick mode ended by the vehicle (height or speed limit)", info
         R = body_rot(telem.att[0], telem.att[1], s.yaw)
         sticks = self.pilot.act(s.p, s.v, R, telem.gyro)
-        if self.no_brake is not None and s.p[0] > -self.no_brake and sticks[2] > 0.0 and s.v[0] < self.no_brake_below:
+        # in a loop only in the opening itself: behind it the way back begins with a brake, and without one it drifted off for good
+        opening = self.laps == 1 or (s.p[0] < 0.25 and coming)
+        if self.no_brake is not None and opening and s.p[0] > -self.no_brake and sticks[2] > 0.0 and s.v[0] < self.no_brake_below:
             sticks[2] = 0.0                      # no nose up in the opening: it stopped 18 cm behind the gate and drifted back
             self.pilot.act_hist[0][2] = 0.0      # what was sent, not what the policy asked for
         return "sticks", tuple(float(x) for x in sticks), info
