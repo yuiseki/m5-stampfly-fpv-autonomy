@@ -68,6 +68,8 @@ def main():
                     help="[m] something flat lies here, in the gate's frame (a treadmill under the gate): -1.3 0.4 -0.4 0.3 0.13")
     ap.add_argument("--steady-height", type=float, metavar="SD", help="[m] the vehicle tells a floor that changes its height from a movement of "
                     "its own (firmware/app/floor_step.hpp), with this error of its height over the new floor. Default: the firmware before")
+    ap.add_argument("--flow-drift", type=float, default=0.0, help="[m/s] std of a slow error (3 s) of the vehicle's horizontal velocity. 0.10 gives 0.5 m (std) "
+                    "in 8 s without the gate; the one real flight that shows it was off by 0.7 m (2026-12-27 18:52)")
     ap.add_argument("--mirror", action="store_true", help="fly the policy left for right (with course.loop_side the other way)")
     ap.add_argument("--back-lift", type=float, default=0.0, help="[m] a loop's way back is this much higher")
     ap.add_argument("--out", help="directory for one .csv per episode and summary.json")
@@ -97,6 +99,7 @@ def main():
             mine = copy.deepcopy(cfg)
             mine["course"]["table"].update(shape="round" if rnd > 0.5 else "square", front=front, back=back, side=side, height=height)
         tr = GateTracker(mine, find, fr, clock=lambda: now[0])
+        drift = np.zeros(2)
         level, wrong = [0.0, 0.0], [0.0]     # with --steady-height: the floor it knows and its error over it, now
         pilot = StatePilot(a.policy, tr.filter.hgate, int(cfg["action"]["history"]), height_gains=a.height_gains, mirror=a.mirror)
         over_bed = []
@@ -121,6 +124,9 @@ def main():
             c_, s_ = np.cos(yaw0), np.sin(yaw0)
             v = np.asarray(s.body.vel)
             vt = np.array([(c_ * v[0] + s_ * v[1]) * scale, (-s_ * v[0] + c_ * v[1]) * scale, v[2]]) + rng.normal(0, 0.03, 3)
+            if a.flow_drift:
+                drift[:] = drift * np.exp(-0.02 / 3) + a.flow_drift * np.sqrt(1 - np.exp(-0.04 / 3)) * step_rng.normal(0, 1, 2)
+                vt[:2] += drift
             r = Rg.T @ (p - gp)
             under = 0.0
             if crs.stand is not None:

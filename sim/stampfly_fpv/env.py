@@ -425,7 +425,9 @@ class Env:
         q = jnp.sqrt(1 - f * f)
         e = s.est
         wander = jnp.where(coast, e[3:6] + e[6:9] * dt, f * e[3:6] + q * ec["wander"] * jax.random.normal(k[0], (3,)))
-        vel = f * e[6:9] + q * ec["velocity"] * jnp.where(coast, 1.5, 1.0) * jax.random.normal(k[1], (3,))
+        # without the corners the velocity is the optical flow's alone, whose errors last: the position runs away
+        fv = jnp.where(coast, jnp.exp(-dt / ec.get("coast_time", ec["wander_time"])), f)
+        vel = fv * e[6:9] + jnp.sqrt(1 - fv * fv) * jnp.where(coast, ec.get("coast_velocity", 1.5 * ec["velocity"]), ec["velocity"]) * jax.random.normal(k[1], (3,))
         yaw = f * e[9:] + q * jnp.radians(ec["yaw_deg"]) * jax.random.normal(k[2], (1,))
         return jnp.concatenate([e[:3], wander, vel, yaw])
 

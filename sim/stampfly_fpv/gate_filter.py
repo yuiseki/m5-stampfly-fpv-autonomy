@@ -56,6 +56,8 @@ STEP = 0.07                  # [m] a range to the floor that changes by this muc
 STEP_WINDOW, STEP_OVER, CLIMB_WRONG = 0.10, 0.08, 0.6     # [s] ... the change takes, the vehicle's climb rate is wrong for
 SAME = 0.20                  # [m] near the gate's stand: a range that fits neither the floor nor its top this well is an edge
 MARGIN = 40.0                # [px] a corner expected farther than this outside the 640x480 picture is not looked for
+BLIND, DRIFT = 0.6, 0.15     # after so many seconds without a corner the position is worse by this much [m/sqrt(s)]: 0.7 m in the 8.4 s
+                             # of a real flight that turned right round with the gate out of sight (2026-12-27 18:52)
 REAR_FROM = 0.35       # [m] behind the gate its corners can be in view again
 
 
@@ -89,7 +91,7 @@ class GateFilter:
 
     def reset(self):
         self.x = self.C = self.t = None
-        self.restarts = 0
+        self.restarts = self.moved = 0
         self.tel = deque(maxlen=200)
         self.ranges = deque(maxlen=20)   # (t, range to the floor straight down, height) of the last telemetry rows
         self.floor = 0.0             # [m] height of what is under the vehicle above the floor it started from
@@ -198,6 +200,8 @@ class GateFilter:
             q = np.zeros(10)
             q[VU] = q[VV] = 0.6 ** 2 * dt
             q[VW] = 1.0 ** 2 * dt
+            if t0 + i * dt > self.last_fix + BLIND:              # the errors of the optical flow do not average out
+                q[PU] = q[PV] = DRIFT ** 2 * dt
             q[PSI], q[MP], q[MR], q[K] = 0.004 ** 2 * dt, 0.002 ** 2 * dt, 0.002 ** 2 * dt, 0.05 ** 2 * dt
             C = F @ C @ F.T + np.diag(q)
             if correct:
@@ -304,6 +308,10 @@ class GateFilter:
         r = self._alone(t, uv, use, min_corners=4)
         if r is None:
             return
+        self._start_from(t, r)
+
+    def _start_from(self, t, r):
+        """Start from the last six single-image poses, r the newest, if they agree."""
         self.starts.append((t, np.r_[r[0], r[1], r[2], r[3]], r[4]))
         self.starts = [q for q in self.starts[-6:] if q[0] > t - 1.0]
         if len(self.starts) < 6:
@@ -332,9 +340,22 @@ class GateFilter:
             far = np.linalg.norm(r[0] - self.x[:3]) > 0.3 or abs(_wrap(r[1] - self.x[PSI])) > np.radians(25)
             # one image alone has a mirror twin: it does not count against a filter that explains most of the corners
             self.elsewhere = self.elsewhere + 1 if far and self.used < 0.7 * use.sum() else 0
-        if use.sum() >= 4 and self.x[PU] < -0.5:
+            if self.elsewhere and t - self.last_fix > 1.0:         # it had not seen the gate for a while and drifted: over to where the
+                self._start_from(t, r)                             # images put it, without a moment of knowing nothing in between
+                if self.last_fix == t:
+                    self.elsewhere, self.moved = 0, self.moved + 1
+                    self.agree.clear()
+                    return
+            elif not self.elsewhere:
+                self.starts = []
+        # looking elsewhere, as in every lap, what the network takes for corners is something else: nothing to disagree with
+        z, depth = self._predict_uv(self.x, self._at(t)[1])
+        there = ((z > 0) & (z < np.array([640.0, 480.0]))).all(1) & (depth > 0.1)
+        if there.sum() < 4:
+            self.agree.clear()                   # half a second of disagreement counts from when it came back into view
+        if use.sum() >= 4 and there.sum() >= 4 and self.x[PU] < -0.5:
             self.agree.append(self.used / use.sum())
         if self.elsewhere >= 10 or (len(self.agree) == self.agree.maxlen and np.mean(self.agree) < 0.4):
-            tel, n = self.tel, self.restarts + 1
+            tel, n, m = self.tel, self.restarts + 1, self.moved
             self.reset()
-            self.tel, self.restarts = tel, n
+            self.tel, self.restarts, self.moved = tel, n, m
