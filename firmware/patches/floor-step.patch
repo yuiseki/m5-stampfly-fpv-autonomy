@@ -2,7 +2,17 @@ A sudden change of the downward range is a change of the floor (a stool), not a 
 Applied by scripts/build.sh vehicle and sim/sils_app/build.sh to a copy of the upstream tree (build/eco, .eco-sils).
 --- a/firmware/vehicle/components/sf_estimator_eskf/eskf_estimator.cpp
 +++ b/firmware/vehicle/components/sf_estimator_eskf/eskf_estimator.cpp
-@@ -125,7 +125,16 @@
+@@ -113,7 +113,9 @@
+     math::Vec3 accel(imu.accel[0], imu.accel[1], imu.accel[2]);
+     math::Vec3 gyro(imu.gyro[0], imu.gyro[1], imu.gyro[2]);
+ 
++    const float sinking = core_.getVelocity().z;
+     core_.predict(accel, gyro, dt);
++    floor_.predict(sinking - core_.getVelocity().z, dt);
+ 
+     // Also run accel attitude update every predict cycle
+     // 毎予測周期で加速度姿勢更新も実行
+@@ -125,7 +127,17 @@
  void EskfEstimator::updateTof(const TofData& tof)
  {
      if (!tof.valid) return;
@@ -15,12 +25,13 @@ Applied by scripts/build.sh vehicle and sim/sils_app/build.sh to a copy of the u
 +        core_.updateToF(tof.distance);
 +        return;
 +    }
-+    const float height = floor_.update(tof.distance * upright, -cached_state_.position[2], tof.timestamp);
++    const float height = floor_.update(tof.distance * upright, -core_.getPosition().z, -core_.getVelocity().z, tof.timestamp);
 +    if (height >= 0.0f) core_.updateToF(height / upright);
++    else core_.setVertical(floor_.height(), floor_.climb());
  }
  
  void EskfEstimator::updateFlow(const FlowData& flow)
-@@ -145,7 +154,8 @@
+@@ -145,7 +157,8 @@
  
      // The conversion height: the estimated height, except for a short window after the takeoff release, where the downward ToF is used (EskfCore::flowHeightM).
      // 換算の高さ: 推定の高さ。ただし離陸の解除の直後の短い窓の間は下向き ToF（EskfCore::flowHeightM）。
@@ -30,7 +41,7 @@ Applied by scripts/build.sh vehicle and sim/sils_app/build.sh to a copy of the u
  
      // Gyro compensation needs the body ANGULAR RATE (bias-corrected gyro), not the
      // gyro bias — pitch/roll rotation adds a rotational component to the optical flow
-@@ -197,6 +207,7 @@
+@@ -197,6 +210,7 @@
  void EskfEstimator::reset()
  {
      core_.reset();
@@ -38,7 +49,7 @@ Applied by scripts/build.sh vehicle and sim/sils_app/build.sh to a copy of the u
      cached_state_ = {};
      cached_state_.attitude[0] = 1.0f;
  }
-@@ -204,6 +215,7 @@
+@@ -204,6 +218,7 @@
  void EskfEstimator::resetPositionVelocity()
  {
      core_.resetPositionVelocity();
@@ -46,7 +57,7 @@ Applied by scripts/build.sh vehicle and sim/sils_app/build.sh to a copy of the u
      for (int i = 0; i < 3; i++) {
          cached_state_.position[i] = 0;
          cached_state_.velocity[i] = 0;
-@@ -216,6 +228,7 @@
+@@ -216,6 +231,7 @@
      // known ground state each cycle while the craft is on the ground.
      // pos/vel をゼロに固定（共分散は変えない）— 接地中、毎サイクル既知の地上状態に錨を打つ。
      core_.holdPositionVelocity();
@@ -54,6 +65,18 @@ Applied by scripts/build.sh vehicle and sim/sils_app/build.sh to a copy of the u
      for (int i = 0; i < 3; i++) {
          cached_state_.position[i] = 0;
          cached_state_.velocity[i] = 0;
+--- a/firmware/vehicle/components/sf_estimator_eskf/include/eskf_core.hpp
++++ b/firmware/vehicle/components/sf_estimator_eskf/include/eskf_core.hpp
+@@ -271,6 +271,9 @@
+     /// Set accel bias (from calibration) / 加速度バイアスを設定（キャリブレーションから）
+     void setAccelBias(const Vec3& bias) { ba_ = bias; }
+ 
++    /// Height and climb rate, up positive (sfa::FloorStep: what they were before the floor changed)
++    void setVertical(float height, float climb) { pos_.z = -height; vel_.z = -climb; }
++
+     /// Set the magnetometer NED reference [uT] (boot capture; see EskfEstimator)
+     /// 地磁気 NED 参照 [uT] を設定（起動時捕捉。EskfEstimator 参照）
+     void setMagReference(const Vec3& ned) { cfg_.mag_ref = ned; }
 --- a/firmware/vehicle/components/sf_estimator_eskf/include/eskf_estimator.hpp
 +++ b/firmware/vehicle/components/sf_estimator_eskf/include/eskf_estimator.hpp
 @@ -23,6 +23,7 @@

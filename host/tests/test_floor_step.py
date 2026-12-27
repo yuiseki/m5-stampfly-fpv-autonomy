@@ -1,4 +1,5 @@
 """The vehicle's reading of a floor that changes its height under it (firmware/app/floor_step.hpp), compiled for this computer."""
+import csv
 import ctypes
 import subprocess
 from pathlib import Path
@@ -6,11 +7,15 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-HEADER = Path(__file__).resolve().parents[2] / "firmware" / "app" / "floor_step.hpp"
+HERE = Path(__file__).resolve().parent
+HEADER = HERE.parents[1] / "firmware" / "app" / "floor_step.hpp"
 WRAP = """#include "%s"
 static sfa::FloorStep f;
-extern "C" { void reset() { f.reset(); } float update(float r, float h, unsigned t) { return f.update(r, h, t); } float floor_now() { return f.floor(); } }
+extern "C" { void reset() { f.reset(); } void predict(float dv, float dt) { f.predict(dv, dt); }
+float update(float r, float h, float v, unsigned t) { return f.update(r, h, v, t); }
+float floor_now() { return f.floor(); } float height() { return f.height(); } float climb() { return f.climb(); } int coasting() { return f.coasting(); } }
 """
+F = ctypes.c_float
 
 
 @pytest.fixture(scope="module")
@@ -19,45 +24,61 @@ def lib(tmp_path_factory):
     (d / "w.cpp").write_text(WRAP % HEADER)
     subprocess.run(["c++", "-std=c++17", "-Wall", "-Wextra", "-Werror", "-shared", "-fPIC", "-o", str(d / "w.so"), str(d / "w.cpp")], check=True)
     x = ctypes.CDLL(str(d / "w.so"))
-    x.update.argtypes, x.update.restype, x.floor_now.restype = [ctypes.c_float, ctypes.c_float, ctypes.c_uint], ctypes.c_float, ctypes.c_float
-    x.reset()
+    x.predict.argtypes, x.predict.restype = [F, F], None
+    x.update.argtypes, x.update.restype = [F, F, F, ctypes.c_uint], F
+    x.floor_now.restype = x.height.restype = x.climb.restype = F
     return x
 
 
 @pytest.fixture
 def follow(lib):
-    """A simple estimator (the accelerometers' climb rate, corrected by the height it is given) over the true height and floor."""
+    """An estimator that, like the vehicle's, trusts the range far more than the accelerometers, over the true height and floor."""
     lib.reset()
 
-    def run(height, floor, seconds, noise=0.004, bias=0.02, hz=30, est=None):
-        rng, dt, n = np.random.default_rng(1), 0.001, int(seconds * 1000)
+    def run(height, floor, seconds, noise=0.004, bias=0.2, hz=30, est=None, use=True):
+        rng, dt, n = np.random.default_rng(1), 0.0025, int(seconds * 400)
+        up = lambda t: (height(t + dt) - height(t)) / dt                                    # noqa: E731
         h, v, out = height(0.0) if est is None else est, 0.0, []
         for i in range(n):
             t = i * dt
-            true_v = (height(t + dt) - height(t)) / dt
-            v_ref = true_v + bias * 0.25                         # what is left of an accelerometer error in the climb rate
-            h += (v_ref + v) * dt
-            if i % (1000 // hz) == 0:
-                got = lib.update(float(max(0.0, height(t) - floor(t) + rng.normal(0, noise))), float(h), int(t * 1e6) + 1000)
+            dv = up(t) - up(t - dt) + (bias + rng.normal(0, 1.0)) * dt
+            v += dv
+            h += v * dt
+            lib.predict(dv, dt)
+            if i % (400 // hz) == 0:
+                r = float(max(0.0, height(t) - floor(t) + rng.normal(0, noise)))
+                got = lib.update(r, float(h), float(v), int(t * 1e6) + 1000)
+                got = got if use else r
                 if got >= 0:
-                    v += 1.5 * (got - h)                          # as the upstream filter: a residual moves the climb rate too
-                    v *= 0.85
-                    h += 0.35 * (got - h)
-            out.append((t, h - height(t), v, lib.floor_now()))
+                    e = got - h
+                    h += 0.7 * e
+                    v += 6.0 * e
+                else:
+                    h, v = lib.height(), lib.climb()
+            out.append((t, h - height(t), v - up(t), lib.floor_now()))
         return np.array(out)
     return run
 
 
+def edges(*at):
+    return lambda t: float(np.interp(t, at, [0, 0.44, 0.44, 0]))
+
+
 def test_over_a_stool_and_off_it_again_it_neither_falls_nor_climbs(follow):
-    edge = lambda t: float(np.interp(t, [2.0, 2.12, 2.55, 2.75], [0, 0.44, 0.44, 0]))      # noqa: E731
-    o = follow(lambda t: 0.70, edge, 4.0)
-    assert np.abs(o[1500:, 1]).max() < 0.10 and np.abs(o[1500:, 2]).max() < 0.25             # it thought 2 m/s before
-    assert o[2450, 3] == pytest.approx(0.44, abs=0.05) and o[-1, 3] == 0.0
+    """The edge takes 0.2 s to pass through the sensor's spot: no sample is far from the one before."""
+    o = follow(lambda t: 0.70, edges(2.0, 2.2, 2.45, 2.65), 4.0)
+    assert np.abs(o[600:, 1]).max() < 0.10 and np.abs(o[600:, 2]).max() < 0.5
+    assert o[-1, 3] == 0.0 and abs(o[-1, 1]) < 0.03
+
+
+def test_without_it_the_estimate_falls(follow):
+    o = follow(lambda t: 0.70, edges(2.0, 2.2, 2.45, 2.65), 4.0, use=False)
+    assert np.abs(o[600:, 1]).max() > 0.35 and np.abs(o[600:, 2]).max() > 1.2
 
 
 def test_a_real_climb_and_descent_are_followed(follow):
     o = follow(lambda t: 0.70 + 0.25 * np.sin(2.0 * t), lambda t: 0.0, 5.0)                  # up to 0.5 m/s
-    assert (o[:, 3] == 0).all() and np.abs(o[1000:, 1]).max() < 0.06
+    assert (o[:, 3] == 0).all() and np.abs(o[400:, 1]).max() < 0.06
 
 
 def test_during_the_take_off_it_keeps_out(follow):
@@ -67,5 +88,25 @@ def test_during_the_take_off_it_keeps_out(follow):
 
 
 def test_staying_over_the_table_is_fine(follow):
-    o = follow(lambda t: 0.80, lambda t: 0.44 if t > 2.0 else 0.0, 8.0)
-    assert np.abs(o[1500:, 1]).max() < 0.06 and o[-1, 3] == pytest.approx(0.44, abs=0.06)
+    o = follow(lambda t: 0.80, lambda t: float(np.interp(t, [2.0, 2.2], [0, 0.44])), 8.0)
+    assert np.abs(o[600:, 1]).max() < 0.10 and o[-1, 3] == pytest.approx(0.44, abs=0.08)
+
+
+def test_a_real_pass_over_the_stool(lib):
+    """The flight of 2026-12-27 18:58, 50 rows a second (at t = 3 the policy hands over behind the gate). The vehicle believed it fell
+    at 1.8 m/s and climbed by 30 cm. Its accelerometers knew better."""
+    lib.reset()
+    rows = [{k: float(v) for k, v in r.items()} for r in csv.DictReader(open(HERE / "data" / "stool_pass.csv"))]
+    own, last = [], rows[0]["t"]
+    for r in rows:
+        dt, last = min(r["t"] - last, 0.1), r["t"]
+        for _ in range(8):
+            lib.predict(r["climb_acc"] * dt / 8, dt / 8)
+        if r["new"]:
+            lib.update(r["range"], r["height"], r["climb"], int(r["t"] * 1e6) + 1000)
+        own.append((r["t"], lib.height(), lib.climb(), r["climb"], lib.coasting()))
+    o = np.array(own)
+    before, edge = o[(o[:, 0] > 1) & (o[:, 0] < 2.6)], o[(o[:, 0] > 2.6) & (o[:, 0] < 3.2)]
+    assert not before[:, 4].any() and edge[:, 4].any()
+    seen = edge[edge[:, 4] > 0]
+    assert edge[:, 3].min() < -1.5 and seen[:, 2].min() > -0.3
