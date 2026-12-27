@@ -77,6 +77,25 @@ XIAO を載せた作者の機体では、次の設定で 10 秒のホバリン�
 .venv/bin/python host/tools/param_cli.py <機体のシリアルポート> "" "param set altitude.vel.kp 0.24" "param save"
 ```
 
+## 機体と中継機のチャンネル
+
+出先の部屋では、チャンネル 1 に強い Wi-Fi (−50 dBm) があり、ルーター自身が知らせる使用率は 42〜93 % の間で動いていました。同じ場所に置いたまま、チャンネルだけを 1、13、1、13 と替えて 100 秒ずつ測りました (2026-12-27、`host/tools/link_probe.py`、毎秒 50 回の PING、機体は USB 給電)。
+
+| チャンネル | 返事 | テレメトリ | 最長の途切れ | 帰りの遅れ 中央値 / 95 % / 最長 |
+|---|---|---|---|---|
+| 1 | 86.9 % | 毎秒 43.9 回 | 265 ms | 33 / 485 / 885 ms |
+| 13 | 100 % | 毎秒 50.0 回 | 41 ms | 3 / 9 / 24 ms |
+| 1 | 98.6 % | 毎秒 49.6 回 | 148 ms | 16 / 170 / 490 ms |
+| 13 | 100 % | 毎秒 50.0 回 | 43 ms | 5 / 10 / 22 ms |
+
+どの回も電波としての送信の失敗は 0 回で、受信強度も −33〜−35 dBm と同じでした。回数や強度だけでは分からず、往復の時間を測って初めて見えます。飛ばす場所では `sudo iw dev <Wi-Fi> scan` で使用率 (`channel utilisation`) と空いたチャンネルを調べ、機体と中継機を同じチャンネルにします。
+
+```sh
+.venv/bin/python host/tools/param_cli.py <機体のシリアルポート> "" "param set wifi.channel 13" "param save"     # 機体。再起動で有効
+SFA_CHANNEL=13 scripts/build.sh bridge && scripts/flash.sh bridge                                               # 中継機
+.venv/bin/python host/tools/link_probe.py --port <中継機のシリアルポート> --seconds 60                          # 確かめる
+```
+
 ## 分かっている限界
 
 - 光学フローは、前進の距離を短く見積もります。作者の U ターンでは、機体の推定 0.5 m に対して、外から測った前進は最大 0.84 m でした。
