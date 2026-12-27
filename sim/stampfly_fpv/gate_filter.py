@@ -57,6 +57,8 @@ STEP = 0.07                  # [m] a range to the floor that changes by this muc
 STEP_WINDOW, STEP_OVER, CLIMB_WRONG = 0.10, 0.08, 0.6     # [s] ... the change takes, the vehicle's climb rate is wrong for
 SAME = 0.20                  # [m] near the gate's stand: a range that fits neither the floor nor its top this well is an edge
 EDGE = 8.0                   # [px] nearer than this to the picture's edge a corner is as often a bar that the edge cuts off
+NEW, NEW_TIME = 3.0, 0.3     # so many times the usual pixel error for so long [s] after such a spell: the first image may be wrong
+REFUSED = 5                   # after so many images of which it could use next to nothing it doubts itself
 AGAIN, AGAIN_N, AGAIN_SHARE, SHARE = 0.4, 3, 0.6, 0.35      # after this long [s] without a corner believe only an image of which so many, and this share, fit
 MARGIN = 40.0                # [px] a corner expected farther than this outside the 640x480 picture is not looked for
 BLIND, DRIFT = 0.6, 0.15     # after so many seconds without a corner the position is worse by this much [m/sqrt(s)]: 0.7 m in the 8.4 s
@@ -106,7 +108,8 @@ class GateFilter:
         self.stepped = -np.inf       # when the floor last changed its height
         self.starts = []
         self.elsewhere = 0           # images in a row that disagree with the filter
-        self.last_fix = -np.inf
+        self.last_fix = self.found_again = -np.inf
+        self.refused = 0             # images in a row with four corners or more of which it could use less than half
         self.used = 0                # corners used in the last frame
         self.agree = deque(maxlen=20)    # share of the detected corners the filter could use, frame by frame
 
@@ -256,6 +259,9 @@ class GateFilter:
         """Correct with the corners that lie where the filter expects them, linearising twice (iterated EKF)."""
         att = self._at(t)[1]
         x = self.x
+        if t - self.last_fix > AGAIN:
+            self.found_again = t
+        px = self.pixel_std * (NEW if t < self.found_again + NEW_TIME else 1.0)
         for _ in range(2):
             z, depth = self._predict_uv(x, att)
             J = np.zeros((8, 2, N))
@@ -268,7 +274,7 @@ class GateFilter:
             seen = ((z > -MARGIN) & (z < np.array([640.0, 480.0]) + MARGIN)).all(1)
             ok = use & seen & (depth > 0.03) & np.isfinite(r).all(1)
             for i in np.flatnonzero(ok):
-                S = J[i] @ self.C @ J[i].T + np.eye(2) * self.pixel_std ** 2
+                S = J[i] @ self.C @ J[i].T + np.eye(2) * px ** 2
                 ok[i] = r[i] @ np.linalg.solve(S, r[i]) < self.gate_sigma ** 2
             if ok.sum() < 2:                                             # one corner alone can be anything
                 return
@@ -276,10 +282,10 @@ class GateFilter:
             if t - self.last_fix > AGAIN and (ok.sum() < AGAIN_N or ok.sum() < AGAIN_SHARE * use.sum()) or ok.sum() < SHARE * use.sum():
                 return
             H, res = J[ok].reshape(-1, N), r[ok].reshape(-1)
-            Kg = np.linalg.solve(H @ self.C @ H.T + np.eye(len(res)) * self.pixel_std ** 2, H @ self.C).T
+            Kg = np.linalg.solve(H @ self.C @ H.T + np.eye(len(res)) * px ** 2, H @ self.C).T
             x = self.x + Kg @ res
         L = np.eye(N) - Kg @ H
-        self.x, self.C = x, L @ self.C @ L.T + self.pixel_std ** 2 * Kg @ Kg.T
+        self.x, self.C = x, L @ self.C @ L.T + px ** 2 * Kg @ Kg.T
         self.used, self.last_fix = int(ok.sum()), t
 
     def _alone(self, t, uv, use, min_corners=5):
@@ -380,6 +386,9 @@ class GateFilter:
         self.x, self.C, self.t, self.last_fix = x, np.diag(sd ** 2), t, t
         self.starts = []
 
+    def _doubt(self):
+        self.C = self.C + np.diag(np.array([0.3, 0.3, 0.05, 0.2, 0.2, 0.0, np.radians(5), np.radians(1), np.radians(1), 0.1, 0.0, 0.0]) ** 2)
+
     def _check(self, t, uv, use):
         """Is it lost? Compared with what the image alone says: ten images in a row that put the vehicle elsewhere, or,
         far from the gate, most corners refused for half a second. Then it forgets everything and starts again (ready is
@@ -401,6 +410,11 @@ class GateFilter:
                     return
             elif not self.elsewhere:
                 self.starts = []
+        self.refused = self.refused + 1 if use.sum() >= 4 and self.used < 0.5 * use.sum() else 0
+        if self.go_on and self.refused >= REFUSED:
+            self.refused, self.doubts = 0, self.doubts + 1
+            self._doubt()
+            return
         # looking elsewhere, as in every lap, what the network takes for corners is something else: nothing to disagree with
         z, depth = self._predict_uv(self.x, self._at(t)[1])
         there = ((z > 0) & (z < np.array([640.0, 480.0]))).all(1) & (depth > 0.1)
@@ -412,7 +426,7 @@ class GateFilter:
             if self.go_on:
                 self.elsewhere, self.doubts = 0, self.doubts + 1
                 self.agree.clear()
-                self.C = self.C + np.diag(np.array([0.3, 0.3, 0.05, 0.2, 0.2, 0.0, np.radians(5), np.radians(1), np.radians(1), 0.1, 0.0, 0.0]) ** 2)
+                self._doubt()
                 return
             tel, n, m = self.tel, self.restarts + 1, self.moved
             self.reset()

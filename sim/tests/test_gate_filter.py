@@ -331,3 +331,22 @@ def test_a_real_image_gives_a_pose_although_its_corners_are_a_few_pixels_off():
             good += 1
             err.append(np.linalg.norm(r[0] - p))
     assert good >= 38 and np.median(err) < 0.08, (good, np.median(err))
+
+
+def test_a_wrong_first_image_after_a_blind_spell_does_not_last():
+    """After a second without the gate, one image with its corners in the wrong places put the estimate 0.4 m off, sure to 2 cm, and
+    the filter refused seven good corners in every image for the next two seconds."""
+    cfg = config.load(overrides=["setup=milk_carton_gate"])
+    f, P = GateFilter(cfg), GC.corner_points(cfg["course"])
+    see = lambda p: GC.project(P, p + f.off, camera_rot(-0.2, 0.0), cfg["camera"])[0]            # noqa: E731
+    p, wrong = np.array([-1.0, 0.1, 0.0]), np.array([-1.15, 0.35, 0.0])
+    for i in range(200):
+        t = 0.02 * i
+        f.telemetry(t, (0, 0, 0), (0, 0, 0), f.hgate)
+        if i % 2 and (t < 1.0 or t > 2.5):
+            f.go_on = t > 1.0
+            f.frame(t, see(wrong if 2.5 < t < 2.56 else p), np.ones(8, bool))
+        if i == 127:
+            assert np.abs(f.state(t).p - p).max() > 0.1                    # it did believe it
+        if i == 140:
+            assert np.abs(f.state(t).p - p).max() < 0.05, f.state(t).p         # a quarter of a second later it is right again
