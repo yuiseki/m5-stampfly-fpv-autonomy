@@ -20,6 +20,9 @@
 # vehicle again.
 # While it is up the Pi's Bluetooth is off: the Pi 5's Wi-Fi and Bluetooth share a chip and an antenna, and on the
 # author's Pi the way to the router took over 30 ms in 3 % of the packets with it on and in 0.3 % with it off.
+# FIELD_USB3_OFF in local.env: a USB 3 port to switch off while it is up, e.g. /sys/bus/usb/devices/2-0:1.0/usb2-port1/disable.
+# A drive on USB 3 next to the ESP-NOW bridge kept it from sending: 0 to 3 of 147 frames went out, 182 to 187 with the drive on
+# USB 2, to which it falls back by itself (docs/field.md). Not done when the drive is mounted.
 # FIELD_PAUSE in local.env: system units to stop while it is up, e.g. one that scans the Wi-Fi or needs the Bluetooth.
 set -euo pipefail
 PATH=$PATH:/usr/sbin:/sbin        # rfkill, iw
@@ -36,6 +39,7 @@ BTMARK=${XDG_RUNTIME_DIR:-/tmp}/stampfly-field-bluetooth-was-on
 PY="$ROOT/.venv/bin/python"
 dev() { nmcli -g connection.interface-name con show "$PROFILE"; }
 ap_ip() { nmcli -g ipv4.addresses con show "$PROFILE" | cut -d/ -f1; }
+usb_drive_mounted() { lsblk -rno TRAN,NAME,MOUNTPOINTS | awk '$1=="usb"{d=$2} d!="" && $0 ~ d && $NF ~ /^\//{f=1} END{exit !f}'; }
 clients() { sudo cat "/var/lib/NetworkManager/dnsmasq-$(dev).leases" 2>/dev/null | awk '{print $2, $3, $4}'; }
 xiao_ip() {   # the client that answers as an XIAO camera
   local ip
@@ -49,6 +53,10 @@ case "${1:-}" in
     if [ "$1" = up ]; then TO=${2:?usage: scripts/field_pi.sh up <policy computer address>}; else TO=${2:-127.0.0.1}; fi
     [ "$(nmcli -g GENERAL.STATE con show "$PROFILE" 2>/dev/null)" = activated ] || sudo nmcli con up "$PROFILE" >/dev/null
     if rfkill list bluetooth 2>/dev/null | grep -q "Soft blocked: no"; then sudo rfkill block bluetooth; touch "$BTMARK"; fi
+    if [ -n "${FIELD_USB3_OFF:-}" ] && [ -e "$FIELD_USB3_OFF" ] && [ "$(cat "$FIELD_USB3_OFF")" = 0 ]; then
+      if usb_drive_mounted; then echo "a USB drive is mounted: its USB 3 port stays on; the ESP-NOW bridge may not be able to send" >&2
+      else echo 1 | sudo tee "$FIELD_USB3_OFF" >/dev/null; echo "USB 3 port off: what was on it goes on with USB 2"; fi
+    fi
     for u in "${PAUSE[@]}"; do
       if systemctl is-active -q "$u"; then sudo systemctl stop "$u"; echo "$u" >> "$PAUSED"; fi
     done
@@ -80,6 +88,7 @@ case "${1:-}" in
     sudo nmcli con down "$PROFILE" >/dev/null 2>&1 || true
     if [ -e "$BTMARK" ]; then sudo rfkill unblock bluetooth; rm -f "$BTMARK"; fi
     if [ -e "$PAUSED" ]; then while read -r u; do sudo systemctl start "$u"; done < "$PAUSED"; rm -f "$PAUSED"; fi
+    if [ -n "${FIELD_USB3_OFF:-}" ] && [ -e "$FIELD_USB3_OFF" ] && ! usb_drive_mounted; then echo 0 | sudo tee "$FIELD_USB3_OFF" >/dev/null; fi
     echo "access point down" ;;
   clients) clients ;;
   dashboard)
