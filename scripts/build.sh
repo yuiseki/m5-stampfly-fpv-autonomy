@@ -2,6 +2,7 @@
 # Build one of the three firmwares with ESP-IDF v5.5.2.
 #   scripts/build.sh vehicle [--acc8g | --stock]   StampFly: StampFly Ecosystem + firmware/app  -> build/vehicle
 #   scripts/build.sh bridge                        ESP-NOW bridge (any ESP32-S3 with native USB) -> build/bridge
+#     SFA_CHANNEL=13 scripts/build.sh bridge       for a vehicle whose wifi.channel is not 1
 #   scripts/build.sh xiao                          XIAO ESP32-S3 Sense camera                  -> build/xiao
 #
 # vehicle: copies the upstream vehicle tree to build/eco, applies firmware/patches/bmi270-acc16g.patch (BMI270 accel
@@ -44,7 +45,7 @@ case "$target" in
     idf.py -C "$src" -B "$out" "${app[@]}" build
     ;;
   bridge)
-    idf.py -C "$ROOT/firmware/bridge" -B "$ROOT/build/bridge" build
+    idf.py -C "$ROOT/firmware/bridge" -B "$ROOT/build/${BRIDGE_BUILD:-bridge}" -DSFA_CHANNEL="${SFA_CHANNEL:-1}" build
     ;;
   xiao)
     [ -f "$ROOT/firmware/xiao/main/secrets.h" ] || { echo "missing firmware/xiao/main/secrets.h (copy secrets.h.example)"; exit 2; }
