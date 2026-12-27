@@ -154,3 +154,43 @@ def test_the_climb_law_never_answers_the_wrong_way_either():
     c = [[climb_rate(height_stick(w, vw, 5.0, 0.5)) for vw in np.linspace(-1, 1, 21)] for w in np.linspace(-0.4, 0.4, 17)]
     assert (np.diff(c, axis=0) >= 0).all() and (np.diff(c, axis=1) >= 0).all() and np.abs(c).max() <= 0.5
     assert climb_rate(height_stick(0.05, 0.0, 5.0, 0.5)) == pytest.approx(0.25)          # 5 cm below: up at 0.25 m/s
+
+
+def test_no_braking_in_the_opening(checkpoint):
+    """It crossed the gate's plane at 1 m/s with the nose up, stopped 18 cm behind it and drifted back into the frame."""
+    class Up:
+        guide, act_hist = False, np.zeros((4, 4))
+
+        def reset(self, h):
+            pass
+
+        def act(self, *a):
+            self.act_hist = np.tile([0.7, 0.1, 0.8, 0.0], (4, 1))
+            return np.array([0.7, 0.1, 0.8, 0.0])
+
+    def pitch(u, v):
+        s = state(u)._replace(v=np.array([v, 0.0, 0.0]))
+        p = Up()
+        kind, sticks, _ = GatePhase(p, Tracker(s), 0.7, 5.0, 0.205).step(0.0, TELEM)
+        assert kind == "sticks" and p.act_hist[0][2] == sticks[2] and sticks[1] == 0.1
+        return sticks[2]
+    assert pitch(-0.6, 1.0) == 0.8                       # on the way there it may
+    assert pitch(-0.3, 1.0) == 0.0 and pitch(0.1, 1.0) == 0.0
+    assert pitch(0.1, 1.3) == 0.8                        # but not run away
+
+
+def test_it_leaves_the_gate_along_its_normal_before_it_stops():
+    from stampfly_fpv.runner import LeavePhase
+    t = SimpleNamespace(state_name="FLYING", stick_inhibit=False, pos=[1.0, 2.0, -0.3], vel=[1.0, 0.0, 0.0], att=[0.0, 0.0, 0.5], gyro=[0, 0, 0])
+    here = state(0.3, w=0.05)._replace(yaw=0.5)                      # turned 29 deg to the right of the gate's normal
+    leave = LeavePhase(SimpleNamespace(guide=True), Tracker(here))
+    kind, (up, roll, pitch, yaw), _ = leave.step(0.0, t)
+    assert kind == "sticks" and up > 0.5 and pitch > 0                # 5 cm too low: up; faster than 0.6 m/s: brakes gently
+    t.vel = [0.2, 0.0, 0.0]
+    _, (_, roll, pitch, _), _ = leave.step(0.1, t)
+    assert pitch < 0 and roll < 0                                     # on, and with the nose to the right that is also to its left
+    t.pos, t.vel = [1.36, 2.0, -0.3], [0.6, 0.0, 0.0]
+    assert leave.step(0.6, t)[1][2] > 0                               # far enough: now it stops
+    t.vel = [0.1, 0.0, 0.0]
+    kind, why, _ = leave.step(1.0, t)
+    assert kind == "end" and why.startswith("clear of the gate")

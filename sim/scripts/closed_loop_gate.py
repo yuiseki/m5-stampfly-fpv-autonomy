@@ -29,7 +29,7 @@ from stampfly_fpv import config, course as C, render as Rn, vehicle as V  # noqa
 from stampfly_fpv.deploy import StatePilot  # noqa: E402
 from stampfly_fpv.env import Env  # noqa: E402
 from stampfly_fpv.gate_tracker import IMAGE, GateTracker, corner_finder  # noqa: E402
-from stampfly_fpv.runner import GatePhase, gate_ready  # noqa: E402
+from stampfly_fpv.runner import GatePhase, LeavePhase, gate_ready  # noqa: E402
 
 
 class Frames:
@@ -55,6 +55,8 @@ def main():
     ap.add_argument("--nominal", action="store_true")
     ap.add_argument("--hover-error", type=float, default=0.0, help="the measured hover throttle is wrong by this")
     ap.add_argument("--height-gains", type=float, nargs=2, metavar=("KZ", "KVZ"), help="deploy.StatePilot's height_gains")
+    ap.add_argument("--no-brake-below", type=float, default=1.1, help="[m/s] GatePhase no_brake_below")
+    ap.add_argument("--no-brake-ban", action="store_true", help="let the policy brake in the opening (GatePhase no_brake=None)")
     ap.add_argument("--kick", type=float, nargs=2, metavar=("U", "DOWN"), help="[m] [m/s] U before the gate it is suddenly this much faster downwards")
     ap.add_argument("--floor-step", type=float, nargs=2, metavar=("LOW", "HIGH"),
                     help="[m] something flat of this height lies on the floor somewhere on the way (a treadmill, a mattress), "
@@ -123,7 +125,7 @@ def main():
             seen_h[0] = h if was is None else was + 0.1 * (h - was)       # its estimator follows in 0.2 s
             if lump and was is not None and abs(h - was) > 0.05:           # and takes the step for a climb or a descent of its own
                 vt[2] = -(seen_h[0] - was) / 0.02
-            m = SimpleNamespace(state_name="FLYING", stick_inhibit=False, vel=vt, pos=[0, 0, -seen_h[0]], tof_bottom_mm=1000 * h / (np.cos(e[0]) * np.cos(e[1])),
+            m = SimpleNamespace(state_name="FLYING", stick_inhibit=False, vel=vt, pos=[(c_ * p[0] + s_ * p[1]) * scale, (-s_ * p[0] + c_ * p[1]) * scale, -seen_h[0]], tof_bottom_mm=1000 * h / (np.cos(e[0]) * np.cos(e[1])),
                                 att=[e[0] + float(dom.vp.att_bias[0]), e[1] + float(dom.vp.att_bias[1]), e[2] - yaw0],
                                 gyro=np.asarray(s.body.omega) + rng.normal(0, 0.02, 3))
             tr.telemetry(m)
@@ -158,12 +160,15 @@ def main():
             now[0] += 0.02
         found = now[0]
         if gate_ready(tr.state(), env.half):
-            phase = GatePhase(pilot, tr, float(dom.hover_thr) + a.hover_error, a.duration * a.laps, env.half, a.hand_over, laps=a.laps)
+            phase = GatePhase(pilot, tr, float(dom.hover_thr) + a.hover_error, a.duration * a.laps, env.half, a.hand_over, laps=a.laps, no_brake_below=a.no_brake_below, **(dict(no_brake=None) if a.no_brake_ban else {}))
             kicked = not a.kick
             while True:
                 if not kicked and (Rg.T @ (np.asarray(s.body.pos) - gp))[0] > -a.kick[0]:
                     kicked, s = True, s.replace(body=s.body.replace(vel=s.body.vel.at[2].add(a.kick[1])))
                 kind, out, info = phase.step(now[0], m)
+                if kind == "end" and env.guide and isinstance(phase, GatePhase) and out.startswith("through the gate"):
+                    phase = LeavePhase(pilot, tr)                    # as the flight tool goes on
+                    kind, out, info = phase.step(now[0], m)
                 rel = Rg.T @ (np.asarray(s.body.pos) - gp)
                 est = info.get("est")
                 rows.append([now[0] - found, *rel, *([np.nan] * 3 if est is None else est.p), *(out if kind == "sticks" else [np.nan] * 4),

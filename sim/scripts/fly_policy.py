@@ -44,7 +44,7 @@ from sfa.sticks import hover_throttle, settled_hover_throttle  # noqa: E402
 
 from stampfly_fpv import config  # noqa: E402
 from stampfly_fpv.deploy import SPEED_LIMIT, climb_rate, StatePilot, StudentPilot  # noqa: E402
-from stampfly_fpv.runner import ForwardedFrames, GatePhase, PolicyPhase, gate_ready  # noqa: E402
+from stampfly_fpv.runner import ForwardedFrames, GatePhase, LeavePhase, PolicyPhase, gate_ready  # noqa: E402
 
 STEP = 0.02
 FIELDS = ["t", "wall", "phase", "state", "mode", "flags", "tof_mm", "x", "y", "z", "vx", "vy", "vz", "roll", "pitch",
@@ -144,7 +144,7 @@ class Log:
         self.f.close()
 
 
-def run_phase(phase, link, log, guard, interrupted, clock=time.time, sleep=time.sleep):
+def run_phase(phase, link, log, guard, interrupted, clock=time.time, sleep=time.sleep, name="policy"):
     """Step the policy phase every 20 ms until it ends. Returns (reason, steps). Sticks go to the link only when
     phase.send is set."""
     n = 0
@@ -165,7 +165,7 @@ def run_phase(phase, link, log, guard, interrupted, clock=time.time, sleep=time.
                 link.set_guide(climb_rate(out[0]), *out[1:])
             else:
                 link.set_sticks(*out)
-        log.row("policy" if phase.send else "shadow", t, out, info)
+        log.row(name if phase.send else "shadow", t, out, info)
         n += 1
         next_t += STEP
         d = next_t - time.monotonic()
@@ -394,6 +394,10 @@ def fly(a, link, pilot, frames, log, interrupts, tracker=None):
                 phase = PolicyPhase(pilot, frames, hover, a.duration, a.max_distance, a.max_frame_age,
                                     speed_limit=a.speed_limit)
             why, n = run_phase(phase, link, log, guard, lambda: interrupts[0] > 0)
+            if why.startswith("through the gate") and getattr(pilot, "guide", False):
+                on, _ = run_phase(LeavePhase(pilot, tracker), link, log, guard, lambda: interrupts[0] > 0, name="leave")
+                print("behind the gate:", on, flush=True)
+                why = on if on == "ctrl-c" else f"{why}, {on}"
             lag = getattr(link, "cmd_lag", None)
             print("hover:", link.hover(), f"(sticks {1e3 * (lag or 0):.0f} ms old at the end; policy phase ended by: {why}; {n} steps, {phase.n_frames} frames)",
                   flush=True)

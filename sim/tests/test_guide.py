@@ -75,7 +75,7 @@ def test_a_guiding_policy_sends_climb_rates_and_no_thrust(tmp_path):
 
         def state(self, now=None):
             return State(np.array([-0.9, 0.0, 0.0]), np.zeros(3), 0.0, np.full(10, 0.01), 0.02)
-    phase = GatePhase(pilot, Seen(), 0.72, 0.1, 0.2)
+    phase = GatePhase(pilot, Seen(), 0.72, 0.5, 0.2)
     assert pilot.act_hist[0][0] == 0.5                          # whatever the hover throttle is
     fly_policy.run_phase(phase, link, fly_policy.Log(tmp_path / "g.csv"), lambda t: None, lambda: False)
     assert len(sent) >= 4 and link.sticks == [] and all(abs(s[0]) <= 0.5 for s in sent)

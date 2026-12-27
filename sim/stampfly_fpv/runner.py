@@ -17,7 +17,7 @@ from pathlib import Path
 import numpy as np
 
 from . import jpeg_strict
-from .deploy import pitch_floor, policy_image
+from .deploy import height_stick, pitch_floor, policy_image
 from .gate_filter import body_rot
 
 REPO = Path(__file__).resolve().parents[2]
@@ -160,11 +160,13 @@ class GatePhase:
     """
 
     def __init__(self, pilot, tracker, hover_thr, duration, half, hand_over=0.3, clearance=0.05, max_blind=1.2, send=True, max_blind_pass=2.0,
-                 laps=1, max_blind_loop=5.0):
+                 laps=1, max_blind_loop=5.0, no_brake=0.35, no_brake_below=1.1):
         self.laps, self.passes, self.u, self.max_blind_loop = laps, 0, None, max_blind_loop
         self.pilot, self.tracker, self.duration, self.half = pilot, tracker, duration, half
         self.hand_over, self.clearance, self.max_blind, self.send = hand_over, clearance, max_blind, send
         self.max_blind_pass = max_blind_pass
+        # from this far in front of the gate on the policy cannot brake, unless it is faster than no_brake_below [m/s]
+        self.no_brake, self.no_brake_below = no_brake, no_brake_below
         pilot.reset(hover_thr)
         self.t0 = None
         self.n0 = tracker.n
@@ -203,7 +205,55 @@ class GatePhase:
             if telem.stick_inhibit:
                 return "end", "stick mode ended by the vehicle (height or speed limit)", info
         R = body_rot(telem.att[0], telem.att[1], s.yaw)
-        return "sticks", tuple(float(x) for x in self.pilot.act(s.p, s.v, R, telem.gyro)), info
+        sticks = self.pilot.act(s.p, s.v, R, telem.gyro)
+        if self.no_brake is not None and s.p[0] > -self.no_brake and sticks[2] > 0.0 and s.v[0] < self.no_brake_below:
+            sticks[2] = 0.0                      # no nose up in the opening: it stopped 18 cm behind the gate and drifted back
+            self.pilot.act_hist[0][2] = 0.0      # what was sent, not what the policy asked for
+        return "sticks", tuple(float(x) for x in sticks), info
+
+
+class LeavePhase:
+    """From the gate to a place well behind it, after a guiding policy came through: on along the gate's normal at `speed` for
+    `distance` on the vehicle's own position estimate, then to a stop. Handing over to position hold at once stopped the
+    vehicle 18 cm behind the gate, where its hold drew it back into the frame (2026-12-27): the filter, blind since 0.35 m
+    before the gate, thought it 20 cm farther than it was. The vehicle's own estimate reads distances short (0.6 to 1.1 of the
+    real ones), so what it has measured has really been flown. The height is held on the filter's as before.
+    The same protocol as GatePhase; "end" with "clear of the gate" when it has stopped, or after `timeout`."""
+
+    def __init__(self, pilot, tracker, speed=0.5, distance=0.20, kv=5.0, max_tilt=0.35, timeout=3.0, height_gains=(5.0, 0.5)):
+        self.pilot, self.tracker, self.speed, self.distance = pilot, tracker, speed, distance
+        self.kv, self.max_tilt, self.timeout, self.height_gains = kv, max_tilt, timeout, height_gains
+        self.send, self.t0, self.n0, self.stopping, self.psi = True, None, tracker.n, None, 0.0
+
+    @property
+    def n_frames(self):
+        return self.tracker.n - self.n0
+
+    def step(self, now, telem):
+        s = self.tracker.state(now)
+        if self.t0 is None:
+            self.t0, self.p0 = now, (telem.pos[0], telem.pos[1])
+            self.psi = (s.yaw if s is not None else 0.0) - telem.att[2]            # take-off frame -> gate frame
+        c, d = np.cos(self.psi), np.sin(self.psi)
+        dx, dy = telem.pos[0] - self.p0[0], telem.pos[1] - self.p0[1]
+        flown, v = c * dx - d * dy, np.array([c * telem.vel[0] - d * telem.vel[1], d * telem.vel[0] + c * telem.vel[1]])
+        info = dict(frame_id=-1, frame_age=float("nan"), moved=float(flown))
+        if telem.state_name != "FLYING":
+            return "end", f"left FLYING ({telem.state_name})", info
+        if telem.stick_inhibit:
+            return "end", "guidance ended by the vehicle (height or speed limit)", info
+        if self.stopping is None and flown >= self.distance:
+            self.stopping = now
+        if self.stopping is not None and (np.hypot(*v) < 0.15 or now - self.stopping > 1.2):
+            return "end", f"clear of the gate, {100 * flown:.0f} cm on by its own estimate", info
+        if now - self.t0 >= self.timeout:
+            return "end", f"still leaving the gate, {100 * flown:.0f} cm on", info
+        a = self.kv * (np.array([0.0 if self.stopping is not None else self.speed, 0.0]) - v)      # gate frame [m/s2]
+        yaw = telem.att[2] + self.psi
+        fwd, right = np.cos(yaw) * a[0] + np.sin(yaw) * a[1], -np.sin(yaw) * a[0] + np.cos(yaw) * a[1]
+        tilt = [float(np.clip(np.arctan2(x, 9.81), -self.max_tilt, self.max_tilt) / np.radians(30.0)) for x in (right, -fwd)]
+        up = height_stick(s.p[2], s.v[2], *self.height_gains) if s is not None else 0.5
+        return "sticks", (up, tilt[0], tilt[1], 0.0), info
 
 
 def gate_ready(state, half):
