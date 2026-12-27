@@ -262,10 +262,11 @@ def climb_to(left, fast):
     return max(-0.2, min(0.4, 1.5 * left)) if fast else max(-0.2, min(0.2, left))
 
 
-def may_go(flying, left, ready, at_least=0.4, within=0.15):
+def may_go(flying, left, ready, at_least=0.4, within=0.15, lag=0.0):
     """Off to the gate? It is found, and the height is near enough: in the simulation 65 of 80 passes from 10 cm too low, 67 from the
     right height, 58 from 20 cm too low. Every second of hovering only gives the vehicle time to turn and drift."""
-    return bool(flying >= at_least and ready and abs(left) < within)
+    # lag [s]: how old the commands are that the vehicle has. Up to 1 s in the hover before a pass (2026-12-27 18:58), 0.02 to 0.05 usually
+    return bool(flying >= at_least and ready and abs(left) < within and (lag or 0.0) < 0.2)
 
 
 def hover_duty(samples, window=2.0):
@@ -404,7 +405,7 @@ def fly(a, link, pilot, frames, log, interrupts, tracker=None):
         if fast:                               # so climb, look for the gate and watch the battery all at once, and go
             left[0], steer[0] = target + link.telem.pos[2], True
             r = wait(lambda t: volts.append(t.battery_mv) or hold_bad(t)
-                     or may_go(time.monotonic() - t_flying, left[0], gate_ready(tracker.state(), tracker.half), max(a.hold, 0.4)),
+                     or may_go(time.monotonic() - t_flying, left[0], gate_ready(tracker.state(), tracker.half), max(a.hold, 0.4), lag=getattr(link, "cmd_lag", None)),
                      a.find_timeout, "climb")
             if r == "timeout":
                 r, bad[0] = "ok", f"the gate was not found well enough, or the height not reached ({left[0]:+.2f} m left): " + str(tracker.state())

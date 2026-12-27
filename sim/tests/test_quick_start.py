@@ -17,6 +17,7 @@ spec.loader.exec_module(fly)
 def test_it_goes_when_the_gate_is_found_and_the_height_is_near():
     assert fly.may_go(1.0, 0.10, True) and fly.may_go(1.0, -0.10, True)
     assert not fly.may_go(1.0, 0.10, False) and not fly.may_go(1.0, 0.30, True) and not fly.may_go(0.1, 0.0, True)
+    assert fly.may_go(1.0, 0.1, True, lag=0.05) and not fly.may_go(1.0, 0.1, True, lag=0.5)
 
 
 def test_the_climb_is_brisk_only_when_it_flies_on():
