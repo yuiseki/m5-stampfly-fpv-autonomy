@@ -160,13 +160,14 @@ class GatePhase:
     """
 
     def __init__(self, pilot, tracker, hover_thr, duration, half, hand_over=0.3, clearance=0.05, max_blind=1.2, send=True, max_blind_pass=2.0,
-                 laps=1, max_blind_loop=5.0, no_brake=0.35, no_brake_below=1.1, back_lift=0.0):
+                 laps=1, max_blind_loop=5.0, no_brake=0.35, no_brake_below=1.1, back_lift=0.0, caution=1.0, caution_from=0.8):
         self.laps, self.passes, self.in_front, self.max_blind_loop = laps, 0, False, max_blind_loop
         self.pilot, self.tracker, self.duration, self.half = pilot, tracker, duration, half
         self.hand_over, self.clearance, self.max_blind, self.send = hand_over, clearance, max_blind, send
         self.max_blind_pass = max_blind_pass
         # from this far in front of the gate on the policy cannot brake, unless it is faster than no_brake_below [m/s]
         self.no_brake, self.no_brake_below = no_brake, no_brake_below
+        self.caution, self.caution_from = caution, caution_from
         self.back_lift = back_lift            # [m] a loop's way back is this much higher (over a bed beside the gate)
         pilot.reset(hover_thr)
         self.t0 = None
@@ -214,13 +215,25 @@ class GatePhase:
         if self.back_lift:
             back = self.passes and self.passes < self.laps and (s.p[0] > 0.3 or abs(s.p[1]) > 0.35)
             self.pilot.lift = self.back_lift if back else 0.0
-        sticks = self.pilot.act(s.p, s.v, R, telem.gyro)
+        sticks = self.pilot.act(self._cautious(s), s.v, R, telem.gyro)
         # in a loop only in the opening itself: behind it the way back begins with a brake, and without one it drifted off for good
         opening = self.laps == 1 or (s.p[0] < 0.25 and coming)
         if self.no_brake is not None and opening and s.p[0] > -self.no_brake and sticks[2] > 0.0 and s.v[0] < self.no_brake_below:
             sticks[2] = 0.0                      # no nose up in the opening: it stopped 18 cm behind the gate and drifted back
             self.pilot.act_hist[0][2] = 0.0      # what was sent, not what the policy asked for
         return "sticks", tuple(float(x) for x in sticks), info
+
+    def _cautious(self, s):
+        """The position the policy is told. On the way round, out of sight of the gate for `caution_from` s, that is as near to the
+        gate's plane as the estimate's uncertainty (`caution` standard deviations) allows: so it keeps farther away from it, from where
+        the frame comes back into view. Told the estimate itself it stood 0.25 m behind the gate, thinking 0.55 m, the whole frame
+        outside the picture, and turned into it."""
+        round_it = self.passes and (s.p[0] > 0.1 or s.v[0] < 0.1)
+        if self.laps == 1 or not round_it or s.age < self.caution_from or abs(s.p[0]) < 0.1:
+            return s.p
+        p = np.array(s.p, float)
+        p[0] = np.sign(p[0]) * max(abs(p[0]) - self.caution * s.std[0], 0.1)
+        return p
 
 
 class LeavePhase:

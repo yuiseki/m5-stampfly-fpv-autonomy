@@ -1,5 +1,5 @@
-# M5 StampFly + XIAO ESP32-S3 Sense (FPV). MEASURED on the author's vehicle: the mass. The centre of mass and the
-# inertia after adding the XIAO are not: the values are the stock model moved by a rough estimate. Weigh your own.
+# M5 StampFly + XIAO ESP32-S3 Sense (FPV). MEASURED on the author's vehicle: the mass and the centre of mass. The inertia
+# after adding the XIAO is not: the stock model moved by a rough estimate. Measure your own.
 #
 # Mass: 46.66 g with the 320 mAh battery, 46.83 g with the 300 mAh one (kitchen scale, 2026-12-25, ready to fly).
 # Before it was weighed 40 g was assumed, and the randomisation (38 to 46 g) did not contain the real vehicle.
@@ -7,7 +7,8 @@ base: stampfly_37g.yaml
 name: stampfly_xiao_unmeasured
 mass: 0.0467                     # [kg] MEASURED (see above)
 inertia: [1.30e-5, 1.75e-5, 2.45e-5]  # [kg m^2] GUESS: stock + a 3 g point mass 25 mm ahead of and 10 mm above the centre
-com_offset: [0.002, 0.0, -0.001] # [m] GUESS (FRD): ~3 g at ~27 mm ahead, ~10 mm up, on 40 g
+com_offset: [0.0006, -0.0001, -0.001] # [m] (FRD) MEASURED from the motor commands of 13 flights (scripts/balance.py): 0.4 to 1.0 mm ahead,
+                                 #   -0.3 to 0.2 mm right. The height is a guess. The guess before was 2 mm ahead
 camera:
   position: [0.025, 0.0, -0.012] # [m] GUESS: lens relative to the motor plane centre (FRD)
   # the tilt of the optical axis is camera.pitch_deg in configs/default.yaml

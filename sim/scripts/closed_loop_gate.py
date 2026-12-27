@@ -72,6 +72,7 @@ def main():
                     "in 8 s without the gate; the one real flight that shows it was off by 0.7 m (2026-12-27 18:52)")
     ap.add_argument("--mirror", action="store_true", help="fly the policy left for right (with course.loop_side the other way)")
     ap.add_argument("--back-lift", type=float, default=0.0, help="[m] a loop's way back is this much higher")
+    ap.add_argument("--caution", type=float, default=1.0, help="[standard deviations] laps: out of sight of the gate the policy is told it is this much nearer to it")
     ap.add_argument("--out", help="directory for one .csv per episode and summary.json")
     ap.add_argument("--frames-dir", help="write what the policy flies on here: every second camera image, the corners found marked")
     ap.add_argument("--override", action="append", default=[])
@@ -188,7 +189,7 @@ def main():
             now[0] += 0.02
         found = now[0]
         if gate_ready(tr.state(), env.half):
-            phase = GatePhase(pilot, tr, float(dom.hover_thr) + a.hover_error, a.duration * a.laps, env.half, a.hand_over, laps=a.laps, back_lift=a.back_lift, no_brake_below=a.no_brake_below, **(dict(no_brake=None) if a.no_brake_ban else {}))
+            phase = GatePhase(pilot, tr, float(dom.hover_thr) + a.hover_error, a.duration * a.laps, env.half, a.hand_over, laps=a.laps, back_lift=a.back_lift, caution=a.caution, no_brake_below=a.no_brake_below, **(dict(no_brake=None) if a.no_brake_ban else {}))
             kicked = not a.kick
             while True:
                 if not kicked and (Rg.T @ (np.asarray(s.body.pos) - gp))[0] > -a.kick[0]:

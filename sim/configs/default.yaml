@@ -96,8 +96,9 @@ estimator:                      # errors of the estimated state a state policy s
 randomize:                      # ranges (uniform) used when domain randomisation is on
   max_hover_duty: 0             # above 0: vehicles that need more motor duty than this just to hover are drawn again
   mass: [0.040, 0.050]          # [kg] the author's vehicle with the XIAO: 0.0467 (measured)
-  com_xy: 0.004                 # [m] +- per axis around the guess (the rate loop's torque limit 5.2e-3 N m
-                                #   balances at most ~13 mm at 40 g; the vehicle flies, so it is well inside)
+  com_xy: 0.0015                # [m] +- per axis around com_offset, for a vehicle measured with scripts/balance.py (the author's
+                                #   flights differ by 0.4 mm); 0.004 for a guess. A vehicle 5 mm out tips over at the start of
+                                #   an episode when its battery is weak, and a policy pays for having learned to fly it
   com_z: 0.004
   inertia_scale: [0.8, 1.3]     # per axis
   thrust_efficiency: [0.72, 1.10]   # eta. The author's XIAO vehicle hovers at throttle 0.66-0.74 (12 flights), which
