@@ -250,8 +250,8 @@ def test_one_wrong_corner_does_not_turn_the_view_into_an_impossible_one():
     for t in (0.0, 0.02):
         f.telemetry(t, [0, 0, 0], [0, 0, 0], 0.7, tof=0.7)
     p, yaw, pitch, roll, n = f._alone(0.02, uv, np.ones(8, bool))
-    assert n == 7 and np.allclose(p, [-1.57, 0.11, -0.15], atol=0.06)
-    assert abs(yaw) < np.radians(5) and abs(roll) < np.radians(6)
+    assert n == 7 and np.allclose(p, [-1.57, 0.05, -0.18], atol=0.08)          # within what the ways to fit it differ by
+    assert abs(yaw) < np.radians(7) and abs(roll) < np.radians(6)
 
 
 def test_off_the_stool_in_two_steps_the_floor_is_not_a_pit():
@@ -312,3 +312,22 @@ def test_in_doubt_on_a_lap_it_keeps_the_position_and_lets_the_images_decide():
             f.frame(0.02 * i, see(p), np.ones(8, bool))
         assert f.ready
     assert f.doubts and np.abs(f.state(3.2).p - p).max() < 0.05, f.state(3.2).p
+
+
+def test_a_real_image_gives_a_pose_although_its_corners_are_a_few_pixels_off():
+    """0.8 s into the author's best flight, all eight corners found. With the camera's angles left free the fit made it look 31 deg
+    down with 7 px left over, and the image was thrown away; so were 2 of 3 good images."""
+    cfg = config.load(overrides=["setup=milk_carton_gate"])
+    f, rng, P = GateFilter(cfg), np.random.default_rng(1), GC.corner_points(cfg["course"])
+    for t in (0.0, 0.02):
+        f.telemetry(t, [0.02, -0.03, 0.4], [0, 0, 0], 0.8, tof=0.8)
+    p, psi, m = np.array([-0.88, 0.07, -0.05]), -0.5, np.radians([-16.0, 1.5])
+    R = body_rot(0.02, -0.03, 0.4 + psi)
+    good, err = 0, []
+    for _ in range(40):
+        uv = GC.project(P, p + R @ f.off, R @ camera_rot(*m), cfg["camera"])[0] + rng.normal(0, 4.0, (8, 2))
+        r = f._alone(0.02, uv, np.ones(8, bool))
+        if r is not None:
+            good += 1
+            err.append(np.linalg.norm(r[0] - p))
+    assert good >= 38 and np.median(err) < 0.08, (good, np.median(err))

@@ -161,7 +161,7 @@ class GatePhase:
 
     def __init__(self, pilot, tracker, hover_thr, duration, half, hand_over=0.3, clearance=0.05, max_blind=1.2, send=True, max_blind_pass=2.0,
                  laps=1, max_blind_loop=5.0, no_brake=0.35, no_brake_below=1.1, back_lift=0.0):
-        self.laps, self.passes, self.u, self.max_blind_loop = laps, 0, None, max_blind_loop
+        self.laps, self.passes, self.in_front, self.max_blind_loop = laps, 0, False, max_blind_loop
         self.pilot, self.tracker, self.duration, self.half = pilot, tracker, duration, half
         self.hand_over, self.clearance, self.max_blind, self.send = hand_over, clearance, max_blind, send
         self.max_blind_pass = max_blind_pass
@@ -184,8 +184,11 @@ class GatePhase:
             return "end", "lost the gate", {}
         info = dict(frame_id=self.tracker.n, frame_age=s.age, est=s, used=self.tracker.filter.used)
         if self.laps > 1:
-            crossed = self.u is not None and self.u < 0 <= s.p[0]
-            self.u = s.p[0]
+            # through it from well in front: on the way back beside it, a correction of 3 cm to the estimate is no crossing
+            self.in_front = self.in_front or s.p[0] < (-0.15 if self.passes else 0.0)
+            crossed = self.in_front and s.p[0] >= 0
+            if crossed:
+                self.in_front = False
             if crossed and np.abs(s.p[1:3]).max() >= self.half:
                 return "end", f"past the gate, {100 * np.abs(s.p[1:3]).max():.0f} cm off its centre", info
             self.passes += crossed

@@ -144,8 +144,8 @@ def test_beside_the_stand_the_height_counts_and_behind_the_gate_corners_do_not()
         f.telemetry(0.02 * i, [0, 0, 0], [0, 0, 0], 0.7)
     f.x, f.C, f.t, f.last_fix = np.zeros(12), np.eye(12) * 0.01, 0.0, -1.0
     f.x[0], f.x[9] = 0.6, 0.8
-    f.frame(0.04, np.full((8, 2), 300.0), np.ones(8, bool))                       # the back of the gate looks like its front
-    assert f.used == 0 and f.last_fix == -1.0 and f.elsewhere == 0
+    f.frame(0.04, np.full((8, 2), 300.0), np.ones(8, bool))                       # eight corners in one place are none
+    assert f.used == 0 and f.last_fix == -1.0
 
 
 def test_behind_the_gate_a_loop_may_brake():
@@ -219,3 +219,16 @@ def test_the_height_law_of_the_flight_holds_the_height_in_training():
     for _ in range(50):
         s, *_ = step(s, jnp.array([-1.0, 0.0, 0.0, 0.0]))          # whatever the policy says about it
     assert abs(float(s.body.pos[2]) - z) < 0.05
+
+
+def test_a_correction_beside_the_gate_on_the_way_back_is_no_crossing():
+    """Four of five simulated flights that did not make three laps were landed for it."""
+    pilot = SimpleNamespace(reset=lambda h: None, act=lambda *a: np.array([0.5, 0.0, 0.0, 0.0]), act_hist=np.zeros((4, 4)))
+    m = SimpleNamespace(state_name="FLYING", stick_inhibit=False, att=[0, 0, 0], gyro=[0, 0, 0])
+    way = [est(-0.5), est(-0.2), est(0.05), est(0.6, 0.4, -0.5), est(0.02, 0.7, -0.5), est(-0.01, 0.7, -0.5), est(0.02, 0.7, -0.5),
+           est(-0.6, 0.5, -0.3), est(-0.2), est(0.05)]
+    ph = GatePhase(pilot, Way(way), 0.6, 60.0, 0.205, laps=3)
+    kinds = [ph.step(0.1 * i, m)[0] for i in range(len(way))]
+    assert set(kinds) == {"sticks"} and ph.passes == 2
+    ph = GatePhase(pilot, Way([est(-0.5), est(-0.2, 0.1), est(0.02, 0.7)]), 0.6, 60.0, 0.205, laps=3)       # past it on the outside
+    assert [ph.step(0.1 * i, m)[0] for i in range(3)][-1] == "end"

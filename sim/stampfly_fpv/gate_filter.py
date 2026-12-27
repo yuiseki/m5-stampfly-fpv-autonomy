@@ -56,10 +56,14 @@ class State(NamedTuple):
 STEP = 0.07                  # [m] a range to the floor that changes by this much within STEP_WINDOW s: the floor changed
 STEP_WINDOW, STEP_OVER, CLIMB_WRONG = 0.10, 0.08, 0.6     # [s] ... the change takes, the vehicle's climb rate is wrong for
 SAME = 0.20                  # [m] near the gate's stand: a range that fits neither the floor nor its top this well is an edge
+EDGE = 8.0                   # [px] nearer than this to the picture's edge a corner is as often a bar that the edge cuts off
+AGAIN, AGAIN_N, AGAIN_SHARE, SHARE = 0.4, 3, 0.6, 0.35      # after this long [s] without a corner believe only an image of which so many, and this share, fit
 MARGIN = 40.0                # [px] a corner expected farther than this outside the 640x480 picture is not looked for
 BLIND, DRIFT = 0.6, 0.15     # after so many seconds without a corner the position is worse by this much [m/sqrt(s)]: 0.7 m in the 8.4 s
                              # of a real flight that turned right round with the gate out of sight (2026-12-27 18:52)
 FLOW_SD, FLOW_TAU = 0.10, 3.0  # [m/s], [s] the slow error of the flow velocity: seen while the gate is in view, it is taken off after
+MOUNT, MOUNT_SD = np.radians([-12.0, 0.0]), np.radians([6.0, 3.0])     # the camera's pitch and roll in the body, as six flights had them:
+                             # -8 to -18 deg and -4 to +2 deg
 REAR_FROM = 0.35       # [m] behind the gate its corners can be in view again
 
 
@@ -150,7 +154,8 @@ class GateFilter:
 
     def frame(self, t, uv, use):
         """Corners of the image captured at t: pixels (8, 2) and which of them were detected."""
-        use = np.asarray(use, bool)
+        uv = np.asarray(uv, float)
+        use = np.asarray(use, bool) & (uv > EDGE).all(1) & (uv < np.array([639.0, 479.0]) - EDGE).all(1)
         self.used = 0
         if len(self.tel) < 2:
             return
@@ -267,6 +272,9 @@ class GateFilter:
                 ok[i] = r[i] @ np.linalg.solve(S, r[i]) < self.gate_sigma ** 2
             if ok.sum() < 2:                                             # one corner alone can be anything
                 return
+            # two of the four things it takes for corners fit by chance, and after a second without any the position jumped by 0.4 m
+            if t - self.last_fix > AGAIN and (ok.sum() < AGAIN_N or ok.sum() < AGAIN_SHARE * use.sum()) or ok.sum() < SHARE * use.sum():
+                return
             H, res = J[ok].reshape(-1, N), r[ok].reshape(-1)
             Kg = np.linalg.solve(H @ self.C @ H.T + np.eye(len(res)) * self.pixel_std ** 2, H @ self.C).T
             x = self.x + Kg @ res
@@ -275,40 +283,73 @@ class GateFilter:
         self.used, self.last_fix = int(ok.sum()), t
 
     def _alone(self, t, uv, use, min_corners=5):
-        """Position, heading offset and mounting angles from one image alone, whatever the heading: the pose of the
-        flat gate (two candidates, IPPE), then the vehicle's roll and pitch taken out. Corners that do not fit are
-        dropped one by one; their number comes last. None if fewer than min_corners agree or the camera would sit at an impossible angle."""
+        """Position, heading offset and mounting angles from one image alone, whatever the heading. The pose of the flat gate
+        (two candidates, IPPE) is only where the search begins: left free, a few pixels of error tilt it by 20 deg, and good
+        images of the author's flights were thrown away for a camera that seemed to look 35 deg down. The vehicle knows its
+        roll and pitch, and the camera's mounting angles lie in a known range (MOUNT, MOUNT_SD), so the position, the heading and
+        the two angles are fitted with that. Corners that do not fit are dropped one by one; their number comes last. None if
+        fewer than min_corners agree."""
         att = self._at(t)[1]
         idx = np.flatnonzero(use & (uv[:, 0] > 2) & (uv[:, 0] < 637) & (uv[:, 1] > 2) & (uv[:, 1] < 477))
         flat = np.c_[self.P[:, 1], -self.P[:, 2], np.zeros(8)]              # the front face: right, up
         F = np.array([[0.0, 0.0, -1.0], [1.0, 0.0, 0.0], [0.0, -1.0, 0.0]])   # its axes in the gate frame
-        n = GC._rays(np.asarray(uv, float), self.cam)[:, :2]
+        uv = np.asarray(uv, float)
+        n = GC._rays(uv, self.cam)[:, :2]
+        prior, w = np.r_[0.0, 0.0, 0.0, 0.0, MOUNT], np.r_[0.0, 0.0, 0.0, 0.0, 1 / MOUNT_SD]
+
+        tilt, sd = body_rot(att[0], att[1], 0.0), self.pixel_std
+        off = tilt @ self.off
+
+        def misfit(q, P, uv):
+            """In standard deviations, for each of the rows of q (M, 6): the corners (2 each), then the mounting angles."""
+            cy, sy, cp, sp, cr, sr = (g(q[:, k]) for k in (3, 4, 5) for g in (np.cos, np.sin))
+            d = P[None] - q[:, None, :3]                                                     # gate frame, from the vehicle
+            x = cy[:, None] * d[..., 0] + sy[:, None] * d[..., 1]                            # turned by the heading
+            y = -sy[:, None] * d[..., 0] + cy[:, None] * d[..., 1]
+            b = (np.stack([x, y, d[..., 2]], -1) - off) @ tilt                               # body FRD, from the camera
+            z0 = np.zeros_like(cp)
+            Rm = np.stack([np.stack([cp, sp * sr, sp * cr], -1), np.stack([z0, cr, -sr], -1), np.stack([-sp, cp * sr, cp * cr], -1)], 1)
+            c = (b @ Rm) @ _AXES
+            z = np.maximum(c[..., 2], 1e-3)
+            u, v = GC.distort(c[..., 0] / z, c[..., 1] / z, self.cam)
+            e = np.where((c[..., 2] > 1e-3)[..., None], np.stack([u, v], -1), -1e4) - uv
+            return np.concatenate([np.clip(e, -400.0, 400.0).reshape(len(q), -1) / sd, ((q - prior) * w)[:, 4:]], 1)
+
+        def fit(q, idx):
+            P, seen = self.P[idx], uv[idx]
+            e, damp = misfit(q[None], P, seen)[0], 1e-3
+            for _ in range(12):
+                J = (misfit(q + 1e-5 * np.eye(6), P, seen) - e).T / 1e-5
+                H = J.T @ J
+                step = -np.linalg.solve(H + damp * np.diag(np.diag(H) + 1e-6), J.T @ e)
+                e1 = misfit((q + step)[None], P, seen)[0]
+                if e1 @ e1 < e @ e:
+                    done = e @ e - e1 @ e1 < 1e-2
+                    q, e, damp = q + step, e1, damp * 0.2
+                    if done:
+                        break
+                else:
+                    damp *= 10.0
+                    if damp > 1e3:
+                        break
+            return e @ e, q, e
+
         while len(idx) >= min_corners:
-            rv, tv = cv2.solvePnPGeneric(flat[idx].reshape(-1, 1, 3).copy(), n[idx].reshape(-1, 1, 2).copy(), np.eye(3),
-                                          np.zeros(4), flags=cv2.SOLVEPNP_IPPE)[1:3]
-            best = None
-            for r, tr in zip(rv, tv):
+            begin = [np.r_[-0.9, 0.0, 0.0, 0.0, MOUNT]]
+            for r, tr in zip(*cv2.solvePnPGeneric(flat[idx].reshape(-1, 1, 3).copy(), n[idx].reshape(-1, 1, 2).copy(), np.eye(3),
+                                                  np.zeros(4), flags=cv2.SOLVEPNP_IPPE)[1:3]):
                 C = cv2.Rodrigues(r)[0]
-                R = F @ C.T                                                 # camera -> gate
-                p = F @ (-C.T @ tr).ravel() + np.array([self.P[0, 0], 0.0, 0.0])
-                e = np.linalg.norm(GC.project(self.P[idx], p, R, self.cam)[0] - uv[idx], axis=1)
-                B = R @ _AXES.T
-                y = np.arctan2(B[1, 0], B[0, 0])
-                for _ in range(3):                                          # the camera is mounted without a yaw angle
-                    M = body_rot(att[0], att[1], y).T @ B
-                    y += np.arctan2(M[1, 0], M[0, 0])
-                pitch, roll = np.arcsin(np.clip(-M[2, 0], -1, 1)), np.arctan2(M[2, 1], M[2, 2])
-                odd = max(abs(roll) - np.radians(6), abs(pitch - np.radians(-12)) - np.radians(16), 0.0)
-                c = (odd > 0, float(np.sqrt((e ** 2).mean())), p, y, pitch, roll, e)
-                if best is None or c[:2] < best[:2]:
-                    best = c
-            if best is None:
-                return None
-            if best[1] < 6.0 and not best[0]:               # an impossible angle that fits: one wrong corner can do that
-                if best[2][0] > -0.15:
+                p, B = F @ (-C.T @ tr).ravel() + np.array([self.P[0, 0], 0.0, 0.0]), F @ C.T @ _AXES.T
+                if np.isfinite(p).all() and -4.0 < p[0] < -0.1:
+                    begin.append(np.r_[p, np.arctan2(B[1, 0], B[0, 0]), MOUNT])
+            cost, q, e = min((fit(b, idx) for b in begin), key=lambda c: c[0])
+            px = np.linalg.norm(e[:-2].reshape(-1, 2), axis=1) * self.pixel_std
+            fits = np.sqrt((px ** 2).mean()) < 6.0 and np.abs(e[-2:]).max() < 3.0
+            if fits and (px.max() < 3 * self.pixel_std or len(idx) == min_corners):
+                if q[0] > -0.15 - self.off[0]:
                     return None
-                return best[2] - body_rot(att[0], att[1], best[3]) @ self.off, best[3] - att[2], best[4], best[5], len(idx)
-            idx = np.delete(idx, np.argmax(best[6]))
+                return q[:3], q[3] - att[2], q[4], q[5], len(idx)
+            idx = np.delete(idx, np.argmax(px))
         return None
 
     def _start(self, t, uv, use):
@@ -342,7 +383,9 @@ class GateFilter:
         """Is it lost? Compared with what the image alone says: ten images in a row that put the vehicle elsewhere, or,
         far from the gate, most corners refused for half a second. Then it forgets everything and starts again (ready is
         False until it has). Near the gate few corners are in view, and coasting on beats having no position."""
-        r = self._alone(t, uv, use)
+        r = self._alone(t, uv, use) if self.used < 0.7 * use.sum() else None      # one that explains the image needs no second opinion
+        if self.used >= 0.7 * use.sum() and self.used >= 4:
+            self.elsewhere, self.starts = 0, []
         if r is not None and self.x[PU] > 0:                   # half a turn round the vertical through the gate's centre
             r = (r[0] * np.array([-1.0, -1.0, 1.0]), _wrap(r[1] + np.pi), *r[2:])
         if r is not None:
