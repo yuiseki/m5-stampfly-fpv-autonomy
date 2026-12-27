@@ -159,6 +159,8 @@ class Env:
         self.rw = cfg["reward"]
         self.radius = float(cfg["vehicle_radius"])
         self.H = int(cfg["action"]["history"])
+        self.guide = bool(cfg["action"].get("guide", False))   # sticks[0] is a climb rate that the firmware holds
+        self.push_rate = float(self.rc.get("push_rate", 0.0)) if randomize else 0.0
         self.boxes = C.gate_boxes(self.cc)
         self.room = jnp.asarray(self.cc["room"], jnp.float32)
         self.half = self.cc["gate_inner"] / 2
@@ -197,6 +199,10 @@ class Env:
             self.n_bg = len(bgs)
         self.max_steps = int(round((self.cc["episode_time"] * self.cc["num_gates"] * self.laps + self.stop_time)
                                    / t["action_period"]))
+
+    def neutral(self, dom):
+        """The first stick that keeps the height: the hover throttle, or level flight in guidance."""
+        return jnp.full_like(dom.hover_thr, 0.5) if self.guide else dom.hover_thr
 
     # ------------------------------------------------------------------------------------------ domain
     def nominal_domain(self):
@@ -363,7 +369,7 @@ class Env:
         d_h = V.hover_duty(vp, v_h)
         w_h = V.steady_omega(vp, d_h, v_h)
         body = V.Body(crs.start_pos, jnp.zeros(3), q, jnp.zeros(3), jnp.full(4, w_h))
-        hover = jnp.array([dom.hover_thr, 0.0, 0.0, 0.0])
+        hover = jnp.array([self.neutral(dom), 0.0, 0.0, 0.0])
         pose = jnp.concatenate([crs.start_pos, q])
         d0 = jnp.linalg.norm(crs.pos[0] - crs.start_pos)
         # the vehicle was hovering before the episode: the rate loops' integrators already hold the torque that
@@ -434,7 +440,7 @@ class Env:
         last = (s.gate >= crs.num * self.laps - 1).astype(jnp.float32)
         last = jnp.ones(()) if self.loop else last          # every lap of a loop is flown alike, as a single gate
         return self.assemble_state_obs(rel, vel, V.quat_to_rot(q), s.body.omega, crs.pos[g][2],
-                                       s.act_hist.at[:, 0].add(self.STATE_HOVER - s.domain.hover_thr), nxt, dyaw, last)
+                                       s.act_hist.at[:, 0].add(self.STATE_HOVER - self.neutral(s.domain)), nxt, dyaw, last)
 
     @staticmethod
     def assemble_state_obs(rel, vel, R, omega, gate_z, act_hist, nxt=(0.0, 0.0, 0.0), dyaw=0.0, last=1.0):
@@ -447,7 +453,7 @@ class Env:
 
     def state_action(self, a, s):
         """A state policy's action (its throttle around STATE_HOVER) -> the env's (absolute throttle)."""
-        return a.at[..., 0].add(2.0 * (s.domain.hover_thr - self.STATE_HOVER))
+        return a.at[..., 0].add(2.0 * (self.neutral(s.domain) - self.STATE_HOVER))
 
     # ------------------------------------------------------------------------------------------ actions
     @staticmethod
@@ -471,7 +477,14 @@ class Env:
         e = V.quat_to_euler(s.body.quat) + jnp.concatenate([vp.att_bias, jnp.zeros(1)])
         gyro = s.body.omega + vp.gyro_noise * jax.random.normal(k, (3,))
         vbat_fw = jnp.where(i % VBAT_TICKS == 0, s.vbat, s.vbat_fw)
-        fw, duty, _ = V.firmware_step(vp, s.fw, used, e, gyro, vbat_fw, self.ctrl_dt)
+        fw0, flown = s.fw, used
+        if self.guide:
+            ac, on = self.cfg["action"], float(self.randomize)
+            wrong = jax.random.uniform(jax.random.fold_in(s.key, 777), (), minval=-1.0, maxval=1.0) * self.rc["hover_error"] * on
+            slow = jax.random.normal(jax.random.fold_in(jax.random.fold_in(s.key, 778), i // 40), ()) * self.rc["climb_noise"] * on
+            fw0, thr = V.climb_step(fw0, used[0], -s.body.vel[2] + slow, dom.hover_thr * (1.0 + wrong), self.ctrl_dt, ac["climb_kp"], ac["climb_ti"])
+            flown = used.at[0].set(thr)
+        fw, duty, _ = V.firmware_step(vp, fw0, flown, e, gyro, vbat_fw, self.ctrl_dt)
         dring = s.duty_ring.at[i % DUTY_RING].set(duty)
         duty_m = dring[(i - dom.motor_delay_ticks) % DUTY_RING]
         b = s.body
@@ -522,6 +535,11 @@ class Env:
         """One policy step. action in [-1, 1]^4. Returns (state, reward, done, info). Once done, the state is
         frozen (reward 0)."""
         sticks = self.action_to_sticks(action)
+        if self.push_rate > 0:
+            k = jax.random.split(jax.random.fold_in(jax.random.fold_in(s.key, 779), s.tick), 2)
+            now = jax.random.uniform(k[0], ()) < self.push_rate * self.n_ctrl * self.ctrl_dt
+            dv = jax.random.normal(k[1], (3,)) * jnp.asarray(self.rc["push"])
+            s = s.replace(body=s.body.replace(vel=s.body.vel + jnp.where(now & ~s.done, dv, 0.0)))
         s0 = s
 
         def body(c, _):
@@ -578,7 +596,7 @@ class Env:
         axis = R @ self.cam_axis_body(s1.domain)
         to_gate = crs.pos[gn] - s1.body.pos
         cosang = axis @ to_gate / (jnp.linalg.norm(to_gate) + 1e-6)
-        hover = jnp.array([s1.domain.hover_thr, 0.0, 0.0, 0.0])
+        hover = jnp.array([self.neutral(s1.domain), 0.0, 0.0, 0.0])
         r = (rw["progress"] * (prev_d - dist)
              + rw["gate_pass"] * passed * (1.0 - err / self.half)
              - rw["crash"] * ((outcome >= 2) & (outcome <= 4))

@@ -173,10 +173,23 @@ class FwState:
     pid: PidState
     yaw_hold: jnp.ndarray         # heading target [rad]
     yaw_hold_active: jnp.ndarray
+    climb: PidState = None        # (1,) ALT_HOLD's climb-rate loop (climb_step)
 
 
 def fw_init(yaw=0.0):
-    return FwState(pid_init(), jnp.asarray(yaw, jnp.float32), jnp.asarray(False))
+    return FwState(pid_init(), jnp.asarray(yaw, jnp.float32), jnp.asarray(False), pid_init(1))
+
+
+CLIMB_MAX = 0.5             # [m/s] altitude.climb_rate and .descent_rate, protocol SFA_GUIDE_CLIMB_MAX
+CLIMB_CORRECTION = 0.15     # [N] max_thrust_correction_
+
+
+def climb_step(fw, stick, climb_rate, hover_thr, dt, kp, ti):
+    """The vertical channel of ALT_HOLD in flight: stick 0..1 -> climb rate -0.5..0.5 m/s, PI on it around the hover thrust
+    (pid_controller.cpp, altitude velocity loop). Returns fw and the throttle that gives this thrust."""
+    sp = (jnp.clip(stick, 0.0, 1.0) * 2.0 - 1.0) * CLIMB_MAX
+    st, out = pid_compute(fw.climb, jnp.array([sp]), jnp.array([climb_rate]), dt, kp, ti, 0.0, CLIMB_CORRECTION)
+    return fw.replace(climb=st), jnp.clip(hover_thr + out[0] / MAX_THRUST, 0.0, 1.0)
 
 
 def wrap(a):
@@ -206,7 +219,7 @@ def firmware_step(p, fw, sticks, euler, gyro, vbat, dt):
     pid = jax.tree.map(lambda x, z: jnp.where(sel, x, z), pid_a, pid_r)
     torque = out_r[2:5]
     duties = thrust_to_duty(p, mixer(p, thr * MAX_THRUST, torque), vbat)
-    return FwState(pid, hold_target, engage), duties, dict(rate_sp=rate_sp[2:5], torque=torque,
+    return FwState(pid, hold_target, engage, fw.climb), duties, dict(rate_sp=rate_sp[2:5], torque=torque,
                                                           att_sp=jnp.array([roll_sp, pitch_sp]))
 
 

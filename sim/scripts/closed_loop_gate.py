@@ -13,6 +13,7 @@ import argparse
 import copy
 import csv
 import json
+import pickle
 import sys
 from collections import Counter
 from pathlib import Path
@@ -65,6 +66,8 @@ def main():
     a = ap.parse_args()
     cfg = config.load(overrides=a.override + ([f"course.laps={a.laps}"] if a.laps > 1 else []))
     env = Env(cfg, randomize=not a.nominal)
+    if env.guide != bool(pickle.load(open(a.policy, "rb")).get("guide")):
+        raise SystemExit("the policy and --override action.guide=... do not belong together")
     cam, table = cfg["camera"], cfg["course"].get("table")
     xy = Rn.pixel_rays(cam, 640, 480)
     draw = jax.jit(lambda p, q, d, c: Rn.render_rays(xy, p, q, d, c, env.boxes, env.room, images=env.wall_images,
@@ -95,7 +98,7 @@ def main():
             if a.floor_step_ahead:
                 lump = np.array([-0.55, step_rng.uniform(-0.3, 0.3)]), np.array([0.2, 0.7]), lump[2]
         poses, k, phase, rows, why = [], 0, None, [], "not ready"
-        sticks = np.array([float(dom.hover_thr), 0.0, 0.0, 0.0])
+        sticks = np.array([float(env.neutral(dom)), 0.0, 0.0, 0.0])
 
         def look_and_listen():
             """Telemetry of now, and the camera frames that have arrived by now."""

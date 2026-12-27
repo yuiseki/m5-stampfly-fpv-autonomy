@@ -43,7 +43,7 @@ from sfa.link import Link  # noqa: E402
 from sfa.sticks import hover_throttle, settled_hover_throttle  # noqa: E402
 
 from stampfly_fpv import config  # noqa: E402
-from stampfly_fpv.deploy import SPEED_LIMIT, StatePilot, StudentPilot  # noqa: E402
+from stampfly_fpv.deploy import SPEED_LIMIT, climb_rate, StatePilot, StudentPilot  # noqa: E402
 from stampfly_fpv.runner import ForwardedFrames, GatePhase, PolicyPhase, gate_ready  # noqa: E402
 
 STEP = 0.02
@@ -156,7 +156,10 @@ def run_phase(phase, link, log, guard, interrupted, clock=time.time, sleep=time.
             log.row("end", t, None, info)
             return out, n
         if phase.send:
-            link.set_sticks(*out)
+            if getattr(getattr(phase, "pilot", None), "guide", False):
+                link.set_guide(climb_rate(out[0]), *out[1:])
+            else:
+                link.set_sticks(*out)
         log.row("policy" if phase.send else "shadow", t, out, info)
         n += 1
         next_t += STEP

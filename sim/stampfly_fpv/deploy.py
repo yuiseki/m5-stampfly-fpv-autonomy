@@ -107,6 +107,11 @@ def height_throttle(hover, w, vw, up, kz, kvz, limit=5.0):
     return float(np.clip(hover * (1.0 + a / 9.81) / max(up, 0.7), 0.0, 1.0))
 
 
+def climb_rate(stick):
+    """[m/s] of a guiding policy's first stick (vehicle.climb_step)."""
+    return (min(1.0, max(0.0, float(stick))) * 2.0 - 1.0) * 0.5
+
+
 class StatePilot:
     """A state policy (train_teacher.py --state-policy) on the ground computer: the estimated state in, sticks out.
     The network is two small layers, so it runs in numpy."""
@@ -120,11 +125,15 @@ class StatePilot:
         p = d["params"]["params"]
         self.layers = [(np.asarray(p[f"Dense_{i}"]["kernel"]), np.asarray(p[f"Dense_{i}"]["bias"])) for i in range(3)]
         self.mean, self.std = np.asarray(d["norm"].mean), np.sqrt(np.asarray(d["norm"].var) + 1e-8)
+        self.guide = bool(d.get("guide"))        # its first stick is a climb rate (GUIDE frames), 0.5 = level
+        if self.guide and height_gains:
+            raise ValueError("height_gains are for a policy that gives the thrust; this one gives a climb rate")
         self.gate_z, self.H = -gate_height, history
         self.reset(0.5)
 
     def reset(self, hover_throttle):
         from .env import Env
+        hover_throttle = 0.5 if self.guide else hover_throttle
         self.hover = float(hover_throttle)
         self.shift = float(hover_throttle) - Env.STATE_HOVER          # the policy's throttle is around STATE_HOVER
         self.act_hist = np.tile([float(hover_throttle), 0.0, 0.0, 0.0], (self.H, 1))
