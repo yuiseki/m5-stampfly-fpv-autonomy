@@ -122,10 +122,12 @@ class StatePilot:
     """A state policy (train_teacher.py --state-policy) on the ground computer: the estimated state in, sticks out.
     The network is two small layers, so it runs in numpy."""
 
-    def __init__(self, checkpoint, gate_height, history=4, height_gains=None):
+    def __init__(self, checkpoint, gate_height, history=4, height_gains=None, mirror=False):
         """height_gains (kz, kvz): the first stick comes from height_throttle() [1/s2, 1/s], or for a guiding policy from
         height_stick() [1/s, 1], instead of from the policy."""
         self.height_gains = height_gains
+        self.mirror = mirror                     # fly it left for right: a loop learned round the left side goes round the right
+        self.lift = 0.0                          # [m] with height_gains: this much above the opening's centre
         d = pickle.load(open(checkpoint, "rb"))
         if not d.get("state_policy"):
             raise ValueError(f"{checkpoint} is not a state policy: it was trained on what only the simulator knows")
@@ -151,6 +153,10 @@ class StatePilot:
                                [self.gate_z + p[2]], a.reshape(-1), [0.05, 0.15, 0.0, -0.1]])
 
     def act(self, p, v, R, omega):
+        """The stick history is the policy's own, that is mirrored with it."""
+        if self.mirror:
+            m = np.array([1.0, -1.0, 1.0])
+            p, v, R, omega = np.asarray(p) * m, np.asarray(v) * m, np.asarray(R) * np.outer(m, m), np.asarray(omega) * -m
         x = np.clip((self.observe(p, v, R, omega) - self.mean) / self.std, -10, 10)
         for i, (k, b) in enumerate(self.layers):
             x = x @ k + b
@@ -159,7 +165,7 @@ class StatePilot:
         a = np.clip(x, -1.0, 1.0)
         s = np.array([np.clip((a[0] + 1.0) * 0.5 + self.shift, 0.0, 1.0), a[1], a[2], a[3]])
         if self.height_gains:
-            s[0] = height_stick(p[2], v[2], *self.height_gains) if self.guide else \
-                height_throttle(self.hover, p[2], v[2], R[2, 2], *self.height_gains)
+            s[0] = height_stick(p[2] + self.lift, v[2], *self.height_gains) if self.guide else \
+                height_throttle(self.hover, p[2] + self.lift, v[2], R[2, 2], *self.height_gains)
         self.act_hist = np.concatenate([s[None], self.act_hist[:-1]])
-        return s
+        return s * np.array([1.0, -1.0, 1.0, -1.0]) if self.mirror else s

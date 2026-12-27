@@ -151,3 +151,41 @@ def test_behind_the_gate_a_loop_may_brake():
         return out[2]
     assert pitch(est(0.4)) == 0.8 and pitch(est(0.1, 0.75, -0.5)) == 0.8      # turning round, and on the way back
     assert pitch(est(-0.1)) == 0.0 and pitch(est(0.1)) == 0.0                 # in the opening
+
+
+def test_a_mirrored_policy_flies_the_mirror_image():
+    from stampfly_fpv.deploy import StatePilot
+    rng = np.random.default_rng(0)
+
+    def make(mirror):
+        q = StatePilot.__new__(StatePilot)
+        r = np.random.default_rng(1)
+        q.layers = [(r.normal(0, 0.3, s), r.normal(0, 0.1, s[1])) for s in ((44, 16), (16, 16), (16, 4))]
+        q.mean, q.std, q.guide, q.gate_z, q.H, q.mirror, q.height_gains, q.lift = 0.0, 1.0, True, -0.76, 4, mirror, (5.0, 0.5), 0.0
+        q.reset(0.5)
+        return q
+    a, b = make(False), make(True)
+    n = a.observe(np.zeros(3), np.zeros(3), np.eye(3), np.zeros(3)).size
+    for q in (a, b):
+        r = np.random.default_rng(1)
+        q.layers[0] = (r.normal(0, 0.3, (n, 16)), q.layers[0][1])
+    m = np.array([1.0, -1.0, 1.0])
+    from stampfly_fpv.gate_filter import body_rot
+    for _ in range(6):
+        p, v, w = rng.normal(0, 0.3, 3), rng.normal(0, 0.3, 3), rng.normal(0, 0.5, 3)
+        roll, pitch, yaw = rng.normal(0, 0.3, 3)
+        x = a.act(p, v, body_rot(roll, pitch, yaw), w)
+        y = b.act(p * m, v * m, body_rot(-roll, pitch, -yaw), w * np.array([-1.0, 1.0, -1.0]))
+        assert np.allclose(y, x * np.array([1.0, -1.0, 1.0, -1.0]))
+
+
+def test_the_way_back_is_higher_only_away_from_the_gate():
+    seen = []
+    pilot = SimpleNamespace(reset=lambda h: None, lift=0.0)
+    pilot.act = lambda *_: seen.append(pilot.lift) or np.array([0.5, 0.0, 0.0, 0.0])
+    pilot.act_hist = np.zeros((4, 4))
+    ph = GatePhase(pilot, Way(ROUND), 0.6, 60.0, 0.205, laps=2, back_lift=0.15)
+    m = SimpleNamespace(state_name="FLYING", stick_inhibit=False, att=[0, 0, 0], gyro=[0, 0, 0])
+    for i in range(len(ROUND)):
+        ph.step(0.02 * i, m)
+    assert seen == [0.0, 0.0, 0.15, 0.15, 0.15, 0.0]

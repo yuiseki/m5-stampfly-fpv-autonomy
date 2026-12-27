@@ -62,6 +62,12 @@ def main():
                     help="[m] something flat of this height lies on the floor somewhere on the way (a treadmill, a mattress), "
                          "0.7 m by 1.4 m: the downward sensor measures its top. Its place and height differ per episode")
     ap.add_argument("--floor-step-ahead", action="store_true", help="with --floor-step: always across the way in front of the gate")
+    ap.add_argument("--bed", type=float, nargs=3, metavar=("SIDE", "HEIGHT", "EDGE"),
+                    help="[m] a bed all along the right (SIDE > 0) or left of the gate from |SIDE| on, HEIGHT high, its EDGE sloping over this width")
+    ap.add_argument("--steady-height", type=float, metavar="SD", help="[m] the vehicle tells a floor that changes its height from a movement of "
+                    "its own (firmware/app/floor_step.hpp), with this error of its height over the new floor. Default: the firmware before")
+    ap.add_argument("--mirror", action="store_true", help="fly the policy left for right (with course.loop_side the other way)")
+    ap.add_argument("--back-lift", type=float, default=0.0, help="[m] a loop's way back is this much higher")
     ap.add_argument("--out", help="directory for one .csv per episode and summary.json")
     ap.add_argument("--frames-dir", help="write what the policy flies on here: every second camera image, the corners found marked")
     ap.add_argument("--override", action="append", default=[])
@@ -89,7 +95,9 @@ def main():
             mine = copy.deepcopy(cfg)
             mine["course"]["table"].update(shape="round" if rnd > 0.5 else "square", front=front, back=back, side=side, height=height)
         tr = GateTracker(mine, find, fr, clock=lambda: now[0])
-        pilot = StatePilot(a.policy, tr.filter.hgate, int(cfg["action"]["history"]), height_gains=a.height_gains)
+        level, wrong = [0.0, 0.0], [0.0]     # with --steady-height: the floor it knows and its error over it, now
+        pilot = StatePilot(a.policy, tr.filter.hgate, int(cfg["action"]["history"]), height_gains=a.height_gains, mirror=a.mirror)
+        over_bed = []
         scale, yaw0 = rng.uniform(0.6, 1.1), float(crs.start_yaw) + rng.normal(0, 0.05)
         lat, seen_h = float(dom.cam_latency), [None]
         step_rng = np.random.default_rng([a.seed, ep])       # apart from rng: the same flights with and without a step
@@ -120,11 +128,21 @@ def main():
                 under = table["height"]
             if lump and not under and (np.abs(r[:2] - lump[0]) < lump[1]).all():
                 under = lump[2]
+            if a.bed:
+                sheet = a.bed[1] * float(np.clip((np.sign(a.bed[0]) * r[1] - abs(a.bed[0])) / max(a.bed[2], 1e-3), 0, 1))
+                if sheet > under:
+                    under = sheet
+                    over_bed.append(-p[2] - sheet)
             h = -p[2] - under
             was = seen_h[0]
             seen_h[0] = h if was is None else was + 0.1 * (h - was)       # its estimator follows in 0.2 s
             if lump and was is not None and abs(h - was) > 0.05:           # and takes the step for a climb or a descent of its own
                 vt[2] = -(seen_h[0] - was) / 0.02
+            if a.steady_height is not None:
+                if abs(under - level[0]) > 0.1:
+                    level[:] = under, 0.0 if under < 0.1 else step_rng.normal(0, a.steady_height)
+                wrong[0] += 0.1 * (level[1] - wrong[0])
+                seen_h[0], vt[2] = -p[2] + wrong[0], v[2] - 0.1 * (level[1] - wrong[0]) / 0.02 + rng.normal(0, 0.03)
             m = SimpleNamespace(state_name="FLYING", stick_inhibit=False, vel=vt, pos=[(c_ * p[0] + s_ * p[1]) * scale, (-s_ * p[0] + c_ * p[1]) * scale, -seen_h[0]], tof_bottom_mm=1000 * h / (np.cos(e[0]) * np.cos(e[1])),
                                 att=[e[0] + float(dom.vp.att_bias[0]), e[1] + float(dom.vp.att_bias[1]), e[2] - yaw0],
                                 gyro=np.asarray(s.body.omega) + rng.normal(0, 0.02, 3))
@@ -160,7 +178,7 @@ def main():
             now[0] += 0.02
         found = now[0]
         if gate_ready(tr.state(), env.half):
-            phase = GatePhase(pilot, tr, float(dom.hover_thr) + a.hover_error, a.duration * a.laps, env.half, a.hand_over, laps=a.laps, no_brake_below=a.no_brake_below, **(dict(no_brake=None) if a.no_brake_ban else {}))
+            phase = GatePhase(pilot, tr, float(dom.hover_thr) + a.hover_error, a.duration * a.laps, env.half, a.hand_over, laps=a.laps, back_lift=a.back_lift, no_brake_below=a.no_brake_below, **(dict(no_brake=None) if a.no_brake_ban else {}))
             kicked = not a.kick
             while True:
                 if not kicked and (Rg.T @ (np.asarray(s.body.pos) - gp))[0] > -a.kick[0]:
@@ -186,7 +204,7 @@ def main():
         passed = int(s.gate) > 0
         ok = passed and int(s.outcome) in (0, 1) and rel[0] > 0.12 if a.laps == 1 else int(s.gate) >= a.laps
         E = np.array([[r[1] - r[4], r[2] - r[5], r[3] - r[6]] for r in rows if r[1] > -0.3 and np.isfinite(r[4])]).reshape(-1, 3)
-        results.append(dict(stand=None if crs.stand is None else [round(float(x), 2) for x in crs.stand], ok=bool(ok), passed=passed, passes=int(s.gate), why=why, found_s=round(found, 2), flight_s=round(now[0] - found, 2),
+        results.append(dict(bed_gap_cm=round(100 * float(min(over_bed)), 1) if over_bed else None, stand=None if crs.stand is None else [round(float(x), 2) for x in crs.stand], ok=bool(ok), passed=passed, passes=int(s.gate), why=why, found_s=round(found, 2), flight_s=round(now[0] - found, 2),
                             miss_cm=None if not passed else round(100 * float(s.gate_err[0]), 1),
                             err_cm=None if not len(E) else round(100 * float(np.sqrt((E ** 2).sum(1)).max()), 1),
                             hover_duty=round(float(V.hover_duty(dom.vp, V.hover_voltage(dom.vp))), 2)))
