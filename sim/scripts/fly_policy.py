@@ -31,6 +31,7 @@ Every 20 ms step is logged to flights/<time>-policy.csv.
 """
 import argparse
 import csv
+import math
 import os
 import signal
 import sys
@@ -340,6 +341,7 @@ def fly(a, link, pilot, frames, log, interrupts, tracker=None):
         reason = "no FLYING within 15 s" if r == "timeout" else r
     else:
         t_flying = time.monotonic()
+        yaw0 = link.telem.att[2]
         bad, steer, left, duty = [None], [False], [0.0], []
         centre = getattr(tracker.filter, "hgate", None) if tracker else None
         target = a.hold_height if a.hold_height is not None else centre or 0.0
@@ -351,7 +353,9 @@ def fly(a, link, pilot, frames, log, interrupts, tracker=None):
             if steer[0]:                       # HOVER alone climbs by another 10 cm in the next seconds
                 left[0] = height_left(t, target, tracker.state() if tracker else None, centre)
                 link.set_velocity(0.0, 0.0, max(-0.2, min(0.2, left[0])), 0.0)
-            bad[0] = guard(t) or (None if t.state_name == "FLYING" else f"left FLYING ({t.state_name})")
+            turned = math.degrees(math.remainder(t.att[2] - yaw0, 2 * math.pi))        # nobody asked for a turn while it hovers
+            bad[0] = (guard(t) or (None if t.state_name == "FLYING" else f"left FLYING ({t.state_name})")
+                      or (f"turned by {turned:+.0f} deg in hover: propellers or motors?" if abs(turned) > 40 else None))
             return bad[0] is not None
 
         hold = []                              # (time [s], throttle, climb rate) of position hold
