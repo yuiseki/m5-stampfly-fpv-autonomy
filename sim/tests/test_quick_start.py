@@ -97,13 +97,13 @@ class FakeLink:
         return lambda *a, **k: "ok"
 
 
-def rehearse(monkeypatch, tmp_path, capsys, battery=4000):
+def rehearse(monkeypatch, tmp_path, capsys, battery=4000, laps=1, keep=None):
     a = fly.argparse.Namespace(wait_for=None, shadow=False, min_start_bat=3.9, min_hover_bat=3.75, max_hover_duty=0.83, hold=0.4, find_timeout=4.0,
-                               hold_height=None, min_bat=3.4, max_alt=1.5, min_alt=0.25, duration=8.0, hand_over=0.1, hover_throttle=0.5)
+                               hold_height=None, min_bat=3.4, max_alt=1.5, min_alt=0.25, duration=8.0, hand_over=0.1, hover_throttle=0.5, laps=laps, keep=keep)
     link, went = FakeLink(battery), []
     seen = lambda: types.SimpleNamespace(p=(-1.0, 0.0, 0.76 - link.z), age=0.01, std=np.full(7, 0.01), yaw=0.0)      # noqa: E731
     tracker = types.SimpleNamespace(state=seen, half=0.2, filter=types.SimpleNamespace(hgate=0.76, over_stand=lambda *_: False))
-    monkeypatch.setattr(fly, "GatePhase", lambda *_, **__: types.SimpleNamespace(n_frames=1))
+    monkeypatch.setattr(fly, "GatePhase", lambda *_, **k: went.append(k["laps"]) or types.SimpleNamespace(n_frames=1))
     monkeypatch.setattr(fly, "LeavePhase", lambda *_, **__: None)
     monkeypatch.setattr(fly, "run_phase", lambda *_, **__: (went.append(link.z) or "through the gate", 1))
     log = types.SimpleNamespace(row=lambda *_, **__: None)
@@ -114,7 +114,7 @@ def rehearse(monkeypatch, tmp_path, capsys, battery=4000):
 
 def test_a_whole_flight_goes_to_the_gate_at_once_and_lands(monkeypatch, tmp_path, capsys):
     went, link, out = rehearse(monkeypatch, tmp_path, capsys)
-    assert went and 0.60 < went[0] < 0.92 and link.said == ["land"] and link.state == "IDLE_GROUND", out
+    assert went[0] == 1 and 0.60 < went[1] < 0.92 and link.said == ["land"] and link.state == "IDLE_GROUND", out
     assert float(out.split("on the way ")[1].split()[0]) < 1.5, out
 
 
@@ -125,3 +125,10 @@ def test_a_weak_battery_still_does_not_go(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(FakeLink, "telem", property(lambda s: (lambda t: (setattr(t, "battery_mv", 3700 if s.state == "FLYING" else 4100), t)[1])(real(s))))
     went, link, out = rehearse(monkeypatch, tmp_path, capsys)
     assert not went and "weak battery" in out and link.said == ["land"]
+
+
+def test_laps_are_passed_on_and_the_free_space_is_kept(monkeypatch, tmp_path, capsys):
+    went, link, out = rehearse(monkeypatch, tmp_path, capsys, laps=3, keep=(1.6, 1.1, 0.25, 1.1))
+    assert went[0] == 3 and link.said == ["land"], out
+    went, link, out = rehearse(monkeypatch, tmp_path, capsys, laps=3, keep=(0.9, 1.1, 0.25, 1.1))     # it stands 1.0 m in front
+    assert not went and "out of the free space" in out and link.said == ["land"]

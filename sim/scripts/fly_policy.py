@@ -63,6 +63,10 @@ def parse_args(argv=None):
     ap.add_argument("--gate-policy", help="fly this state policy on the position relative to the gate")
     ap.add_argument("--corners", help="with --gate-policy: the corner network")
     ap.add_argument("--setup", default="cardboard_table_short_measured", help="with --gate-policy: the measured gate")
+    ap.add_argument("--laps", type=int, default=1, help="with a policy trained on loop_one_gate: passes in a row, round the gate's side in between")
+    ap.add_argument("--keep", type=float, nargs=4, metavar=("FRONT", "BACK", "LEFT", "RIGHT"),
+                    help="[m] land when the vehicle is this far from the gate's centre by its own reckoning: what is free round the gate")
+    ap.add_argument("--mirror", action="store_true", help="fly the policy left for right (learned round the left side, flown round the right)")
     ap.add_argument("--hand-over", type=float, default=0.3, help="[m] behind the gate: position hold takes over")
     ap.add_argument("--find-timeout", type=float, default=12.0, help="[s] in the hold to find the gate, or land")
     ap.add_argument("--frames", default="127.0.0.1:5611", help="where record.py --forward sends the frames")
@@ -202,7 +206,7 @@ def main_gate(a):
     frames = ForwardedFrames(a.frames, IMAGE, cfg["timing"]["camera_latency"], clock=a.frames_clock)
     tracker = GateTracker(cfg, corner_finder(a.corners, cfg["camera"]), frames)
     tracker.half = cfg["course"]["gate_inner"] / 2
-    pilot = StatePilot(a.gate_policy, tracker.filter.hgate, int(cfg["action"]["history"]), height_gains=a.height_gains)
+    pilot = StatePilot(a.gate_policy, tracker.filter.hgate, int(cfg["action"]["history"]), height_gains=a.height_gains, mirror=a.mirror)
     try:
         return session(a, pilot, frames, tracker)
     finally:
@@ -311,6 +315,9 @@ def fly(a, link, pilot, frames, log, interrupts, tracker=None):
             return f"too high: tof {t.tof_bottom_mm} mm"
         est = tracker.state() if tracker else None
         over_table = est is not None and tracker.filter.over_stand(est.p[0], 0.08, est.p[1])          # the ToF measures the table under the gate
+        if a.keep and est is not None and (u := float(est.p[0]), v := float(est.p[1])):
+            if u < -a.keep[0] or u > a.keep[1] or v < -a.keep[2] or v > a.keep[3]:
+                return f"out of the free space: {u:+.2f} m behind, {v:+.2f} m right of the gate"
         if 0 < t.tof_bottom_mm < a.min_alt * 1000 and not over_table:
             return f"too low: tof {t.tof_bottom_mm} mm"
         if 0 < t.battery_mv < a.min_bat * 1000:
@@ -444,7 +451,7 @@ def fly(a, link, pilot, frames, log, interrupts, tracker=None):
                 s = tracker.state()
                 print(f"GATE POLICY: at most {a.duration:g} s, hover throttle {hover:.3f}, from "
                       + ("nowhere" if s is None else f"{-s.p[0]:.2f} m in front, {s.p[1]:+.2f} m right, {-s.p[2]:+.2f} m above"), flush=True)
-                phase = GatePhase(pilot, tracker, hover, a.duration, tracker.half, a.hand_over)
+                phase = GatePhase(pilot, tracker, hover, a.duration, tracker.half, a.hand_over, laps=a.laps)
             else:
                 print(f"POLICY: at most {a.duration:g} s or {a.max_distance:g} m, hover throttle {hover:.3f}", flush=True)
                 phase = PolicyPhase(pilot, frames, hover, a.duration, a.max_distance, a.max_frame_age,
