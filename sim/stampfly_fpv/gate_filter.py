@@ -318,7 +318,7 @@ class GateFilter:
         def fit(q, idx):
             P, seen = self.P[idx], uv[idx]
             e, damp = misfit(q[None], P, seen)[0], 1e-3
-            for _ in range(12):
+            for _ in range(8):
                 J = (misfit(q + 1e-5 * np.eye(6), P, seen) - e).T / 1e-5
                 H = J.T @ J
                 step = -np.linalg.solve(H + damp * np.diag(np.diag(H) + 1e-6), J.T @ e)
@@ -334,9 +334,10 @@ class GateFilter:
                         break
             return e @ e, q, e
 
+        q = None
         while len(idx) >= min_corners:
-            begin = [np.r_[-0.9, 0.0, 0.0, 0.0, MOUNT]]
-            for r, tr in zip(*cv2.solvePnPGeneric(flat[idx].reshape(-1, 1, 3).copy(), n[idx].reshape(-1, 1, 2).copy(), np.eye(3),
+            begin = [np.r_[-0.9, 0.0, 0.0, 0.0, MOUNT] if q is None else q]          # without a corner: on from where the last fit ended
+            for r, tr in () if q is not None and len(idx) % 2 else zip(*cv2.solvePnPGeneric(flat[idx].reshape(-1, 1, 3).copy(), n[idx].reshape(-1, 1, 2).copy(), np.eye(3),
                                                   np.zeros(4), flags=cv2.SOLVEPNP_IPPE)[1:3]):
                 C = cv2.Rodrigues(r)[0]
                 p, B = F @ (-C.T @ tr).ravel() + np.array([self.P[0, 0], 0.0, 0.0]), F @ C.T @ _AXES.T
