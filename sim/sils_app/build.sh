@@ -10,6 +10,9 @@ E="$ROOT/.eco-sils"                  # a patched copy, not under build/, which t
 rsync -a --delete --exclude .git --exclude build "$ROOT/ecosystem/firmware" "$ROOT/ecosystem/simulator" "$E/"
 patch -d "$E" -p1 --forward < "$ROOT/firmware/patches/mixer-priority.patch"
 cp "$ROOT/firmware/app/mixer_priority.hpp" "$E/firmware/vehicle/components/sf_actuator/include/"
+[ -n "${NO_FLOOR_STEP:-}" ] || patch -d "$E" -p1 --forward < "$ROOT/firmware/patches/floor-step.patch"      # NO_FLOOR_STEP=1: to compare
+cp "$ROOT/firmware/app/floor_step.hpp" "$E/firmware/vehicle/components/sf_estimator_eskf/include/"
+patch -d "$E" -p1 --forward < "$ROOT/firmware/patches/sils-stool.patch"
 grep -qs "CMAKE_HOME_DIRECTORY:INTERNAL=$E/" "$B/CMakeCache.txt" || rm -f "$B/CMakeCache.txt" "$B/build.ninja"
 [ -f "$B/build.ninja" ] || cmake -S "$E/simulator/sils" -B "$B" -G Ninja -DSILS_BUILD_MUJOCO_SMOKE=ON \
   -DSF_APP_DIR="$ROOT/sim/sils_app" -DCMAKE_EXE_LINKER_FLAGS="-Wl,--wrap=sils_board_attach_plant"

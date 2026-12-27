@@ -1,0 +1,74 @@
+A sudden change of the downward range is a change of the floor (a stool), not a fall (firmware/app/floor_step.hpp).
+Applied by scripts/build.sh vehicle and sim/sils_app/build.sh to a copy of the upstream tree (build/eco, .eco-sils).
+--- a/firmware/vehicle/components/sf_estimator_eskf/eskf_estimator.cpp
++++ b/firmware/vehicle/components/sf_estimator_eskf/eskf_estimator.cpp
+@@ -125,7 +125,16 @@
+ void EskfEstimator::updateTof(const TofData& tof)
+ {
+     if (!tof.valid) return;
+-    core_.updateToF(tof.distance);
++    // What the range is measured to may have changed its height (a stool): sfa::FloorStep. The core takes the tilt out of the
++    // range again, so it is put back in.
++    const float* q = cached_state_.attitude;
++    const float upright = 1.0f - 2.0f * (q[1] * q[1] + q[2] * q[2]);   // cos(roll) cos(pitch)
++    if (upright < 0.5f) {
++        core_.updateToF(tof.distance);
++        return;
++    }
++    const float height = floor_.update(tof.distance * upright, -cached_state_.position[2], tof.timestamp);
++    if (height >= 0.0f) core_.updateToF(height / upright);
+ }
+ 
+ void EskfEstimator::updateFlow(const FlowData& flow)
+@@ -145,7 +154,8 @@
+ 
+     // The conversion height: the estimated height, except for a short window after the takeoff release, where the downward ToF is used (EskfCore::flowHeightM).
+     // 換算の高さ: 推定の高さ。ただし離陸の解除の直後の短い窓の間は下向き ToF（EskfCore::flowHeightM）。
+-    const float height = core_.flowHeightM();
++    // Less the height of what is under the vehicle: the flow sees that, not the floor it started from.
++    const float height = fmaxf(floor_.below(core_.flowHeightM()), 0.02f);
+ 
+     // Gyro compensation needs the body ANGULAR RATE (bias-corrected gyro), not the
+     // gyro bias — pitch/roll rotation adds a rotational component to the optical flow
+@@ -197,6 +207,7 @@
+ void EskfEstimator::reset()
+ {
+     core_.reset();
++    floor_.reset();
+     cached_state_ = {};
+     cached_state_.attitude[0] = 1.0f;
+ }
+@@ -204,6 +215,7 @@
+ void EskfEstimator::resetPositionVelocity()
+ {
+     core_.resetPositionVelocity();
++    floor_.reset();
+     for (int i = 0; i < 3; i++) {
+         cached_state_.position[i] = 0;
+         cached_state_.velocity[i] = 0;
+@@ -216,6 +228,7 @@
+     // known ground state each cycle while the craft is on the ground.
+     // pos/vel をゼロに固定（共分散は変えない）— 接地中、毎サイクル既知の地上状態に錨を打つ。
+     core_.holdPositionVelocity();
++    floor_.reset();
+     for (int i = 0; i < 3; i++) {
+         cached_state_.position[i] = 0;
+         cached_state_.velocity[i] = 0;
+--- a/firmware/vehicle/components/sf_estimator_eskf/include/eskf_estimator.hpp
++++ b/firmware/vehicle/components/sf_estimator_eskf/include/eskf_estimator.hpp
+@@ -23,6 +23,7 @@
+ 
+ #include "estimator.hpp"
+ #include "eskf_core.hpp"
++#include "floor_step.hpp"   // firmware/app of m5-stampfly-fpv-autonomy
+ 
+ namespace sf {
+ 
+@@ -61,6 +62,7 @@
+     /// predict() サイクルごとに1回だけ、imu.accel が既に手元にある場所で呼ばれる。
+     StateEstimate convertState(uint32_t timestamp, const math::Vec3& accel_raw) const;
+     EskfCore core_;
++    sfa::FloorStep floor_;   // the height of what is under the vehicle
+     StateEstimate cached_state_ = {};
+     // Last flow timestamp [us], kept as uint32 (NOT float): a float loses µs
+     // resolution after ~17 min of uptime (24-bit mantissa), corrupting the flow

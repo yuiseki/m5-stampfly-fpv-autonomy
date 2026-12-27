@@ -1,0 +1,54 @@
+Simulator only: SILS_STOOL="from to height" raises the floor between two distances from the take-off point, for the ToF and the flow.
+--- a/simulator/sils/devices/virtual_board.cpp
++++ b/simulator/sils/devices/virtual_board.cpp
+@@ -34,6 +34,7 @@
+ #include "plant.hpp"        // sils::Plant
+ #include "data_types.hpp"   // sf::ImuData, sf::MotorOutput
+ #include "vl53_device.hpp"  // sils_vl53 (VL53L3CX ToF chip model, shared with the probe)
++namespace sils { float sils_stool_height(float x, float y); }   // plant.cpp
+ #include "pmw3901_device.hpp" // sils_pmw3901 (PMW3901 optical-flow chip model)
+ 
+ namespace {
+@@ -503,7 +504,7 @@
+             // Pass the true body roll/pitch rates so the model adds the rotational
+             // optical-flow component the firmware compensates for.
+             // 真の body roll/pitch 角速度も渡し、ファームが補償する回転フロー成分を載せる。
+-            sils_pmw3901::set_motion_from_velocity(v_body.x, v_body.y, -tr.pos_ned.z,
++            sils_pmw3901::set_motion_from_velocity(v_body.x, v_body.y, -tr.pos_ned.z - sils::sils_stool_height(tr.pos_ned.x, tr.pos_ned.y),
+                                                   tr.omega_frd.x, tr.omega_frd.y);
+         }
+         return sils_pmw3901::xfer(tx, rx, (int)nbytes);
+--- a/simulator/sils/plant/plant.cpp
++++ b/simulator/sils/plant/plant.cpp
+@@ -22,6 +22,7 @@
+ 
+ #include <cmath>
+ #include <cstdio>
++#include <cstdlib>
+ 
+ namespace sils {
+ 
+@@ -901,12 +902,22 @@
+ // tof — 下向き距離。ESKF: height = distance·cosR·cosP、観測 −height。よって
+ // distance = −pos_z/(cosR·cosP)。水平ホバー(高度0.5)で 0.5 m。
+ // -----------------------------------------------------------------------------
++// SILS_STOOL="from to height": between these distances from where it took off the floor is this much higher.
++float sils_stool_height(float x, float y)
++{
++    static float s[3] = {0, 0, 0};
++    static const bool on = [] { const char* e = std::getenv("SILS_STOOL"); return e && std::sscanf(e, "%f %f %f", &s[0], &s[1], &s[2]) == 3; }();
++    const float r = std::hypot(x, y);
++    return on && r > s[0] && r < s[1] ? s[2] : 0.0f;
++}
++
+ sf::TofData Plant::tof() const
+ {
+     Truth t = truth();
+     Vec3 e = t.q_nb.to_euler();             // x=roll, y=pitch, z=yaw
+     float denom = std::cos(e.x) * std::cos(e.y);
+-    float dist = (std::fabs(denom) > 1e-3f) ? (-t.pos_ned.z / denom) : -t.pos_ned.z;
++    const float above = -t.pos_ned.z - sils_stool_height(t.pos_ned.x, t.pos_ned.y);
++    float dist = (std::fabs(denom) > 1e-3f) ? (above / denom) : above;
+ 
+     sf::TofData out{};
+     out.distance = dist;

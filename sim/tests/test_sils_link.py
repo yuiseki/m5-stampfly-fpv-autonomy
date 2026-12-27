@@ -171,3 +171,12 @@ def test_the_guide_scenario_of_the_flight_tool_on_the_real_firmware(tmp_path):
         assert fh.guide(None, link, wait, bad, cmd) == "guide complete"
         d = np.array(track) - p0
         assert np.hypot(d[:, 0], d[:, 1]).max() < 0.45 and (-d[:, 2]).min() > -0.15 and (-d[:, 2]).max() < 0.35
+
+
+def test_over_a_stool_it_neither_falls_nor_climbs():
+    """Without firmware/patches/floor-step.patch it climbs by 31 cm here, as the real one did."""
+    import sys
+    sys.path.insert(0, str(REPO / "sim" / "scripts"))
+    from sils_stool import fly
+    o, state = fly(1.0, 0.44, 1, seconds=3.0)
+    assert state == "FLYING" and np.abs(o[:, 2]).max() < 0.15 and np.abs(o[:, 4] - o[:, 3]).max() < 0.4
