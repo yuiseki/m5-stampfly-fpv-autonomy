@@ -46,6 +46,19 @@ def sample_pose(key, height):
     return p, rot(yaw, u(6, -0.35, 0.3), 0.12 * jax.random.normal(k[7]))
 
 
+def sample_loop_pose(key, height):
+    """Camera pose in the gate frame on a lap round the gate: anywhere from nearly edge-on to head-on, turning towards
+    the gate, which is often only partly in view. The way back behind the gate is the same picture: a gate looks from
+    behind as it does from in front (gate_filter.py P_rear)."""
+    k = jax.random.split(key, 7)
+    u = lambda i, lo, hi: jax.random.uniform(k[i], (), minval=lo, maxval=hi)      # noqa: E731
+    d, side = u(0, 0.3, 1.9), u(1, -1, 1) * np.radians(80)
+    p = jnp.array([-jnp.maximum(d * jnp.cos(side), 0.06), d * jnp.sin(side), u(2, -1, 1) * 0.35])
+    p = p.at[2].set(jnp.clip(p[2], height - 1.5, height - 0.05))
+    yaw = -side + u(3, -1, 1) * 0.7
+    return p, rot(yaw, u(4, -0.4, 0.3), 0.15 * jax.random.normal(k[5]))
+
+
 def line_kernels(n=7):
     """Motion blur: line kernels of length 1..n in 8 directions."""
     ks = []
@@ -126,7 +139,7 @@ def print_on_frame(key, col, pts, plain, half, outer, thick):
     return jnp.where(on[:, None], jnp.clip(c * shade[:, None], 0.0, 1.0), col)
 
 
-def make_sampler(env, cam, photos=None, photo_prob=0.0, print_prob=0.0):
+def make_sampler(env, cam, photos=None, photo_prob=0.0, print_prob=0.0, loop_prob=0.0, loop_pose=sample_loop_pose):
     """photos (N, h, w, 3) uint8, larger than 240 x 320: sharp pictures without a gate. In photo_prob of the images
     the rendered gate and its table are drawn over a random cut of one. A background that is always softer than the
     gate teaches the network to look for sharp edges, not for gates. In print_prob of them the frame is printed."""
@@ -145,6 +158,9 @@ def make_sampler(env, cam, photos=None, photo_prob=0.0, print_prob=0.0):
         kd, kc, kp, kl, kg, kf, kn, ke, kb, ku = jax.random.split(key, 10)
         dom, crs = env.sample_domain(kd), C.sample(kc, env.cc, True, env.rc)
         p, R = sample_pose(kp, -crs.pos[0, 2])
+        if loop_prob > 0:
+            on_a_lap = jax.random.bernoulli(jax.random.fold_in(key, 80), loop_prob)
+            p, R = jax.tree.map(lambda a, b: jnp.where(on_a_lap, a, b), loop_pose(kp, -crs.pos[0, 2]), (p, R))
         below = env.boxes[1, 1, 2]                                                          # the frame's lower edge
         if crs.stand is not None:
             p = above_the_stand(p, crs.stand, below)
@@ -209,13 +225,14 @@ def main():
     ap.add_argument("--photos", help=".npz with rgb (N, h, w, 3) uint8, h > 240, w > 320: sharp photos without the gate")
     ap.add_argument("--photo-prob", type=float, default=0.7)
     ap.add_argument("--print-prob", type=float, default=0.0, help="share of images with a frame of printed boxes (milk cartons)")
+    ap.add_argument("--loop-prob", type=float, default=0.0, help="share of images as seen on a lap round the gate: up to 80 deg from the side")
     ap.add_argument("--preview", help="write a sheet of training images with their labels here and stop")
     ap.add_argument("--override", action="append", default=[])
     a = ap.parse_args()
     cfg = config.load(overrides=a.override)
     env, cam = Env(cfg, randomize=True), cfg["camera"]
     photos = jnp.asarray(np.load(a.photos)["rgb"]) if a.photos else None
-    one = make_sampler(env, cam, photos, a.photo_prob, a.print_prob)
+    one = make_sampler(env, cam, photos, a.photo_prob, a.print_prob, a.loop_prob)
     sample = jax.jit(jax.vmap(one))
     if a.preview:
         import cv2

@@ -117,3 +117,18 @@ def test_print_stays_on_the_frame():
     for i in range(5):
         out = print_on_frame(jax.random.PRNGKey(i), jnp.tile(plain, (6, 1)), pts, plain, 0.205, 0.275, 0.035)
         assert (np.abs(np.asarray(out - plain)).max(1) > 1e-6).tolist() == [True, True, False, False, False, False]
+
+
+def test_a_lap_is_seen_from_the_side_too():
+    """The pictures of a lap were missing: from 0.5 m in front of the gate the network had learned 0.35 m to the side at most."""
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    from train_corners import sample_loop_pose
+    p, R = jax.vmap(lambda k: sample_loop_pose(k, 0.86))(jax.random.split(jax.random.PRNGKey(0), 2000))
+    p, R = np.asarray(p), np.asarray(R)
+    side = np.degrees(np.arctan2(np.abs(p[:, 1]), -p[:, 0]))
+    assert (p[:, 0] < 0).all() and (side > 60).mean() > 0.15 and (side < 20).mean() > 0.15
+    to = -p / np.linalg.norm(p, axis=1, keepdims=True)
+    off = np.degrees(np.arccos(np.clip(np.einsum("ni,ni->n", R[:, :, 2], to), -1, 1)))
+    assert np.median(off) < 30 and off.max() > 40                      # towards the gate, often with only a part of it in view

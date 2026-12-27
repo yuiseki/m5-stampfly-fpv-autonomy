@@ -189,6 +189,8 @@ class GatePhase:
             if crossed and np.abs(s.p[1:3]).max() >= self.half:
                 return "end", f"past the gate, {100 * np.abs(s.p[1:3]).max():.0f} cm off its centre", info
             self.passes += crossed
+            if self.passes:              # in front of the gate again it can do better than land: it knows roughly where it is
+                self.tracker.filter.go_on = True
         if s.p[0] >= self.hand_over and (self.laps == 1 or self.passes >= self.laps):
             return "end", "through the gate" + (f" {self.passes} times" if self.laps > 1 else ""), info
         if now - self.t0 >= self.duration:

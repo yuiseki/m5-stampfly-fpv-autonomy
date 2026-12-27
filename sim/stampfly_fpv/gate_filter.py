@@ -1,9 +1,9 @@
 """Position and velocity of the vehicle relative to the gate: a Kalman filter on the gate's corners and the
 vehicle's own telemetry. Nothing here is learned.
 
-State (10): position of the vehicle's centre and velocity in the gate frame (gate_corners.py: u through the gate, v
-right, w down), the heading of the take-off frame relative to the gate, the camera's mounting pitch and roll, and the
-scale of the vehicle's optical-flow velocity.
+State (12): position of the vehicle's centre and velocity in the gate frame (gate_corners.py: u through the gate, v
+right, w down), the heading of the take-off frame relative to the gate, the camera's mounting pitch and roll, the
+scale of the vehicle's optical-flow velocity, and that velocity's slow error (2).
 
 The last three are states because they were found to move: registered flight frames put the camera 16 deg below the
 body axis on 2026-12-08 and 8 deg on 2026-12-25, and the flow velocity was about 0.7 of the real one.
@@ -21,7 +21,8 @@ import numpy as np
 from . import gate_corners as GC
 
 G = 9.80665
-PU, PV, PW, VU, VV, VW, PSI, MP, MR, K = range(10)
+PU, PV, PW, VU, VV, VW, PSI, MP, MR, K, BX, BY = range(12)
+N = 12
 
 
 def body_rot(roll, pitch, yaw):
@@ -48,7 +49,7 @@ class State(NamedTuple):
     p: np.ndarray        # (3,) vehicle centre in the gate frame [m]
     v: np.ndarray        # (3,) [m/s]
     yaw: float           # heading relative to the gate's normal [rad]
-    std: np.ndarray      # (10,) of the filter's states
+    std: np.ndarray      # (12,) of the filter's states
     age: float           # [s] since the last frame that corrected the position
 
 
@@ -58,6 +59,7 @@ SAME = 0.20                  # [m] near the gate's stand: a range that fits neit
 MARGIN = 40.0                # [px] a corner expected farther than this outside the 640x480 picture is not looked for
 BLIND, DRIFT = 0.6, 0.15     # after so many seconds without a corner the position is worse by this much [m/sqrt(s)]: 0.7 m in the 8.4 s
                              # of a real flight that turned right round with the gate out of sight (2026-12-27 18:52)
+FLOW_SD, FLOW_TAU = 0.10, 3.0  # [m/s], [s] the slow error of the flow velocity: seen while the gate is in view, it is taken off after
 REAR_FROM = 0.35       # [m] behind the gate its corners can be in view again
 
 
@@ -82,6 +84,8 @@ class GateFilter:
         self.known = (0.0, self.top) + ((float(t["stands_on"]),) if t.get("stands_on") else ())
         if cc.get("gate_stand") == "table":
             self.stand = tuple(t[k] + 0.12 if "shape" in t else t["top"] / 2 + 0.12 for k in ("front", "back", "side"))
+        self.go_on = False               # when lost: False: know nothing until it has started again; True (laps, already past the gate once):
+                                         # keep the position, but hold it for so uncertain that the next images decide
         self.use_velocity = True         # False while the vehicle does not estimate it (in the hand, on the floor)
         self.reset()
 
@@ -91,7 +95,7 @@ class GateFilter:
 
     def reset(self):
         self.x = self.C = self.t = None
-        self.restarts = self.moved = 0
+        self.restarts = self.moved = self.doubts = 0
         self.tel = deque(maxlen=200)
         self.ranges = deque(maxlen=20)   # (t, range to the floor straight down, height) of the last telemetry rows
         self.floor = 0.0             # [m] height of what is under the vehicle above the floor it started from
@@ -192,31 +196,36 @@ class GateFilter:
             R = body_rot(att[0], att[1], att[2] + x[PSI])
             down = max(R[2, 2], 0.3)
             a = -G / down * R[:2, 2]                                    # level flight: the thrust carries the weight
-            F = np.eye(10)
+            F = np.eye(N)
             F[PU, VU] = F[PV, VV] = F[PW, VW] = dt
             F[VU, PSI], F[VV, PSI] = -a[1] * dt, a[0] * dt
             x[:3] += x[3:6] * dt
             x[3:5] += a * dt
-            q = np.zeros(10)
+            q = np.zeros(N)
             q[VU] = q[VV] = 0.6 ** 2 * dt
             q[VW] = 1.0 ** 2 * dt
             if t0 + i * dt > self.last_fix + BLIND:              # the errors of the optical flow do not average out
                 q[PU] = q[PV] = DRIFT ** 2 * dt
             q[PSI], q[MP], q[MR], q[K] = 0.004 ** 2 * dt, 0.002 ** 2 * dt, 0.002 ** 2 * dt, 0.05 ** 2 * dt
+            keep = np.exp(-dt / FLOW_TAU)
+            F[BX, BX] = F[BY, BY] = keep
+            x[[BX, BY]] *= keep
+            q[BX] = q[BY] = FLOW_SD ** 2 * (1 - keep ** 2)
             C = F @ C @ F.T + np.diag(q)
             if correct:
                 c, s = np.cos(x[PSI]), np.sin(x[PSI])
                 vt = np.array([c * x[VU] + s * x[VV], -s * x[VU] + c * x[VV]])
-                H = np.zeros((4, 10))
+                H = np.zeros((4, N))
                 H[0, [VU, VV, PSI, K]] = x[K] * c, x[K] * s, x[K] * vt[1], vt[0]
                 H[1, [VU, VV, PSI, K]] = -x[K] * s, x[K] * c, -x[K] * vt[0], vt[1]
+                H[0, BX] = H[1, BY] = 1.0
                 H[2, PW], H[3, VW] = -1.0, 1.0
                 near = self.over_stand(x[PU], v=x[PV])
                 if near and down_range is not None:
                     own = self.hgate - x[PW]
                     h = min((down_range + f for f in self.known), key=lambda z: abs(z - own))
                     trust_h = trust_h and abs(h - own) < SAME                # trust_h: not on the edge itself
-                r = np.r_[vel[:2] - x[K] * vt, h - (self.hgate - x[PW]), vel[2] - x[VW]]
+                r = np.r_[vel[:2] - x[K] * vt - x[[BX, BY]], h - (self.hgate - x[PW]), vel[2] - x[VW]]
                 # rows come at 50 Hz and their errors last longer than one row, hence the wide noise
                 for j, sd in enumerate((0.15, 0.15, 0.08, 0.2)):
                     if j != 2 and not self.use_velocity or near and (j == 3 or j == 2 and down_range is None):
@@ -244,7 +253,7 @@ class GateFilter:
         x = self.x
         for _ in range(2):
             z, depth = self._predict_uv(x, att)
-            J = np.zeros((8, 2, 10))
+            J = np.zeros((8, 2, N))
             for j in (PU, PV, PW, PSI, MP, MR):
                 d = x.copy()
                 d[j] += 1e-5
@@ -258,10 +267,10 @@ class GateFilter:
                 ok[i] = r[i] @ np.linalg.solve(S, r[i]) < self.gate_sigma ** 2
             if ok.sum() < 2:                                             # one corner alone can be anything
                 return
-            H, res = J[ok].reshape(-1, 10), r[ok].reshape(-1)
+            H, res = J[ok].reshape(-1, N), r[ok].reshape(-1)
             Kg = np.linalg.solve(H @ self.C @ H.T + np.eye(len(res)) * self.pixel_std ** 2, H @ self.C).T
             x = self.x + Kg @ res
-        L = np.eye(10) - Kg @ H
+        L = np.eye(N) - Kg @ H
         self.x, self.C = x, L @ self.C @ L.T + self.pixel_std ** 2 * Kg @ Kg.T
         self.used, self.last_fix = int(ok.sum()), t
 
@@ -321,9 +330,9 @@ class GateFilter:
         if np.ptp(s[:, :3], 0).max() > 0.35 or np.ptp(s[:, 3]) > np.radians(25):
             return
         m = np.median(s, 0)
-        x = np.zeros(10)
+        x = np.zeros(N)
         x[:3], x[PSI], x[MP], x[MR], x[K] = m[:3], m[3], m[4], m[5], 0.8
-        sd = np.array([0.1, 0.1, 0.1, 0.3, 0.3, 0.3, np.radians(6), np.radians(3), np.radians(2), 0.25])
+        sd = np.array([0.1, 0.1, 0.1, 0.3, 0.3, 0.3, np.radians(6), np.radians(3), np.radians(2), 0.25, FLOW_SD, FLOW_SD])
         if min(q[2] for q in self.starts) < 5:                      # sideways and heading are hard to tell apart then
             sd[[PU, PV, PSI]] = 0.2, 0.4, np.radians(25)
         self.x, self.C, self.t, self.last_fix = x, np.diag(sd ** 2), t, t
@@ -356,6 +365,11 @@ class GateFilter:
         if use.sum() >= 4 and there.sum() >= 4 and self.x[PU] < -0.5:
             self.agree.append(self.used / use.sum())
         if self.elsewhere >= 10 or (len(self.agree) == self.agree.maxlen and np.mean(self.agree) < 0.4):
+            if self.go_on:
+                self.elsewhere, self.doubts = 0, self.doubts + 1
+                self.agree.clear()
+                self.C = self.C + np.diag(np.array([0.3, 0.3, 0.05, 0.2, 0.2, 0.0, np.radians(5), np.radians(1), np.radians(1), 0.1, 0.0, 0.0]) ** 2)
+                return
             tel, n, m = self.tel, self.restarts + 1, self.moved
             self.reset()
             self.tel, self.restarts, self.moved = tel, n, m

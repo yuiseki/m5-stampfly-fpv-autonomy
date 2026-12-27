@@ -3,7 +3,7 @@ import numpy as np
 import pytest
 
 from stampfly_fpv import config, gate_corners as GC
-from stampfly_fpv.gate_filter import GateFilter, body_rot, camera_rot
+from stampfly_fpv.gate_filter import N, GateFilter, body_rot, camera_rot
 
 CFG = config.load(overrides=["setup=cardboard_table_short_measured"])
 CAM, P = CFG["camera"], GC.corner_points(CFG["course"])
@@ -223,10 +223,10 @@ def test_the_height_stays_right_over_the_stool_without_corners(climb):
     f = GateFilter(cfg)
     top, rng = cfg["course"]["table"]["height"], np.random.default_rng(0)
     height = lambda t: 0.67 + climb * max(t - 0.3, 0.0)                              # noqa: E731
-    f.x, f.t = np.zeros(10), 0.0
+    f.x, f.t = np.zeros(N), 0.0
     f.x[:6] = -0.38, 0.0, f.hgate - height(0.0), 0.5, 0.0, 0.10                      # sinking, it thinks
     f.x[9] = 1.0
-    f.C = np.diag([.03, .03, .03, .15, .15, .12, .02, .02, .02, .1]) ** 2
+    f.C = np.diag([.03, .03, .03, .15, .15, .12, .02, .02, .02, .1, .1, .1]) ** 2
     own, worst = height(0.0), 0.0
     for i in range(-20, 75):
         t = 0.02 * i
@@ -257,7 +257,7 @@ def test_one_wrong_corner_does_not_turn_the_view_into_an_impossible_one():
 def test_off_the_stool_in_two_steps_the_floor_is_not_a_pit():
     """The ranges of the flight of 2026-12-27: 0.24 m over the stool, 0.35, 0.46 on its edge, then 0.89 of the floor."""
     f = GateFilter(config.load(overrides=["setup=milk_carton_gate"]))
-    f.x, f.C, f.t = np.zeros(10), np.diag([.05, .05, .05, .3, .3, .3, .03, .03, .03, .1]) ** 2, 0.0
+    f.x, f.C, f.t = np.zeros(N), np.diag([.05, .05, .05, .3, .3, .3, .03, .03, .03, .1, .1, .1]) ** 2, 0.0
     f.x[0], f.x[9] = -0.30, 1.0
     t = 0.0
     for tof, n in ((0.60, 20), (0.24, 10), (0.35, 5), (0.46, 5), (0.89, 40)):
@@ -277,3 +277,38 @@ def test_it_knows_what_the_stool_stands_on():
     for setup in ("milk_carton_gate_treadmill", "loop_milk_carton_treadmill"):
         f = GateFilter(config.load(overrides=[f"setup={setup}"]))
         assert sorted(f.known) == [0.0, 0.13, 0.5775] and abs(f.hgate - 0.8625) < 1e-6
+
+
+def test_a_slow_error_of_the_flow_velocity_is_seen_while_the_gate_is_and_taken_off_when_it_is_not():
+    """0.12 m/s too much to the right for 4 s: half a second without a corner used to cost all of it."""
+    cfg = config.load(overrides=["setup=milk_carton_gate"])
+    f = GateFilter(cfg)
+    p, P = np.array([-1.0, 0.0, 0.0]), GC.corner_points(cfg["course"])
+
+    uv = GC.project(P, p + f.off, camera_rot(-0.2, 0.0), cfg["camera"])[0]
+    for i in range(300):
+        t = 0.02 * i
+        f.telemetry(t, (0, 0, 0), (0.0, 0.12, 0.0), f.hgate - p[2])
+        if i % 2 and t < 4.0:
+            f.frame(t, uv, np.ones(8, bool))
+    s = f.state(5.0)
+    assert s.age > 0.9 and abs(s.p[1]) < 0.05, s.p
+
+
+def test_in_doubt_on_a_lap_it_keeps_the_position_and_lets_the_images_decide():
+    cfg = config.load(overrides=["setup=milk_carton_gate"])
+    f = GateFilter(cfg)
+    P = GC.corner_points(cfg["course"])
+    see = lambda p: GC.project(P, p + f.off, camera_rot(-0.2, 0.0), cfg["camera"])[0]            # noqa: E731
+    p = np.array([-1.0, 0.0, 0.0])
+    for i in range(100):
+        f.telemetry(0.02 * i, (0, 0, 0), (0, 0, 0), f.hgate)
+        if i % 2:
+            f.frame(0.02 * i, see(p), np.ones(8, bool))
+    f.go_on, p = True, np.array([-1.3, 0.4, 0.0])               # it is elsewhere, all at once
+    for i in range(100, 160):
+        f.telemetry(0.02 * i, (0, 0, 0), (0, 0, 0), f.hgate)
+        if i % 2:
+            f.frame(0.02 * i, see(p), np.ones(8, bool))
+        assert f.ready
+    assert f.doubts and np.abs(f.state(3.2).p - p).max() < 0.05, f.state(3.2).p
