@@ -7,6 +7,9 @@
  * Vehicle -> bridge: every valid sfa frame is forwarded to the host the same way.
  * Bridge -> host: SfaBridge status twice a second.
  *
+ * The channel is the vehicle's, SFA_CHANNEL (its parameter wifi.channel, 1 by default). Built with SFA_CHANNEL=0 the
+ * bridge looks for the vehicle instead, which can end on the neighbouring channel when the vehicle is close: it is then
+ * as loud there, and most telemetry is lost (10 instead of 50 a second, 2026-12-27).
  * Finding the vehicle: the vehicle broadcasts telemetry at 2 Hz until a bridge talks to it. Until telemetry is heard
  * (or after 3 s without it) the bridge hops channels 1..13, 600 ms each, and stays on the one where it hears a vehicle
  * loudest (chan_scan.h): a close one is also heard on the channels next to its own.
@@ -28,6 +31,9 @@
 #include "sfa_link.h"
 #include "tx_latest.h"
 
+#ifndef SFA_CHANNEL
+#define SFA_CHANNEL 1 /* 0: look for the vehicle on all channels */
+#endif
 #define HOP_DWELL_MS 600 /* longer than the 500 ms beacon period, so one dwell always catches a beacon */
 #define LOST_AFTER_MS 3000
 #define STATUS_PERIOD_MS 500
@@ -44,7 +50,7 @@ static const uint8_t BCAST[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
 static QueueHandle_t s_rx;
 static uint8_t s_peer[6];
 static bool s_have_peer;
-static uint8_t s_channel = 1;
+static uint8_t s_channel = SFA_CHANNEL ? SFA_CHANNEL : 1;
 static volatile uint32_t s_last_vehicle_ms;
 static volatile uint32_t s_tx_ok, s_tx_fail, s_rx_frames, s_rx_bad;
 static uint16_t s_status_seq;
@@ -121,7 +127,7 @@ static void radio_task(void* arg)
     (void)arg;
     rx_item_t it;
     uint32_t next_hop = now_ms() + HOP_DWELL_MS, next_status = now_ms();
-    bool scanning = true; /* from app_main: on channel 1, nothing heard yet */
+    bool scanning = SFA_CHANNEL == 0; /* from app_main: on channel 1, nothing heard yet */
     chan_scan_t scan;
     chan_scan_reset(&scan);
     for (;;) {
@@ -144,7 +150,7 @@ static void radio_task(void* arg)
             }
         }
         uint32_t now = now_ms();
-        if (!scanning && now - s_last_vehicle_ms > LOST_AFTER_MS) {
+        if (SFA_CHANNEL == 0 && !scanning && now - s_last_vehicle_ms > LOST_AFTER_MS) {
             scanning = true;
             chan_scan_reset(&scan);
             set_channel(1);
@@ -227,7 +233,7 @@ void app_main(void)
     esp_wifi_set_country_code("JP", false); /* channels 12-13 may be used actively */
     esp_wifi_start();
     esp_wifi_set_ps(WIFI_PS_NONE);          /* no power-save latency */
-    set_channel(1);
+    set_channel(s_channel);
     tx_reset(&s_tx);
     xTaskCreatePinnedToCore(tx_task, "tx", 4096, NULL, 7, &s_tx_task, 1);
     esp_now_init();
