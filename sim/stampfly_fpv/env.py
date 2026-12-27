@@ -421,6 +421,9 @@ class Env:
             if ec.get("rear_from"):                   # from this far behind the gate its corners can be seen again
                 coast = coast & (x < ec["rear_from"])
             coast = coast | (axis @ to < jnp.cos(jnp.radians(ec["see_deg"])) * jnp.linalg.norm(to))
+            if ec.get("edge_deg"):                    # nearly edge-on the frame hides its own corners and the rest are a few pixels apart
+                normal = C.gate_rot(s.course.yaw[g])[:2, 0]
+                coast = coast | (jnp.abs(to[:2] @ normal) < jnp.cos(jnp.radians(ec["edge_deg"])) * jnp.linalg.norm(to[:2]))
         f = jnp.exp(-dt / ec["wander_time"])
         q = jnp.sqrt(1 - f * f)
         e = s.est

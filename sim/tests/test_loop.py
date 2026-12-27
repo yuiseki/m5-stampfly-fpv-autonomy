@@ -81,6 +81,14 @@ def test_the_estimate_drifts_only_while_the_gate_is_out_of_view():
     assert abs(drift((-1.0, 0.0, 0.0), 0.0)) > 1e-5                             # in view: held by the corners
 
 
+@pytest.mark.parametrize("edge,held", [(0.0, True), (70.0, False)])
+def test_nearly_edge_on_the_gate_gives_no_position(edge, held):
+    env = Env(config.load(overrides=["setup=loop_one_gate", f"estimator.edge_deg={edge}"]), randomize=True)
+    q = put(env, env.reset(jax.random.PRNGKey(1)), (-0.32, 1.2, 0.0), yaw=-np.pi / 2 + 0.26)      # 75 deg off the axis, looking at it
+    q = q.replace(est=jnp.zeros(10).at[6].set(0.1))
+    away = float(env.next_estimate_error(q)[3] - 0.1 * env.n_ctrl * env.ctrl_dt)
+    assert (abs(away) > 1e-6) == held
+
 def test_there_is_room_to_go_round(env):
     for i in range(20):
         c = env.reset(jax.random.PRNGKey(i)).course
@@ -134,7 +142,7 @@ def test_beside_the_stand_the_height_counts_and_behind_the_gate_corners_do_not()
     assert f.over_stand(0.0) and f.over_stand(0.0, v=0.2) and not f.over_stand(0.0, v=0.75)
     for i in range(3):
         f.telemetry(0.02 * i, [0, 0, 0], [0, 0, 0], 0.7)
-    f.x, f.C, f.t, f.last_fix = np.zeros(10), np.eye(10) * 0.01, 0.0, -1.0
+    f.x, f.C, f.t, f.last_fix = np.zeros(12), np.eye(12) * 0.01, 0.0, -1.0
     f.x[0], f.x[9] = 0.6, 0.8
     f.frame(0.04, np.full((8, 2), 300.0), np.ones(8, bool))                       # the back of the gate looks like its front
     assert f.used == 0 and f.last_fix == -1.0 and f.elsewhere == 0

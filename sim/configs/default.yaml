@@ -90,6 +90,7 @@ estimator:                      # errors of the estimated state a state policy s
   coast_time: 0.8               # [s] ... and how long such an error lasts. With 0.10 and 3 s: 0.5 m off after 8 s; a real flight was 0.7 m off
   yaw_deg: 2.5                  # [deg] std
   rear_from: 0.0                # [m] behind the gate in a loop: from here on its corners, seen from behind, hold the error too; 0: never
+  edge_deg: 0.0                 # [deg] in a loop: seen from farther than this off its axis the gate gives no corners; 0: always does
   coast_from: 0.30              # [m] in front of the gate: nearer than this its corners leave the view
 
 randomize:                      # ranges (uniform) used when domain randomisation is on
