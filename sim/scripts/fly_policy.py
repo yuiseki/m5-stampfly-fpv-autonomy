@@ -86,6 +86,11 @@ def parse_args(argv=None):
                     help="[V] land instead of climbing on when the battery is below this 1 s after the takeoff. Of the "
                          "author's 8 flights on 2026-12-26 the 5 good ones were at 3.79..3.95 V then, the 2 falls and the "
                          "one that lost the gate at 3.60..3.71 V, all with rests above 4.0 V: one motor was at full duty")
+    ap.add_argument("--max-hover-duty", type=float, default=0.83,
+                    help="land instead of flying at the gate if the motors need more than this part of their range, on average, "
+                         "to hover: in the simulation such vehicles sink on the way, whatever they are told")
+    ap.add_argument("--height-gains", type=float, nargs=2, metavar=("KZ", "KVZ"),
+                    help="the height comes from a law on the position relative to the gate instead of from the policy (deploy.StatePilot)")
     ap.add_argument("--min-start-bat", type=float, default=4.0,
                     help="[V] refuse to take off below this resting voltage. The author's vehicle with the XIAO sagged "
                          "to 3.5..3.6 V in flight from 3.85..3.98 V at rest: the XIAO then reset (brownout) and the "
@@ -194,7 +199,7 @@ def main_gate(a):
     frames = ForwardedFrames(a.frames, IMAGE, cfg["timing"]["camera_latency"], clock=a.frames_clock)
     tracker = GateTracker(cfg, corner_finder(a.corners, cfg["camera"]), frames)
     tracker.half = cfg["course"]["gate_inner"] / 2
-    pilot = StatePilot(a.gate_policy, tracker.filter.hgate, int(cfg["action"]["history"]))
+    pilot = StatePilot(a.gate_policy, tracker.filter.hgate, int(cfg["action"]["history"]), height_gains=a.height_gains)
     try:
         return session(a, pilot, frames, tracker)
     finally:
@@ -328,12 +333,14 @@ def fly(a, link, pilot, frames, log, interrupts, tracker=None):
     if r != "ok":
         reason = "no FLYING within 15 s" if r == "timeout" else r
     else:
-        bad, steer, left = [None], [False], [0.0]
+        bad, steer, left, duty = [None], [False], [0.0], []
         centre = getattr(tracker.filter, "hgate", None) if tracker else None
         target = a.hold_height if a.hold_height is not None else centre or 0.0
 
         def hold_bad(t):
             hold.append((time.monotonic(), hover_throttle(t), -t.vel[2]))
+            if getattr(t, "motor", None):
+                duty.append(sum(t.motor) / 4000.0)
             if steer[0]:                       # HOVER alone climbs by another 10 cm in the next seconds
                 left[0] = height_left(t, target, tracker.state() if tracker else None, centre)
                 link.set_velocity(0.0, 0.0, max(-0.2, min(0.2, left[0])), 0.0)
@@ -367,6 +374,11 @@ def fly(a, link, pilot, frames, log, interrupts, tracker=None):
                 r = "timeout"                      # ready: on to measuring the hover throttle
         if r == "timeout":
             r = wait(hold_bad, 1.0, "hold")
+        if duty:
+            need = sum(duty[-100:]) / len(duty[-100:])                 # of the last 2 s
+            print(f"motors in hover: {100 * need:.0f} % of their range", flush=True)
+            if r == "timeout" and need > a.max_hover_duty:
+                r, bad[0] = "ok", f"too little power: the motors need {100 * need:.0f} % just to hover"
         if r != "timeout":
             reason = bad[0] if r == "ok" else r
         else:

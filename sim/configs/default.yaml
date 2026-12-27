@@ -36,6 +36,7 @@ action:
   # holds, 0.5 = level, 0 and 1 = 0.5 m/s down and up
   guide: false
   climb_kp: 0.25                # [N/(m/s)] altitude.vel.kp (stock 0.12; docs/sim/gate-state.md)
+  mixer_priority: false         # vehicle.mixer_priority: at the motors' limit yaw, then thrust give way, not roll and pitch
   climb_ti: 2.0                 # [s] altitude.vel.ti_hover
 
 course:

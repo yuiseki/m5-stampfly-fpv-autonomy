@@ -484,7 +484,8 @@ class Env:
             slow = jax.random.normal(jax.random.fold_in(jax.random.fold_in(s.key, 778), i // 40), ()) * self.rc["climb_noise"] * on
             fw0, thr = V.climb_step(fw0, used[0], -s.body.vel[2] + slow, dom.hover_thr * (1.0 + wrong), self.ctrl_dt, ac["climb_kp"], ac["climb_ti"])
             flown = used.at[0].set(thr)
-        fw, duty, _ = V.firmware_step(vp, fw0, flown, e, gyro, vbat_fw, self.ctrl_dt)
+        fw, duty, _ = V.firmware_step(vp, fw0, flown, e, gyro, vbat_fw, self.ctrl_dt,
+                                      priority=bool(self.cfg["action"].get("mixer_priority", False)))
         dring = s.duty_ring.at[i % DUTY_RING].set(duty)
         duty_m = dring[(i - dom.motor_delay_ticks) % DUTY_RING]
         b = s.body

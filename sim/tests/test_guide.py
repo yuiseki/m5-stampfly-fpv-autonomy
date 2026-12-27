@@ -80,3 +80,18 @@ def test_a_guiding_policy_sends_climb_rates_and_no_thrust(tmp_path):
     fly_policy.run_phase(phase, link, fly_policy.Log(tmp_path / "g.csv"), lambda t: None, lambda: False)
     assert len(sent) >= 4 and link.sticks == [] and all(abs(s[0]) <= 0.5 for s in sent)
     assert climb_rate(0.5) == 0 and climb_rate(1.0) == 0.5 and climb_rate(-3) == -0.5
+
+
+def test_at_the_motors_limit_roll_and_pitch_are_kept():
+    from stampfly_fpv import vehicle as V
+    p = V.params_from_config(config.load()["vehicle"])
+    mix = jnp.linalg.inv(jnp.stack([V.mixer(p, *x) for x in ((1.0, jnp.zeros(3)), *((0.0, jnp.eye(3)[i]) for i in range(3)))], 1))
+    v, tau = 3.6, jnp.array([2e-3, -1e-3, 6e-4])
+    top = float(V.duty_to_thrust(p, v))
+    assert float(V.thrust_to_duty(p, top, v)) == pytest.approx(1.0, abs=1e-4)
+    free = V.mixer_priority(p, 0.2, tau, v)
+    assert np.allclose(free, V.mixer(p, 0.2, tau), atol=1e-6)                         # nothing changes away from the limit
+    m = V.mixer_priority(p, 0.98 * 4 * top, tau, v)
+    got = np.asarray(mix @ m)
+    assert float(m.max()) <= top * 1.0001 and np.allclose(got[1:3], tau[:2], rtol=1e-3)     # roll, pitch whole
+    assert 0.49 * 6e-4 < got[3] < 6e-4 and got[0] < 0.98 * 4 * top

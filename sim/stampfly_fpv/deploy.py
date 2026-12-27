@@ -107,6 +107,12 @@ def height_throttle(hover, w, vw, up, kz, kvz, limit=5.0):
     return float(np.clip(hover * (1.0 + a / 9.81) / max(up, 0.7), 0.0, 1.0))
 
 
+def height_stick(w, vw, kz, kvz):
+    """The climb-rate stick (0..1, 0.5 = level) that brings the vehicle to the height of the opening's centre: w [m] below
+    it, sinking with vw [m/s]. The vehicle's own loop holds the rate."""
+    return float(np.clip(0.5 + (kz * w + kvz * vw) / (2 * 0.5), 0.0, 1.0))
+
+
 def climb_rate(stick):
     """[m/s] of a guiding policy's first stick (vehicle.climb_step)."""
     return (min(1.0, max(0.0, float(stick))) * 2.0 - 1.0) * 0.5
@@ -117,7 +123,8 @@ class StatePilot:
     The network is two small layers, so it runs in numpy."""
 
     def __init__(self, checkpoint, gate_height, history=4, height_gains=None):
-        """height_gains (kz [1/s2], kvz [1/s]): the throttle comes from height_throttle() instead of from the policy."""
+        """height_gains (kz, kvz): the first stick comes from height_throttle() [1/s2, 1/s], or for a guiding policy from
+        height_stick() [1/s, 1], instead of from the policy."""
         self.height_gains = height_gains
         d = pickle.load(open(checkpoint, "rb"))
         if not d.get("state_policy"):
@@ -126,8 +133,6 @@ class StatePilot:
         self.layers = [(np.asarray(p[f"Dense_{i}"]["kernel"]), np.asarray(p[f"Dense_{i}"]["bias"])) for i in range(3)]
         self.mean, self.std = np.asarray(d["norm"].mean), np.sqrt(np.asarray(d["norm"].var) + 1e-8)
         self.guide = bool(d.get("guide"))        # its first stick is a climb rate (GUIDE frames), 0.5 = level
-        if self.guide and height_gains:
-            raise ValueError("height_gains are for a policy that gives the thrust; this one gives a climb rate")
         self.gate_z, self.H = -gate_height, history
         self.reset(0.5)
 
@@ -154,6 +159,7 @@ class StatePilot:
         a = np.clip(x, -1.0, 1.0)
         s = np.array([np.clip((a[0] + 1.0) * 0.5 + self.shift, 0.0, 1.0), a[1], a[2], a[3]])
         if self.height_gains:
-            s[0] = height_throttle(self.hover, p[2], v[2], R[2, 2], *self.height_gains)
+            s[0] = height_stick(p[2], v[2], *self.height_gains) if self.guide else \
+                height_throttle(self.hover, p[2], v[2], R[2, 2], *self.height_gains)
         self.act_hist = np.concatenate([s[None], self.act_hist[:-1]])
         return s

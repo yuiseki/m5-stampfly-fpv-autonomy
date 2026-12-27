@@ -130,6 +130,25 @@ def mixer(p, thrust, torque):
                              thrust + i_d * up + i_d * uq - i_k * ur])
 
 
+def duty_to_thrust(p, vbat, duty=1.0):
+    """The motor thrust that thrust_to_duty turns into this duty."""
+    a, b, c = p.fw_am, p.fw_bm, p.fw_cm - duty * vbat
+    w = (-b + jnp.sqrt(jnp.maximum(b * b - 4.0 * a * c, 0.0))) / (2.0 * a)
+    return p.fw_ct * w * w
+
+
+def mixer_priority(p, thrust, torque, vbat, yaw_keep=0.5):
+    """The mixer, but when a motor would need more than it has: the yaw torque gives way first (to yaw_keep of it), then the
+    thrust, and roll and pitch stay whole. The stock one cuts the motor off at its limit, which tips the vehicle over."""
+    top = duty_to_thrust(p, vbat)
+    rp = mixer(p, 0.0, torque.at[2].set(0.0))
+    yaw = mixer(p, 0.0, jnp.array([0.0, 0.0, 1.0]) * torque)
+    room = top - thrust / 4 - rp                              # for the yaw part, per motor
+    k = jnp.min(jnp.where(yaw > 0, jnp.maximum(room, 0.0) / jnp.maximum(yaw, 1e-9), 1.0))
+    part = rp + jnp.clip(k, yaw_keep, 1.0) * yaw
+    return jnp.maximum(jnp.minimum(thrust / 4, top - jnp.max(part)), 0.0) + part
+
+
 @struct.dataclass
 class PidState:
     integral: jnp.ndarray
@@ -196,7 +215,7 @@ def wrap(a):
     return jnp.arctan2(jnp.sin(a), jnp.cos(a))
 
 
-def firmware_step(p, fw, sticks, euler, gyro, vbat, dt):
+def firmware_step(p, fw, sticks, euler, gyro, vbat, dt, priority=False):
     """One 400 Hz ControlTask cycle in STABILIZE: sticks (throttle [0,1], roll, pitch, yaw [-1,1]) -> duties.
     pid_controller.cpp: roll/pitch_sp = stick * max_angle; attitude PID -> rate setpoint; yaw stick -> rate
     (heading hold while the yaw stick is centred and the throttle above 0.25); rate PIDs -> torques;
@@ -218,7 +237,8 @@ def firmware_step(p, fw, sticks, euler, gyro, vbat, dt):
     sel = jnp.array([True, True, False, False, False])
     pid = jax.tree.map(lambda x, z: jnp.where(sel, x, z), pid_a, pid_r)
     torque = out_r[2:5]
-    duties = thrust_to_duty(p, mixer(p, thr * MAX_THRUST, torque), vbat)
+    mixed = mixer_priority(p, thr * MAX_THRUST, torque, vbat) if priority else mixer(p, thr * MAX_THRUST, torque)
+    duties = thrust_to_duty(p, mixed, vbat)
     return FwState(pid, hold_target, engage, fw.climb), duties, dict(rate_sp=rate_sp[2:5], torque=torque,
                                                           att_sp=jnp.array([roll_sp, pitch_sp]))
 

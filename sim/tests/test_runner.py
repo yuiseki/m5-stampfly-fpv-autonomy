@@ -450,3 +450,12 @@ def test_a_battery_that_sags_too_far_is_not_flown_through_the_gate(tmp_path, cap
     assert fly_policy.fly(fast_args(tmp_path), link, FakePilot(), LiveFrames(), log, [0]) == 0
     log.close()
     assert link.calls == ["takeoff", "land"] and link.sticks == [] and "weak battery: 3.68 V" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("motor, flies", [((810, 790, 800, 780), True), ((900, 820, 880, 850), False)])
+def test_without_power_to_spare_it_lands_instead_of_flying_at_the_gate(tmp_path, capsys, motor, flies):
+    link, log = FlightLink(battery_mv=4200), fly_policy.Log(tmp_path / "p.csv")
+    link.telem.motor = motor
+    assert fly_policy.fly(fast_args(tmp_path), link, FakePilot(), LiveFrames(), log, [0]) == 0
+    log.close()
+    assert bool(link.sticks) == flies and link.calls[-1] == "land" and ("too little power" in capsys.readouterr().out) != flies

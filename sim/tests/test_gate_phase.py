@@ -147,3 +147,10 @@ def test_the_height_law_replaces_only_the_throttle(checkpoint):
     x = np.array([-0.5, 0.05, 0.1]), np.array([0.6, 0.0, 0.4]), np.eye(3), np.zeros(3)
     s, t = a.act(*x), b.act(*x)
     assert np.allclose(s[1:], t[1:]) and t[0] > 0.8 and b.act_hist[0][0] == t[0]
+
+
+def test_the_climb_law_never_answers_the_wrong_way_either():
+    from stampfly_fpv.deploy import climb_rate, height_stick
+    c = [[climb_rate(height_stick(w, vw, 5.0, 0.5)) for vw in np.linspace(-1, 1, 21)] for w in np.linspace(-0.4, 0.4, 17)]
+    assert (np.diff(c, axis=0) >= 0).all() and (np.diff(c, axis=1) >= 0).all() and np.abs(c).max() <= 0.5
+    assert climb_rate(height_stick(0.05, 0.0, 5.0, 0.5)) == pytest.approx(0.25)          # 5 cm below: up at 0.25 m/s
