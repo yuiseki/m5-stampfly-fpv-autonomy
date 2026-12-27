@@ -2,12 +2,15 @@
 // taken for a movement, that is a fall at 2 m/s, and the climb-rate loop answered with full thrust: 16 to 31 cm up in four
 // flights through a gate on a stool (2026-12-27).
 //
-// The range does not jump. The sensor sees a wide spot, and the edge of a stool passes through it in 0.1 to 0.2 s, 3 to 11 cm from
-// sample to sample, so the estimate, which trusts the range far more than the accelerometers, goes along all the way and never
-// disagrees with it by much. This keeps a height of its own that listens to the accelerometers first and to the range slowly
-// (kFollow). When the two part, the floor has changed: from then on the range is not used, the estimate is put back to the own
-// height and climb rate without what the range did to them in the last kUndoUs, and when the range is steady again the new floor is
-// where the range says it is. Is it back where the floor it knows would be, that is the floor, at once.
+// This keeps a height of its own from the accelerometers, corrected by the range, and asks of every sample one question: can the
+// vehicle have moved like that since the last one? The accelerometers and the range agree on that to 3 cm in 30 ms (13 real flights, 2026-12-27 and 28). If it can, the
+// floor is the same and the range corrects height and climb rate. If it cannot, the floor has changed by the difference. An edge
+// passes through the sensor's wide spot in 0.1 to 0.2 s, 3 to 11 cm from sample to sample; a stray reading is a floor that comes and
+// goes. Neither moves the vehicle. No number of edges in a row makes it lose its climb rate, since any flat floor shows that again.
+//
+// The version before compared the range with the heights of the floors it knew. A stool's edge passes through those heights too: after
+// a treadmill's hood, a gap and a stool it was off by 0.4 m/s, gave up, believed the range, and two readings of 14 and 6 cm from
+// nowhere became a fall at 2.5 m/s (2026-12-28: full thrust, up and into the wall).
 //
 // predict() with every IMU sample, update() with every range sample. Host-testable: no ESP-IDF here.
 // Applied to the upstream estimator by firmware/patches/floor-step.patch.
@@ -19,120 +22,132 @@ namespace sfa {
 
 class FloorStep {
 public:
-    static constexpr float kFollow = 2.0f;      // [rad/s] how fast the own height follows the range
-    static constexpr float kStep = 0.08f;       // [m] so far from the own height: the floor, not the vehicle
-    static constexpr uint32_t kUndoUs = 300000; // an edge was already passing before it was noticed: for so long at most
-    static constexpr float kAgree = 0.05f;      // [m] they have to have agreed this well before
+    static constexpr float kFollow = 2.5f;      // [rad/s] how fast the own height follows the range
+    static constexpr float kNoise = 0.015f;     // [m] a change between two samples this much, and this much per second between them,
+    static constexpr float kEdge = 0.06f;       // [m] from here on it is an edge at once, below only
+    static constexpr float kPart = 0.05f;       // [m] nor may the range part from the own height by more than this,
+    static constexpr int kParts = 5;            // ... so many times with less than this between them
+    static constexpr uint32_t kPartsUs = 600000;
+    static constexpr int kDoubts = 2;           // ... after so many samples that say the same
+    static constexpr float kUnsure = 0.30f;     // [m/s] ... away from the own movement is still the same floor
+    static constexpr float kAgree = 0.05f;      // [m] range and estimate have to have agreed this well before
     static constexpr float kAgreeS = 0.5f;      // [s]     for so long: never during the take-off
     static constexpr float kMinHeight = 0.30f;  // [m] and at this height at least
-    static constexpr float kSettle = 0.04f;     // [m] a change of the floor by this much means "still crossing the edge"
-    static constexpr uint32_t kCoastUs = 200000;      // without the range until it has been steady for this long
-    static constexpr uint32_t kCoastMaxUs = 600000;   // but no longer than this in all: a floor does not go on changing, a vehicle does
-    static constexpr float kBack = 0.08f, kDrift = 0.15f;  // [m], [m/s] back on a floor it knows: within this, and this for the time without
-    static constexpr int kBackSamples = 3;
-    static constexpr float kSame = 0.15f;       // [m] so near to the floor it started from: it is that one
+    static constexpr int kSteady = 2;           // samples on the same floor before the range counts again
+    static constexpr int kStanding = 6;         // samples on the same floor before it may be the one it started from
+    static constexpr float kBias = 1.0f;        // [m/s^2] the accelerometers read no more than this too little
+    static constexpr float kAlike = 0.6f;       // [m/s] so many differences in a row as like as this are no edge
+    static constexpr int kAlikeN = 10;
+    static constexpr float kSame = 0.15f;       // [m] so near to that one: it is that one
 
     // dv: the change of the climb rate by the accelerometers [m/s] in dt [s]
     void predict(float dv, float dt)
     {
         v_ += dv + b_ * dt;
         h_ += v_ * dt;
+        moved_ += v_ * dt;
     }
 
     // range: straight down [m]; height, climb: the estimate [m], [m/s]. Returns the height to correct the estimate with, or a
     // negative number: none this time, set the estimate to height() and climb() instead.
     float update(float range, float height, float climb, uint32_t now_us)
     {
-        const float dt = have_ ? std::fmin((now_us - last_us_) * 1e-6f, 0.1f) : 0.0f;
-        if (dt > 0.0f) slope_ += 0.3f * ((range - last_) / dt - slope_);
-        last_us_ = now_us;
-        last_ = range;
         if (!have_) {
             have_ = true;
             h_ = height;
             v_ = climb;
+            last_us_ = now_us;
+            sure(range, now_us);
+            return range;
         }
-        if (coasting_) return coast(range, now_us);
-        const float off = range + floor_ - h_;
-        if (agreed_ >= kAgreeS && height > kMinHeight && std::fabs(off) > kStep) {
-            undo(now_us);
-            coasting_ = true;
-            back_ = 0;
-            edge_ = h_ - range;
-            since_us_ = moved_us_ = now_us;
+        const float dt = std::fmin((now_us - last_us_) * 1e-6f, 0.1f);
+        last_us_ = now_us;
+        last_ = range;
+        const float since = std::fmax((now_us - sure_us_) * 1e-6f, 1e-3f);
+        const float jump = range - sure_ - moved_;          // since the last sample it was sure of
+        if (!flying_) {
+            const float off = range - h_;
+            agreed_ = std::fabs(off) < kAgree ? agreed_ + dt : 0.0f;
+            flying_ = agreed_ >= kAgreeS && height > kMinHeight;
+            follow(off, dt);
+            sure(range, now_us);
+            return range;
+        }
+        // Noise and the first centimetres of an edge look alike: leave such a sample out and let the next ones tell.
+        if (std::fabs(jump) > kNoise + kUnsure * since && std::fabs(jump) < kEdge && doubts_ < kDoubts) {
+            doubts_++;
             return -1.0f;
         }
-        if (std::fabs(off) < kAgree) agreed_ = std::fmin(agreed_ + dt, kAgreeS);
-        else if (agreed_ < kAgreeS) agreed_ = 0.0f;  // once agreed it stands: this may be the beginning of a step
-        const Fix f{now_us, 3.0f * kFollow * dt * off, 3.0f * kFollow * kFollow * dt * off, kFollow * kFollow * kFollow * dt * off};
-        h_ += f.h;
-        v_ += f.v;
-        b_ += f.b;
-        fix_[next_] = f;
-        next_ = (next_ + 1) % kFixes;
-        return range + floor_;
+        if (std::fabs(jump) > kNoise + kUnsure * since) {
+            floor_ -= jump;
+            steady_ = 0;
+            // An edge changes from sample to sample and is over soon. The same difference every time is the own climb rate, gone wrong.
+            const float rate = jump / since;
+            alike_ = std::fabs(rate - rate_) < kAlike ? alike_ + 1 + doubts_ : 0;
+            rate_ += (rate - rate_) / (alike_ > 0 ? 2.0f : 1.0f);
+            sure(range, now_us);
+            if (alike_ >= kAlikeN) {
+                v_ += rate_;
+                b_ = 0.0f;
+                alike_ = 0;
+            }
+            return -1.0f;
+        }
+        // An edge crossed slowly passes for a movement from sample to sample, but the own movement does not go along with it. If they
+        // go on parting it is no edge but the own climb rate, and the range is to put that right.
+        const float parted = range + floor_ - h_;
+        if (now_us - parted_us_ > kPartsUs) parts_ = 0;
+        if (std::fabs(parted) > kPart && parts_ < kParts) {
+            floor_ -= parted;
+            parts_++;
+            parted_us_ = now_us;
+            steady_ = 0;
+            sure(range, now_us);
+            return -1.0f;
+        }
+        sure(range, now_us);
+        alike_ = 0;
+        if (steady_ < kStanding) steady_++;
+        if (steady_ < kSteady) return -1.0f;
+        if (steady_ == kStanding && floor_ < kSame && floor_ != 0.0f) {      // nor is there a pit
+            h_ -= floor_;
+            floor_ = 0.0f;
+            return -1.0f;                       // the height is put right, the climb rate was
+        }
+        follow(range + floor_ - h_, dt);
+        return h_;                              // smoother than the range: the estimator makes a climb rate of every centimetre
     }
 
     void reset() { *this = FloorStep{}; }
     float height() const { return h_; }
     float climb() const { return v_; }
     float floor() const { return floor_; } // [m] above the one it started from
-    bool coasting() const { return coasting_; }
+    bool coasting() const { return flying_ && steady_ < kSteady; }
     // What the optical flow sees is this far away: while an edge is being crossed only the range itself tells.
-    float below(float height) const { return coasting_ ? last_ : height - floor_; }
+    float below(float height) const { return coasting() ? last_ : height - floor_; }
 
 private:
-    struct Fix { uint32_t t; float h, v, b; };
-    static constexpr int kFixes = 32;   // 0.3 s at up to 100 a second
-
-    float coast(float range, uint32_t now_us)
+    void sure(float range, uint32_t now_us)
     {
-        if (std::fabs(h_ - range - edge_) > kSettle) {
-            edge_ = h_ - range;
-            moved_us_ = now_us;
-        }
-        const float without = (now_us - since_us_) * 1e-6f;
-        const float to_old = range + floor_ - h_, to_start = range - h_;
-        const float off = std::fabs(to_old) < std::fabs(to_start) ? to_old : to_start;
-        back_ = std::fabs(off) < kBack + kDrift * without ? back_ + 1 : 0;
-        if (back_ >= kBackSamples) {                // on a floor it knows: what is off is what the accelerometers made of it
-            if (off == to_start) floor_ = 0.0f;
-            v_ += off / std::fmax(without, 0.3f);
-        } else if (now_us - moved_us_ >= kCoastUs || without > kCoastMaxUs * 1e-6f) {
-            floor_ = h_ - range;
-            if (floor_ < kSame) floor_ = 0.0f;      // nor is there a pit
-            if (without > kCoastMaxUs * 1e-6f) {    // it does not know: the range is right until they agree again
-                agreed_ = 0.0f;
-                v_ = std::fmax(-1.0f, std::fmin(1.0f, slope_));
-            }
-        } else {
-            return -1.0f;
-        }
-        coasting_ = false;
-        for (Fix& f : fix_) f = {};
-        h_ = range + floor_;
-        return -1.0f;
+        sure_ = range;
+        sure_us_ = now_us;
+        moved_ = 0.0f;
+        doubts_ = 0;
     }
 
-    void undo(uint32_t now_us)
+    void follow(float off, float dt)
     {
-        for (Fix& f : fix_) {
-            const uint32_t ago = now_us - f.t;
-            if (ago < kUndoUs) {
-                h_ -= f.h + f.v * ago * 1e-6f;
-                v_ -= f.v;
-                b_ -= f.b;
-            }
-            f = {};
-        }
+        h_ += 3.0f * kFollow * dt * off;
+        v_ += 3.0f * kFollow * kFollow * dt * off;
+        b_ = std::fmax(-kBias, std::fmin(kBias, b_ + kFollow * kFollow * kFollow * dt * off));
     }
 
-    Fix fix_[kFixes] = {};
-    int next_ = 0, back_ = 0;
     float h_ = 0.0f, v_ = 0.0f, b_ = 0.0f;  // own height, climb rate, and what the accelerometers read too little [m/s^2]
-    float floor_ = 0.0f, last_ = 0.0f, slope_ = 0.0f, edge_ = 0.0f, agreed_ = 0.0f;
-    bool have_ = false, coasting_ = false;
-    uint32_t last_us_ = 0, since_us_ = 0, moved_us_ = 0;
+    float moved_ = 0.0f;                    // own movement since the last sample it was sure of
+    float floor_ = 0.0f, last_ = 0.0f, sure_ = 0.0f, agreed_ = 0.0f, rate_ = 0.0f;
+    int steady_ = kStanding, alike_ = 0, doubts_ = 0, parts_ = 0;
+    bool have_ = false, flying_ = false;
+    uint32_t last_us_ = 0, sure_us_ = 0, parted_us_ = 0;
 };
 
 }  // namespace sfa

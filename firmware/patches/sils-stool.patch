@@ -1,4 +1,4 @@
-Simulator only: SILS_STOOL="from to height" raises the floor between two distances from the take-off point, for the ToF and the flow.
+Simulator only: SILS_STOOL="from to height ..." raises the floor between pairs of distances from the take-off point, for the ToF and the flow.
 --- a/simulator/sils/devices/virtual_board.cpp
 +++ b/simulator/sils/devices/virtual_board.cpp
 @@ -34,6 +34,7 @@
@@ -28,19 +28,30 @@ Simulator only: SILS_STOOL="from to height" raises the floor between two distanc
  
  namespace sils {
  
-@@ -901,12 +902,24 @@
+@@ -901,12 +902,35 @@
  // tof — 下向き距離。ESKF: height = distance·cosR·cosP、観測 −height。よって
  // distance = −pos_z/(cosR·cosP)。水平ホバー(高度0.5)で 0.5 m。
  // -----------------------------------------------------------------------------
-+// SILS_STOOL="from to height": between these distances from where it took off the floor is this much higher.
++// SILS_STOOL="from to height ...": between these distances from where it took off the floor is this much higher. Up to eight of them,
++// the highest counts; one narrower than 5 cm is a stray reading and has no edge.
 +float sils_stool_height(float x, float y)
 +{
-+    static float s[3] = {0, 0, 0};
-+    static const bool on = [] { const char* e = std::getenv("SILS_STOOL"); return e && std::sscanf(e, "%f %f %f", &s[0], &s[1], &s[2]) == 3; }();
++    static float s[24] = {};
++    static const int n = [] {
++        const char* e = std::getenv("SILS_STOOL");
++        int k = 0, used = 0;
++        while (e && k < 24 && std::sscanf(e, "%f%n", &s[k], &used) == 1) { e += used; k++; }
++        return k / 3;
++    }();
 +    const float r = std::hypot(x, y);
-+    // The ToF and the flow see a spot, not a point: an edge passes through it over 0.15 m (from the logs of 2026-12-27).
-+    const float w = 0.15f, in = std::fmin(r - s[0], s[1] - r) / w + 0.5f;
-+    return on ? s[2] * std::fmax(0.0f, std::fmin(1.0f, in)) : 0.0f;
++    float top = 0.0f;
++    for (int i = 0; i < n; i++) {
++        // The ToF and the flow see a spot, not a point: an edge passes through it over 0.15 m (from the logs of 2026-12-27).
++        const float* q = s + 3 * i;
++        const float w = q[1] - q[0] < 0.05f ? 0.001f : 0.15f, in = std::fmin(r - q[0], q[1] - r) / w + 0.5f;
++        top = std::fmax(top, q[2] * std::fmax(0.0f, std::fmin(1.0f, in)));
++    }
++    return top;
 +}
 +
  sf::TofData Plant::tof() const

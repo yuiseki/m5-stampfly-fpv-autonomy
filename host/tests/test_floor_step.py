@@ -104,9 +104,46 @@ def test_a_real_pass_over_the_stool(lib):
             lib.predict(r["climb_acc"] * dt / 8, dt / 8)
         if r["new"]:
             lib.update(r["range"], r["height"], r["climb"], int(r["t"] * 1e6) + 1000)
-        own.append((r["t"], lib.height(), lib.climb(), r["climb"], lib.coasting()))
+        own.append((r["t"], lib.height(), lib.climb(), r["climb"], lib.coasting(), lib.floor_now()))
     o = np.array(own)
     before, edge = o[(o[:, 0] > 1) & (o[:, 0] < 2.6)], o[(o[:, 0] > 2.6) & (o[:, 0] < 3.2)]
-    assert not before[:, 4].any() and edge[:, 4].any()
+    assert before[:, 4].mean() < 0.15 and np.abs(before[:, 5]).max() < 0.10 and edge[:, 4].any()
     seen = edge[edge[:, 4] > 0]
     assert edge[:, 3].min() < -1.5 and seen[:, 2].min() > -0.3
+
+
+def lap(strays):
+    """What lay under the vehicle on 2026-12-28, 3 s after the start: a motor hood, the floor, a stool, a belt; then two readings of
+    0.14 and 0.06 m from nowhere."""
+    way = [(0, 0), (2.0, 0), (2.15, .28), (2.55, .28), (2.6, 0), (2.75, 0), (2.95, .58), (3.35, .58), (3.45, .28), (9, .28)]
+    t_, f_ = zip(*way)
+
+    def floor(t):
+        if strays and 3.62 < t < 3.66:
+            return 0.86 - 0.138
+        if strays and 3.66 <= t < 3.70:
+            return 0.86 - 0.059
+        return float(np.interp(t, t_, f_))
+    return floor
+
+
+@pytest.mark.parametrize("strays", [False, True])
+@pytest.mark.parametrize("bias", [-0.2, 0.2])
+@pytest.mark.parametrize("shift", [0.0, 0.01, 0.02])
+def test_many_edges_in_a_row_and_stray_readings_are_no_fall(follow, strays, bias, shift):
+    """It thought it fell at 2.5 m/s, gave full thrust and met the wall near the ceiling."""
+    floor = lap(strays)
+    o = follow(lambda t: 0.86, lambda t: floor(t + shift), 6.0, bias=bias)
+    o = o[600:]
+    assert np.abs(o[:, 2]).max() < 0.8 and np.abs(o[:, 1]).max() < 0.35, (o[:, 2].min(), o[:, 2].max(), np.abs(o[:, 1]).max())
+    assert abs(o[-1, 2]) < 0.1
+
+
+@pytest.mark.parametrize("n", [1, 2, 4])
+@pytest.mark.parametrize("wrong", [0.06, 0.14, 1.6])
+def test_a_few_stray_readings_at_any_time_do_nothing(lib, follow, n, wrong):
+    for at in np.arange(1.5, 4.5, 0.25):
+        lib.reset()
+        floor = lap(False)
+        o = follow(lambda t: 0.86, lambda t: 0.86 - wrong if at < t < at + n / 30 else floor(t), 6.0)[600:]
+        assert np.abs(o[:, 2]).max() < 0.8 and np.abs(o[:, 1]).max() < 0.35, (at, o[:, 2].min(), o[:, 2].max(), np.abs(o[:, 1]).max())
