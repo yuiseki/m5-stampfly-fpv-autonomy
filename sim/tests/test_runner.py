@@ -403,7 +403,34 @@ def test_it_climbs_to_the_asked_height_before_the_policy(tmp_path):
     link.telem.pos = [0.0, 0.0, -0.58]
     assert fly_policy.fly(fast_args(tmp_path, "--hold-height", "0.73"), link, FakePilot(), LiveFrames(), log, [0]) == 0
     log.close()
-    assert link.calls == ["takeoff", "climb", "hover", "hover", "land"] and abs(-link.telem.pos[2] - 0.73) < 0.03
+    assert link.calls == ["takeoff", "climb", "hover", "land"] and abs(-link.telem.pos[2] - 0.73) < 0.03
+
+
+def test_the_height_is_steered_until_the_policy_has_the_sticks(tmp_path):
+    """HOVER let the vehicle climb by another 10 cm in every flight, and the policy began that much too high."""
+    link, log = FlightLink(battery_mv=4200), fly_policy.Log(tmp_path / "h.csv")
+    link.telem.pos = [0.0, 0.0, -0.58]
+    steer = link.set_velocity
+
+    def drifting(vx, vy, up, yaw):
+        steer(vx, vy, up, yaw)
+        link.telem.pos[2] -= 0.004                  # it climbs by itself, as the real one
+    link.set_velocity = drifting
+    assert fly_policy.fly(fast_args(tmp_path, "--hold-height", "0.73"), link, FakePilot(), LiveFrames(), log, [0]) == 0
+    log.close()
+    z = [-float(r["z"]) for r in __import__("csv").DictReader(open(tmp_path / "h.csv")) if r["phase"] == "policy"]
+    assert abs(z[0] - 0.73) < 0.04
+
+
+def test_how_far_to_climb_is_read_off_the_gate_when_it_is_seen():
+    t = SimpleNamespace(pos=[0.0, 0.0, -0.80])
+    seen = SimpleNamespace(p=np.array([-0.8, 0.1, -0.15]), std=np.full(10, 0.02), age=0.05)          # 15 cm above the centre
+    assert fly_policy.height_left(t, 0.73, None) == pytest.approx(-0.07)
+    assert fly_policy.height_left(t, 0.73, seen) == pytest.approx(-0.15)
+    assert fly_policy.height_left(t, 0.73, SimpleNamespace(**dict(vars(seen), age=0.5))) == pytest.approx(-0.07)
+    assert fly_policy.height_left(t, 0.60, seen, centre=0.73) == pytest.approx(-0.28)     # another height was asked for: not the gate's centre
+    far = SimpleNamespace(**dict(vars(seen), p=np.array([-0.8, 0.1, -0.60])))
+    assert fly_policy.height_left(t, 0.73, far) == pytest.approx(-0.07)      # that is not the gate
 
 
 def test_the_log_keeps_what_the_vehicle_felt(tmp_path):
