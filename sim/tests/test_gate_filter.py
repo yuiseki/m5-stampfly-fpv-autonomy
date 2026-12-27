@@ -350,3 +350,47 @@ def test_a_wrong_first_image_after_a_blind_spell_does_not_last():
             assert np.abs(f.state(t).p - p).max() > 0.1                    # it did believe it
         if i == 140:
             assert np.abs(f.state(t).p - p).max() < 0.05, f.state(t).p         # a quarter of a second later it is right again
+
+
+@pytest.mark.parametrize("hood", [0.20, 0.28, 0.35])
+@pytest.mark.parametrize("until", [-0.20, -0.32])
+def test_something_nobody_told_it_of_lies_in_front_of_the_stool(hood, until):
+    """The flight of 2026-12-28: the treadmill's motor hood, 28 cm high, in front of the stool. Near the gate the range could only be
+    to the floor, the belt or the stool, so 0.59 m above the hood became 0.72 m above the belt: 15 cm too low, as it thought, and the
+    first of three laps was broken off in the middle of the opening."""
+    cfg = config.load(overrides=["setup=loop_milk_carton_treadmill"])
+    f, rng = GateFilter(cfg), np.random.default_rng(1)
+    f.x, f.t = np.zeros(N), 0.0
+    f.x[:6] = -0.90, 0.0, f.hgate - 0.88, 0.5, 0.0, 0.0
+    f.x[9] = 1.0
+    f.C = np.diag([.03, .03, .03, .15, .15, .12, .02, .02, .02, .1, .1, .1]) ** 2
+    worst = 0.0
+    for i in range(-20, 125):
+        t = 0.02 * i
+        u = -0.90 + 0.5 * max(t, 0.0)
+        under = 0.5775 if abs(u) < 0.16 else hood if -0.62 < u < until else 0.13 if -0.62 < u < 0.4 else 0.0
+        f.telemetry(t, [0.0, 0.0, 0.0], [0.5, 0.0, 0.0], 0.88, tof=0.88 - under + rng.normal(0, 0.004))
+        if t > 0:
+            f.x, f.C = f._advance(f.x, f.C, f.t, t, correct=True)
+            f.t = t
+            worst = max(worst, abs(f.hgate - f.x[2] - 0.88))
+    assert f.x[0] > 0.28 and worst < 0.06
+
+
+def test_a_late_image_does_not_put_the_range_of_then_on_the_floor_of_now():
+    """Images arrive 60 ms late and more, and the ranges since the last one are used with them: those measured over the motor hood when
+    the vehicle was over the stool already. 2 of 80 laps in the simulator ended on this."""
+    f = GateFilter(config.load(overrides=["setup=loop_milk_carton_treadmill"]))
+    f.x, f.t = np.zeros(N), 0.0
+    f.x[:6] = -0.70, 0.0, f.hgate - 0.88, 0.7, 0.0, 0.0
+    f.x[9] = 1.0
+    f.C = np.diag([.03, .03, .03, .15, .15, .12, .02, .02, .02, .1, .1, .1]) ** 2
+    for i in range(1, 55):
+        t = 0.02 * i
+        u = -0.70 + 0.7 * t
+        under = 0.5775 if u > -0.16 else 0.13 if u > -0.20 else 0.28 if u > -0.62 else 0.0
+        f.telemetry(t, [0.0, 0.0, 0.0], [0.7, 0.0, 0.0], 0.88, tof=0.88 - under)
+        if i > 10 and i % 10 == 0:                       # an image of 0.14 s ago
+            f.x, f.C = f._advance(f.x, f.C, f.t, t - 0.14, correct=True)
+            f.t = t - 0.14
+        assert abs(f.hgate - f.x[2] - 0.88) < 0.04, t

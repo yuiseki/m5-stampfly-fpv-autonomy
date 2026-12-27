@@ -56,6 +56,7 @@ class State(NamedTuple):
 STEP = 0.07                  # [m] a range to the floor that changes by this much within STEP_WINDOW s: the floor changed
 STEP_WINDOW, STEP_OVER, CLIMB_WRONG = 0.10, 0.08, 0.6     # [s] ... the change takes, the vehicle's climb rate is wrong for
 SAME = 0.20                  # [m] near the gate's stand: a range that fits neither the floor nor its top this well is an edge
+KNOWN = 0.08                 # [m] ... and a step that ends this near to a height known there ends on it
 EDGE = 8.0                   # [px] nearer than this to the picture's edge a corner is as often a bar that the edge cuts off
 NEW, NEW_TIME = 3.0, 0.3     # so many times the usual pixel error for so long [s] after such a spell: the first image may be wrong
 REFUSED = 5                   # after so many images of which it could use next to nothing it doubts itself
@@ -142,7 +143,7 @@ class GateFilter:
                     # vehicle, too low by that much as it thought, climbed to 1.1 m behind the gate
                     self.floor = max(self.ranges[-1][2] - down, 0.0)
                     if self.x is not None and self.over_stand(self.x[PU], 0.15, self.x[PV]):       # known heights here
-                        self.floor = min((*self.known, self.floor), key=lambda f: abs(f - self.floor) + 0.15 * (f not in self.known))
+                        self.floor = min((*self.known, self.floor), key=lambda f: abs(f - self.floor) + KNOWN * (f not in self.known))
                     before = []
                 if before and abs(down - before[0][1]) > STEP and self.x is not None:
                     self.stepped, trust_h = t, False
@@ -153,7 +154,7 @@ class GateFilter:
             height = down + self.floor
             trust_climb = t > self.stepped + CLIMB_WRONG
         self.tel.append((t, np.asarray(att, float), np.asarray(vel, float), float(height), trust_h, trust_climb,
-                         down if tof is not None and tof > 0.0 else None))
+                         down if tof is not None and tof > 0.0 else None, self.floor))
 
     def frame(self, t, uv, use):
         """Corners of the image captured at t: pixels (8, 2) and which of them were detected."""
@@ -191,7 +192,7 @@ class GateFilter:
             if a[0] <= t:
                 f = (t - a[0]) / max(b[0] - a[0], 1e-9)
                 d = (b[1] - a[1] + np.pi) % (2 * np.pi) - np.pi
-                return t, a[1] + f * d, a[2] + f * (b[2] - a[2]), a[3] + f * (b[3] - a[3]), a[4] and b[4], a[5] and b[5], b[6]
+                return t, a[1] + f * d, a[2] + f * (b[2] - a[2]), a[3] + f * (b[3] - a[3]), a[4] and b[4], a[5] and b[5], b[6], b[7]
         return T[0]
 
     def _advance(self, x, C, t0, t1, correct):
@@ -200,7 +201,7 @@ class GateFilter:
         n = max(1, int(np.ceil((t1 - t0) / 0.02))) if t1 > t0 else 0
         for i in range(n):
             dt = (t1 - t0) / n
-            _, att, vel, h, trust_h, trust_climb, down_range = self._at(t0 + (i + 0.5) * dt)
+            _, att, vel, h, trust_h, trust_climb, down_range, floor = self._at(t0 + (i + 0.5) * dt)
             R = body_rot(att[0], att[1], att[2] + x[PSI])
             down = max(R[2, 2], 0.3)
             a = -G / down * R[:2, 2]                                    # level flight: the thrust carries the weight
@@ -231,7 +232,8 @@ class GateFilter:
                 near = self.over_stand(x[PU], v=x[PV])
                 if near and down_range is not None:
                     own = self.hgate - x[PW]
-                    h = min((down_range + f for f in self.known), key=lambda z: abs(z - own))
+                    # floor: what it found on the way, as it was then, is none of these (a treadmill's motor hood, 15 cm higher than its belt)
+                    h = min((down_range + f for f in (*self.known, floor)), key=lambda z: abs(z - own))
                     trust_h = trust_h and abs(h - own) < SAME                # trust_h: not on the edge itself
                 r = np.r_[vel[:2] - x[K] * vt - x[[BX, BY]], h - (self.hgate - x[PW]), vel[2] - x[VW]]
                 # rows come at 50 Hz and their errors last longer than one row, hence the wide noise
