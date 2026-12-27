@@ -43,6 +43,13 @@ def test_the_vehicle_is_near_the_height_soon_after_the_take_off():
             assert t is not None and t < 1.5 and top < 0.90 and v.truth["state"] == "FLYING"
 
 
+def test_speeding_up_into_the_climb_is_not_the_hover():
+    """The numbers of the flight that landed for it: 81 to 82 % at the end of the take-off, then 84 to 85 % for 0.6 s."""
+    s = [(0.02 * i, 0.816) for i in range(70)] + [(1.4 + 0.02 * i, 0.845) for i in range(30)]
+    assert fly.hover_duty(s) < 0.83
+    assert fly.hover_duty([(0.02 * i, 0.85) for i in range(200)]) > 0.83       # a weak battery is one all the time
+
+
 class FakeLink:
     """A vehicle that takes off to 0.46 m and then does what it is told, in real time."""
     def __init__(self, battery=4000):
@@ -66,7 +73,7 @@ class FakeLink:
         self.z += self.v * dt
         return types.SimpleNamespace(seq=self.seq, state_name=self.state, mode_name="POS_HOLD", flags=0, armed=self.state != "IDLE_GROUND", battery_mv=self.battery,
                                      tof_bottom_mm=int(1000 * self.z), pos=(0.0, 0.0, -self.z), vel=(0.0, 0.0, -self.v), att=(0.0, 0.0, 0.0),
-                                     thrust_n=0.36, motor=(800, 800, 800, 800), accel_z_avg=-9.8)
+                                     thrust_n=0.36, motor=(850 if self.state == "FLYING" and self.want > 0.05 else 810,) * 4, accel_z_avg=-9.8)
 
     def takeoff(self):
         self.state = "TAKEOFF"

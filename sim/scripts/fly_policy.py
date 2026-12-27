@@ -34,6 +34,7 @@ import csv
 import math
 import os
 import signal
+import statistics
 import sys
 import time
 from pathlib import Path
@@ -263,6 +264,13 @@ def may_go(flying, left, ready, at_least=0.4, within=0.15):
     return bool(flying >= at_least and ready and abs(left) < within)
 
 
+def hover_duty(samples, window=2.0):
+    """The motors' share in hover from (time [s], share): the median of the last seconds, the slow end of the take-off included. Speeding
+    up into the climb takes 3 % more, and 84 % for 0.6 s ended a flight that had the power (2026-12-27 20:15). Within 1 % of the
+    hover seconds later in 11 of 13 flights of that day."""
+    return statistics.median(d for t, d in samples if t >= samples[-1][0] - window)
+
+
 def settled_links(link, frames, patience=25.0, stop=lambda: False, check=None):
     """link_trouble() again and again: camera and vehicle need some seconds after the battery is in, and the pilot is not to count them."""
     check, t0 = check or link_trouble, time.monotonic()
@@ -356,20 +364,25 @@ def fly(a, link, pilot, frames, log, interrupts, tracker=None):
             return 1
     print("takeoff:", link.takeoff(), flush=True)
     reason = None
-    r = wait(lambda t: t.state_name == "FLYING", 15.0, "takeoff")
+    duty = []                                 # (time [s], share of their range the motors run at)
+
+    def power(t):
+        if getattr(t, "motor", None):
+            duty.append((time.monotonic(), sum(t.motor) / 4000.0))
+        return False
+    r = wait(lambda t: power(t) or t.state_name == "FLYING", 15.0, "takeoff")
     if r != "ok":
         reason = "no FLYING within 15 s" if r == "timeout" else r
     else:
         t_flying = time.monotonic()
         yaw0 = link.telem.att[2]
-        bad, steer, left, duty = [None], [False], [0.0], []
+        bad, steer, left = [None], [False], [0.0]
         centre = getattr(tracker.filter, "hgate", None) if tracker else None
         target = a.hold_height if a.hold_height is not None else centre or 0.0
 
         def hold_bad(t):
             hold.append((time.monotonic(), hover_throttle(t), -t.vel[2]))
-            if getattr(t, "motor", None):
-                duty.append(sum(t.motor) / 4000.0)
+            power(t)
             if steer[0]:                       # HOVER alone climbs by another 10 cm in the next seconds
                 left[0] = height_left(t, target, tracker.state() if tracker else None, centre)
                 link.set_velocity(0.0, 0.0, climb_to(left[0], fast), 0.0)
@@ -418,7 +431,7 @@ def fly(a, link, pilot, frames, log, interrupts, tracker=None):
         if r == "timeout" and not getattr(pilot, "guide", False):      # a guiding policy needs no hover throttle
             r = wait(hold_bad, 1.0, "hold")
         if duty:
-            need = sum(duty[-100:]) / len(duty[-100:])                 # of the last 2 s
+            need = hover_duty(duty)
             print(f"motors in hover: {100 * need:.0f} % of their range", flush=True)
             if r == "timeout" and need > a.max_hover_duty:
                 r, bad[0] = "ok", f"too little power: the motors need {100 * need:.0f} % just to hover"
