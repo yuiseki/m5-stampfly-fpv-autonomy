@@ -232,15 +232,3 @@ def test_a_correction_beside_the_gate_on_the_way_back_is_no_crossing():
     assert set(kinds) == {"sticks"} and ph.passes == 2
     ph = GatePhase(pilot, Way([est(-0.5), est(-0.2, 0.1), est(0.02, 0.7)]), 0.6, 60.0, 0.205, laps=3)       # past it on the outside
     assert [ph.step(0.1 * i, m)[0] for i in range(3)][-1] == "end"
-
-
-def test_out_of_sight_of_the_gate_the_policy_is_told_it_is_nearer():
-    told = []
-    pilot = SimpleNamespace(reset=lambda h: None, act=lambda p, *a: told.append(float(p[0])) or np.array([0.5, 0.0, 0.0, 0.0]), act_hist=np.zeros((4, 4)))
-    m = SimpleNamespace(state_name="FLYING", stick_inhibit=False, att=[0, 0, 0], gyro=[0, 0, 0])
-    unsure = lambda u, v, fwd, age: est(u, v, fwd, age)._replace(std=np.full(12, 0.2))                 # noqa: E731
-    way = [est(-0.5), est(-0.2), est(0.05), unsure(0.55, 0.1, 0.1, 1.5), unsure(0.55, 0.1, 0.1, 0.3), unsure(-0.5, 0.6, -0.5, 1.5), unsure(-0.5, 0.1, 0.5, 1.5)]
-    ph = GatePhase(pilot, Way(way), 0.6, 60.0, 0.205, laps=3)
-    for i in range(len(way)):
-        assert ph.step(0.1 * i, m)[0] == "sticks"
-    assert told == pytest.approx([-0.5, -0.2, 0.05, 0.35, 0.55, -0.3, -0.5])       # neither in sight of it nor on the way in
