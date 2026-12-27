@@ -194,7 +194,7 @@ def test_watch_logs_without_takeoff(tmp_path, monkeypatch, capsys):
     class WatchLink:
         def __init__(self, on_telem):
             self.on_telem = on_telem
-            self.telem = None
+            self.telem = self.cmd_lag = None
 
         def __enter__(self):
             self.stop = threading.Event()
@@ -331,3 +331,34 @@ def test_stick_return_moves_the_target_back():
     fly_hover.stick(stick_args(stick_s=3.0, stick_move=0.3, stick_return=1.0), link, stick_wait(link, lambda *_: None),
                     lambda t: False, {"phase": "", "sticks": ""})
     assert all(s[2] < -0.05 for s in link.sticks[50:100]) and all(s[2] == 0.0 for s in link.sticks[100:])
+
+
+# ---------------------------------------------------------------- guide scenario
+class GuideLink(StickLink):
+    def __init__(self):
+        super().__init__()
+        self.guides = []
+
+    def set_guide(self, *g):
+        self.guides.append(g)
+
+
+def test_guide_runs_its_plan_and_gives_position_hold_back():
+    link, cmd = GuideLink(), {"phase": "", "sticks": ""}
+    assert fly_hover.guide(SimpleNamespace(), link, stick_wait(link, lambda *_: None), lambda t: False, cmd) == "guide complete"
+    assert len(link.guides) == round(sum(s for s, *_ in fly_hover.GUIDE_PLAN) / 0.02) and link.calls == ["hover"] and link.sticks == []
+    assert link.guides[0][0] > 0.3                                      # 12 cm below the target: up
+    assert min(g[0] for g in link.guides) == -0.5 and {-0.4, 0.4} <= {g[2] for g in link.guides} and cmd["phase"] == ""
+
+
+def test_guide_ends_when_the_vehicle_refuses_or_a_guard_trips():
+    link = GuideLink()
+    r = fly_hover.guide(SimpleNamespace(), link, stick_wait(link, lambda p, i, l: setattr(l.telem, "stick_inhibit", p == 1)), lambda t: False, {"phase": ""})
+    assert r.startswith("guidance ended by the vehicle") and link.calls == ["hover"]
+
+    def bad(t):
+        bad.reason = "drift 0.60 m"
+        return True
+    link = GuideLink()
+    assert fly_hover.guide(SimpleNamespace(), link, stick_wait(link, lambda *_: None), bad, {"phase": ""}) == "early land: drift 0.60 m"
+    assert link.guides == [] and link.calls == ["hover"]

@@ -141,3 +141,33 @@ def test_the_vehicle_holds_the_climb_rate_it_is_given(tmp_path):
         guide_for(v, 0.3)
         for climb in (0.25, -0.25):
             assert guide_for(v, 1.5, climb)[-25:, 1].mean() == pytest.approx(climb, abs=0.10)
+
+
+def test_the_guide_scenario_of_the_flight_tool_on_the_real_firmware(tmp_path):
+    """host/tools/fly_hover.py --scenario guide: what is flown without a gate before anything else."""
+    import importlib.util
+    from types import SimpleNamespace
+    spec = importlib.util.spec_from_file_location("fly_hover", REPO / "host" / "tools" / "fly_hover.py")
+    fh = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fh)
+    (tmp_path / "p.txt").write_text("altitude.vel.kp 0.25\n")
+    with SilsVehicle(noise="n1", env={"SILS_EMU_PARAMS_FILE": str(tmp_path / "p.txt")}) as v:
+        assert v.takeoff()
+        sent, track = [None], []
+        link = SimpleNamespace(telem=v.telem, set_guide=lambda *g: sent.__setitem__(0, g), hover=lambda: v.step([proto.action(v.seq(), proto.ACT_HOVER)], 20) and "ok")
+
+        def wait(pred, timeout, emergency_at=2):
+            for _ in range(int(round(timeout / 0.02))):
+                link.telem = v.telem
+                if pred(v.telem):
+                    return "ok"
+                v.step([proto.guide(v.seq(), *sent[0]) if cmd["phase"] else proto.ping(v.seq(), 0)], 20)
+                track.append(v.truth["pos"].copy())
+            return "timeout"
+
+        def bad(t):
+            return False
+        p0, cmd = v.truth["pos"].copy(), {"phase": ""}
+        assert fh.guide(None, link, wait, bad, cmd) == "guide complete"
+        d = np.array(track) - p0
+        assert np.hypot(d[:, 0], d[:, 1]).max() < 0.45 and (-d[:, 2]).min() > -0.15 and (-d[:, 2]).max() < 0.35

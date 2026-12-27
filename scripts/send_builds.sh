@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Send the built firmwares and local.env to another computer that has this repository, so that it can flash them:
+# Send the built firmwares, and local.env if it has none, to another computer with this repository, so that it can flash them:
 # building needs ESP-IDF, flashing only esptool. For example build at home and flash from a Raspberry Pi elsewhere:
 #   scripts/build.sh xiao && scripts/send_builds.sh <ssh host> [xiao | bridge | vehicle ...]      (default: all three)
 #   ssh <ssh host> 'cd <repository> && ESPTOOL=<esptool> scripts/flash.sh xiao'
@@ -10,7 +10,8 @@ HOST=${1:?usage: scripts/send_builds.sh <ssh host> [xiao | bridge | vehicle ...]
 REAL="$(realpath "$ROOT")"
 DEST=${REMOTE_REPO:-${REAL#"$HOME"/}}; DEST=${DEST#/}
 [ $# -gt 0 ] || set -- xiao bridge vehicle
-files=(local.env)
+files=()
+ssh -o BatchMode=yes "$HOST" "test -e '$DEST/local.env'" || files+=(local.env)      # its own may differ (FIELD_PAUSE, ...)
 for t in "$@"; do
   B="build/$t"
   [ -f "$ROOT/$B/flash_args" ] || { echo "missing $B/flash_args; run scripts/build.sh $t"; exit 2; }

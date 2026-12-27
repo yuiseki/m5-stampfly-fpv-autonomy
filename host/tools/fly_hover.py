@@ -25,7 +25,6 @@ from sfa.heading import hold_rate  # noqa: E402
 from sfa.mission import Path, UTurn, plan_legs  # noqa: E402
 from sfa.link import Link  # noqa: E402
 from sfa.sticks import StickHold, hover_throttle  # noqa: E402
-from sfa.vizserver import Feed, VizServer  # noqa: E402
 
 ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
 
@@ -43,8 +42,10 @@ def parse_args(argv=None):
                          "to 3.5..3.6 V in flight from 3.85..3.98 V at rest: the XIAO then reset (brownout) and the "
                          "vehicle ran out of thrust; from 4.09 V it stayed above 3.7 V and both were fine")
     ap.add_argument("--i-have-approval", action="store_true")
-    ap.add_argument("--scenario", choices=["hover", "velfs", "uturn", "path", "stick"], default="hover",
-                    help="stick: hold, then the host hovers the vehicle on Angle-mode sticks for --stick-s (STABILIZE; "
+    ap.add_argument("--scenario", choices=["hover", "velfs", "uturn", "path", "stick", "guide"], default="hover",
+                    help="guide: the host holds the place and the height by tilt and climb rate (GUIDE frames), with a nudge "
+                         "forward and back and 0.3 s of a wrong descent in between, which it has to make good; "
+                         "stick: hold, then the host hovers the vehicle on Angle-mode sticks for --stick-s (STABILIZE; "
                          "sfa.sticks.StickHold on the telemetry), then position hold again; velfs: hold, VEL (--vx forward, --vy right), stop, then go silent (link failsafe must hover, then land)")
     ap.add_argument("--distance", type=float, default=0.5,
                     help="[m] uturn: out this far along the start heading, turn 180 deg clockwise, come back")
@@ -108,11 +109,16 @@ def main():
                 "ax", "ay", "az", "az_avg", "az_std", "az_min", "az_max", "accel_n", "accel_bias_z",
                 "ax_avg", "ay_avg", "ax_std", "ay_std",
                 # stick scenario: the sticks sent (throttle, roll, pitch, yaw), "" otherwise
-                "stick_thr", "stick_roll", "stick_pitch", "stick_yaw"])
+                # (guide scenario: the climb rate [m/s] in place of the throttle)
+                "stick_thr", "stick_roll", "stick_pitch", "stick_yaw", "cmd_lag"])
+    lag = [lambda: None]
     cmd_yaw = [""]  # last VEL yaw rate sent [rad/s], "" while no VEL is streamed
     cmd = {"phase": "", "vx": "", "vy": "", "vz": "", "sticks": ""}  # mission phase, the body velocity or sticks sent
 
-    feed = Feed(VizServer().start()) if a.viz else None
+    feed = None
+    if a.viz:
+        from sfa.vizserver import Feed, VizServer      # only here: it needs websockets
+        feed = Feed(VizServer().start())
     out_lock = threading.Lock()
 
     def on_telem(f):
@@ -136,7 +142,8 @@ def main():
                     *[f"{v:.3f}" for v in f.accel], f"{f.accel_z_avg:.3f}", f"{f.accel_z_std:.3f}",
                     f"{f.accel_z_min:.3f}", f"{f.accel_z_max:.3f}", f.accel_n, f"{f.accel_bias_z:.4f}",
                     *[f"{v:.3f}" for v in f.accel_xy_avg + f.accel_xy_std],
-                    *([f"{v:.4f}" for v in cmd["sticks"]] if cmd["sticks"] else [""] * 4)])
+                    *([f"{v:.4f}" for v in cmd["sticks"]] if cmd["sticks"] else [""] * 4),
+                    "" if lag[0]() is None else f"{lag[0]():.4f}"])
 
     interrupts = [0]
 
@@ -148,6 +155,7 @@ def main():
     marks = {}  # event -> host time (velfs)
     reason = "hold complete"
     with Link.open(a.port, on_telem=on_telem) as link:
+        lag[0] = lambda: getattr(link, "cmd_lag", None)
         def wait(pred, timeout, emergency_at=2):
             t0 = time.monotonic()
             while time.monotonic() - t0 < timeout:
@@ -244,6 +252,8 @@ def main():
                     reason = velfs(a, link, wait, bad, marks, cmd_yaw)
                 elif a.scenario == "stick":
                     reason = stick(a, link, wait, bad, cmd)
+                elif a.scenario == "guide":
+                    reason = guide(a, link, wait, bad, cmd)
         link.mute(False)
         link.stop_stream()
         if reason == "failsafe landed":
@@ -388,6 +398,58 @@ def stick(a, link, wait, bad, cmd):
     if r == "ok":
         return "early land: " + bad.reason
     return "stick complete" if r == "timeout" else r
+
+
+GUIDE_PLAN = ((2.0, "hold", None), (0.3, "forward", (None, -0.4)), (0.3, "back", (None, 0.4)), (2.0, "hold", None),
+              (0.3, "wrong descent", (-0.5, None)), (2.5, "hold", None))       # [s], name, (climb [m/s], pitch stick) instead of the hold's
+
+
+def guide(a, link, wait, bad, cmd, climb_gain=3.0):
+    """Guidance (GUIDE frames; the vehicle is in ALT_HOLD and holds the climb rate it is given): hold the place with the
+    tilt and the height with the climb rate, 12 cm above where position hold had it, through GUIDE_PLAN. Then HOVER
+    and 3 s of position hold; the caller lands."""
+    hold = StickHold(0.5)
+    hold.target = (link.telem.pos[0], link.telem.pos[1], link.telem.pos[2] - 0.12)
+    refused = [False]
+
+    def leg(name, wrong):
+        def step(t):
+            if t.stick_inhibit:
+                refused[0] = True
+                return True
+            if bad(t):
+                return True
+            _, roll, pitch, yaw = hold.step(t)
+            down = t.pos[2] - hold.target[2]
+            climb = max(-0.5, min(0.5, climb_gain * down))
+            if wrong:
+                climb, pitch = climb if wrong[0] is None else wrong[0], pitch if wrong[1] is None else wrong[1]
+            cmd["phase"], cmd["sticks"] = "guide " + name, (climb, roll, pitch, yaw)
+            link.set_guide(climb, roll, pitch, yaw)
+            return False
+        return step
+
+    print("GUIDE:", ", ".join(f"{n} {s:g} s" for s, n, _ in GUIDE_PLAN), flush=True)
+    r = "timeout"
+    for seconds, name, wrong in GUIDE_PLAN:
+        r = wait(leg(name, wrong), seconds)
+        if r != "timeout":
+            break
+        t = link.telem
+        print(f"after {name}: {100 * (hold.target[2] - t.pos[2]):+.0f} cm from the height, "
+              f"{100 * math.hypot(t.pos[0] - hold.target[0], t.pos[1] - hold.target[1]):.0f} cm from the place", flush=True)
+    print("hover:", link.hover(), flush=True)
+    cmd["phase"], cmd["sticks"] = "", ""
+    if refused[0]:
+        return "guidance ended by the vehicle (height or speed limit)"
+    if r == "ok":
+        return "early land: " + bad.reason
+    if r != "timeout":
+        return r
+    r = wait(bad, 3.0)
+    if r == "ok":
+        return "early land: " + bad.reason
+    return "guide complete" if r == "timeout" else r
 
 
 def velfs(a, link, wait, bad, marks, cmd_yaw):
