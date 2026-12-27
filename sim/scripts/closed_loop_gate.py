@@ -53,6 +53,8 @@ def main():
     ap.add_argument("--extra-latency", type=float, default=0.0, help="[s] more from frame to position (a slow computer)")
     ap.add_argument("--nominal", action="store_true")
     ap.add_argument("--hover-error", type=float, default=0.0, help="the measured hover throttle is wrong by this")
+    ap.add_argument("--height-gains", type=float, nargs=2, metavar=("KZ", "KVZ"), help="deploy.StatePilot's height_gains")
+    ap.add_argument("--kick", type=float, nargs=2, metavar=("U", "DOWN"), help="[m] [m/s] U before the gate it is suddenly this much faster downwards")
     ap.add_argument("--floor-step", type=float, nargs=2, metavar=("LOW", "HIGH"),
                     help="[m] something flat of this height lies on the floor somewhere on the way (a treadmill, a mattress), "
                          "0.7 m by 1.4 m: the downward sensor measures its top. Its place and height differ per episode")
@@ -82,7 +84,7 @@ def main():
             mine = copy.deepcopy(cfg)
             mine["course"]["table"].update(shape="round" if rnd > 0.5 else "square", front=front, back=back, side=side, height=height)
         tr = GateTracker(mine, find, fr, clock=lambda: now[0])
-        pilot = StatePilot(a.policy, tr.filter.hgate, int(cfg["action"]["history"]))
+        pilot = StatePilot(a.policy, tr.filter.hgate, int(cfg["action"]["history"]), height_gains=a.height_gains)
         scale, yaw0 = rng.uniform(0.6, 1.1), float(crs.start_yaw) + rng.normal(0, 0.05)
         lat, seen_h = float(dom.cam_latency), [None]
         step_rng = np.random.default_rng([a.seed, ep])       # apart from rng: the same flights with and without a step
@@ -154,7 +156,10 @@ def main():
         found = now[0]
         if gate_ready(tr.state(), env.half):
             phase = GatePhase(pilot, tr, float(dom.hover_thr) + a.hover_error, a.duration * a.laps, env.half, a.hand_over, laps=a.laps)
+            kicked = not a.kick
             while True:
+                if not kicked and (Rg.T @ (np.asarray(s.body.pos) - gp))[0] > -a.kick[0]:
+                    kicked, s = True, s.replace(body=s.body.replace(vel=s.body.vel.at[2].add(a.kick[1])))
                 kind, out, info = phase.step(now[0], m)
                 rel = Rg.T @ (np.asarray(s.body.pos) - gp)
                 est = info.get("est")

@@ -99,11 +99,21 @@ class StudentPilot:
         return sticks
 
 
+def height_throttle(hover, w, vw, up, kz, kvz, limit=5.0):
+    """The throttle that brings the vehicle to the height of the opening's centre: w [m] below it, sinking with vw [m/s], up
+    the cosine of its tilt. A policy is only right where it has been: 4 cm below the centre and sinking at 0.5 m/s the
+    learned ones asked for less throttle the lower they were (flights of 2026-12-27)."""
+    a = np.clip(kz * w + kvz * vw, -limit, limit)
+    return float(np.clip(hover * (1.0 + a / 9.81) / max(up, 0.7), 0.0, 1.0))
+
+
 class StatePilot:
     """A state policy (train_teacher.py --state-policy) on the ground computer: the estimated state in, sticks out.
     The network is two small layers, so it runs in numpy."""
 
-    def __init__(self, checkpoint, gate_height, history=4):
+    def __init__(self, checkpoint, gate_height, history=4, height_gains=None):
+        """height_gains (kz [1/s2], kvz [1/s]): the throttle comes from height_throttle() instead of from the policy."""
+        self.height_gains = height_gains
         d = pickle.load(open(checkpoint, "rb"))
         if not d.get("state_policy"):
             raise ValueError(f"{checkpoint} is not a state policy: it was trained on what only the simulator knows")
@@ -115,6 +125,7 @@ class StatePilot:
 
     def reset(self, hover_throttle):
         from .env import Env
+        self.hover = float(hover_throttle)
         self.shift = float(hover_throttle) - Env.STATE_HOVER          # the policy's throttle is around STATE_HOVER
         self.act_hist = np.tile([float(hover_throttle), 0.0, 0.0, 0.0], (self.H, 1))
 
@@ -133,5 +144,7 @@ class StatePilot:
                 x = np.tanh(x)
         a = np.clip(x, -1.0, 1.0)
         s = np.array([np.clip((a[0] + 1.0) * 0.5 + self.shift, 0.0, 1.0), a[1], a[2], a[3]])
+        if self.height_gains:
+            s[0] = height_throttle(self.hover, p[2], v[2], R[2, 2], *self.height_gains)
         self.act_hist = np.concatenate([s[None], self.act_hist[:-1]])
         return s

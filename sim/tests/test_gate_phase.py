@@ -130,3 +130,20 @@ def test_it_lands_when_it_cannot_find_the_gate(checkpoint, tmp_path, capsys):
     assert fly_policy.fly(a, link, StatePilot(checkpoint, 0.78), LiveFrames(), log, [0], tr) == 0
     log.close()
     assert link.calls == ["takeoff", "land"] and link.sticks == [] and "not found" in capsys.readouterr().out
+
+
+def test_the_height_law_never_answers_the_wrong_way():
+    from stampfly_fpv.deploy import height_throttle
+    thr = [[height_throttle(0.72, w, vw, 1.0, 10.0, 6.0) for vw in np.linspace(-1, 1, 21)] for w in np.linspace(-0.4, 0.4, 17)]
+    assert (np.diff(thr, axis=0) >= 0).all() and (np.diff(thr, axis=1) >= 0).all()          # lower or sinking faster: never less
+    assert height_throttle(0.72, 0.0, 0.0, 1.0, 10.0, 6.0) == pytest.approx(0.72)
+    assert height_throttle(0.72, 0.0, 0.0, 0.9, 10.0, 6.0) == pytest.approx(0.80)
+
+
+def test_the_height_law_replaces_only_the_throttle(checkpoint):
+    a, b = StatePilot(checkpoint, 0.78), StatePilot(checkpoint, 0.78, height_gains=(10.0, 6.0))
+    for q in (a, b):
+        q.reset(0.7)
+    x = np.array([-0.5, 0.05, 0.1]), np.array([0.6, 0.0, 0.4]), np.eye(3), np.zeros(3)
+    s, t = a.act(*x), b.act(*x)
+    assert np.allclose(s[1:], t[1:]) and t[0] > 0.8 and b.act_hist[0][0] == t[0]
