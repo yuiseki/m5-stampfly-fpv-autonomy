@@ -5,3 +5,5 @@ course:
   table:
     height: 0.5775
     stands_on: 0.13                    # [m] what the stool stands on
+estimator:
+  steady_climb: true                 # firmware with the floor_step.hpp of 2026-12-28

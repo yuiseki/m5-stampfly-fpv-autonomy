@@ -538,6 +538,13 @@ class Env:
             return jnp.minimum(gate, crs.num * self.laps - 1) % crs.num
         return jnp.minimum(gate, crs.num - 1)
 
+    def wrong_turn(self, p, yaw):
+        """How far the vehicle looks away from the side it goes round, 0..1, in the opening and behind it: turning about by that side
+        costs a whole turn a lap instead of none, but what lies on the other side is a wall 25 cm away. A vehicle that turned to it
+        drifted there (the author's flights, 2026-12-28)."""
+        here = (p[0] > -0.3) & (self.loop_side * p[1] < 0.6 * self.loop_radius)
+        return here * jnp.clip((-self.loop_side * jnp.sin(yaw) - 0.25) / 0.5, 0.0, 1.0)
+
     def loop_dist(self, p, behind):
         """Distance still to fly to the gate's centre from p (gate frame) in a loop round one gate: straight on in front
         of the gate, past the point beside it from behind."""
@@ -627,6 +634,7 @@ class Env:
              - rw["speed"] * jnp.maximum(jnp.linalg.norm(s1.body.vel) - rw["speed_limit"], 0.0) ** 2
              - rw.get("stop", 0.0) * stopping * jnp.sum(s1.body.vel ** 2)
              - rw.get("time", 0.0) * ~through
+             - (rw.get("wrong_turn", 0.0) * self.wrong_turn(p1, e[2] - gy) if self.loop else 0.0)
              + rw.get("pass_speed", 0.0) * passed * jnp.clip((Rg.T @ s1.body.vel)[0], 0.0, rw.get("pass_speed_cap", 0.4)))
         new = s1.replace(gate=gate, prev_action=sticks,
                          act_hist=jnp.concatenate([sticks[None], s1.act_hist[:-1]]), prev_dist=dist,

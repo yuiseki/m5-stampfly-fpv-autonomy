@@ -7,5 +7,7 @@ course:
   gate_border: 0.0725
   gate_depth: 0.07
   table: {shape: round, front: 0.16, back: 0.16, side: 0.16, height: 0.5775, thickness: 0.022, leg: 0.03, stands_on: 0.13}
+estimator:
+  steady_climb: true                 # firmware with the floor_step.hpp of 2026-12-28
 randomize:
   stand: null

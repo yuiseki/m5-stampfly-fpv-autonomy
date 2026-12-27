@@ -232,3 +232,12 @@ def test_a_correction_beside_the_gate_on_the_way_back_is_no_crossing():
     assert set(kinds) == {"sticks"} and ph.passes == 2
     ph = GatePhase(pilot, Way([est(-0.5), est(-0.2, 0.1), est(0.02, 0.7)]), 0.6, 60.0, 0.205, laps=3)       # past it on the outside
     assert [ph.step(0.1 * i, m)[0] for i in range(3)][-1] == "end"
+
+
+def test_turning_to_the_other_side_behind_the_gate_costs(env):
+    side = env.loop_side
+    at = lambda u, v, deg: float(env.wrong_turn(jnp.array([u, side * v, 0.0]), side * np.radians(deg)))    # noqa: E731
+    assert at(0.2, 0.0, -90) == 1.0 and at(-0.1, 0.0, -60) == 1.0          # to the wall
+    assert at(0.2, 0.0, 90) == 0.0 and at(0.5, 0.3, 170) == 0.0            # to the side it goes round, and about
+    assert at(-0.2, 0.0, -10) == 0.0                                       # a little, to aim at the gate
+    assert at(0.0, 0.7, -90) == 0.0 and at(-0.8, 0.4, -60) == 0.0          # from beside it and from in front the gate lies there

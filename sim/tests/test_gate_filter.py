@@ -276,7 +276,7 @@ def test_it_knows_what_the_stool_stands_on():
     from stampfly_fpv.gate_filter import GateFilter
     for setup in ("milk_carton_gate_treadmill", "loop_milk_carton_treadmill"):
         f = GateFilter(config.load(overrides=[f"setup={setup}"]))
-        assert sorted(f.known) == [0.0, 0.13, 0.5775] and abs(f.hgate - 0.8625) < 1e-6
+        assert sorted(f.known) == pytest.approx([0.0, 0.13, 0.5775, 0.65]) and abs(f.hgate - 0.8625) < 1e-6
 
 
 def test_a_slow_error_of_the_flow_velocity_is_seen_while_the_gate_is_and_taken_off_when_it_is_not():
@@ -394,3 +394,25 @@ def test_a_late_image_does_not_put_the_range_of_then_on_the_floor_of_now():
             f.x, f.C = f._advance(f.x, f.C, f.t, t - 0.14, correct=True)
             f.t = t - 0.14
         assert abs(f.hgate - f.x[2] - 0.88) < 0.04, t
+
+
+@pytest.mark.parametrize("sink", [0.0, 0.35])
+def test_sinking_onto_the_gates_lower_bar_is_seen(sink):
+    """The flight of 2026-12-28 08:51: 8 cm above the bar the range fitted no height it knew, the vehicle's climb rate was not asked, and
+    it went on being told to sink for 0.8 s."""
+    f = GateFilter(config.load(overrides=["setup=loop_milk_carton_treadmill"]))
+    height = lambda t: 0.93 - sink * np.clip(t - 0.3, 0.0, 0.55)                    # noqa: E731
+    f.x, f.t = np.zeros(N), 0.0
+    f.floor = 0.20                                                                 # it came over the edge of that before
+    f.x[:6] = -0.30, 0.0, f.hgate - 0.93, 0.3, 0.0, 0.0
+    f.x[9] = 1.0
+    f.C = np.diag([.03, .03, .03, .15, .15, .12, .02, .02, .02, .1, .1, .1]) ** 2
+    for i in range(-20, 100):
+        t = 0.02 * i
+        u = -0.30 + 0.3 * max(t, 0.0)
+        under = 0.65 if abs(u) < 0.05 else 0.5775 if abs(u) < 0.16 else 0.20
+        f.telemetry(t, [0.0, 0.0, 0.0], [0.3, 0.0, (height(t) - height(t + 0.02)) / 0.02], height(t), tof=height(t) - under)
+        if t > 0:
+            f.x, f.C = f._advance(f.x, f.C, f.t, t, correct=True)
+            f.t = t
+            assert abs(f.hgate - f.x[2] - height(t)) < 0.05, t

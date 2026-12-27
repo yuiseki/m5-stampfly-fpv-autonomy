@@ -56,6 +56,7 @@ class State(NamedTuple):
 STEP = 0.07                  # [m] a range to the floor that changes by this much within STEP_WINDOW s: the floor changed
 STEP_WINDOW, STEP_OVER, CLIMB_WRONG = 0.10, 0.08, 0.6     # [s] ... the change takes, the vehicle's climb rate is wrong for
 SAME = 0.20                  # [m] near the gate's stand: a range that fits neither the floor nor its top this well is an edge
+SAME_STEADY = 0.08           # [m] ... for a vehicle whose climb rate can be believed over edges
 KNOWN = 0.08                 # [m] ... and a step that ends this near to a height known there ends on it
 EDGE = 8.0                   # [px] nearer than this to the picture's edge a corner is as often a bar that the edge cuts off
 NEW, NEW_TIME = 3.0, 0.3     # so many times the usual pixel error for so long [s] after such a spell: the first image may be wrong
@@ -91,6 +92,12 @@ class GateFilter:
         self.known = (0.0, self.top) + ((float(t["stands_on"]),) if t.get("stands_on") else ())
         if cc.get("gate_stand") == "table":
             self.stand = tuple(t[k] + 0.12 if "shape" in t else t["top"] / 2 + 0.12 for k in ("front", "back", "side"))
+        # its opening's lower edge, over which it flies too: 7 cm above the stool
+        self.known += (self.hgate - cc["gate_inner"] / 2,) if self.stand is not None else ()
+        # the vehicle tells a floor that changes from a movement of its own (firmware/app/floor_step.hpp from 2026-12-28 on): its climb
+        # rate holds everywhere, so a range has to fit what the filter knows much better before it counts
+        self.steady_climb = bool((cfg.get("estimator") or {}).get("steady_climb", False))
+        self.same = SAME_STEADY if self.steady_climb else SAME
         self.go_on = False               # when lost: False: know nothing until it has started again; True (laps, already past the gate once):
                                          # keep the position, but hold it for so uncertain that the next images decide
         self.use_velocity = True         # False while the vehicle does not estimate it (in the hand, on the floor)
@@ -152,7 +159,7 @@ class GateFilter:
                 else:
                     self.ranges.append((t, down, down + self.floor))
             height = down + self.floor
-            trust_climb = t > self.stepped + CLIMB_WRONG
+            trust_climb = self.steady_climb or t > self.stepped + CLIMB_WRONG
         self.tel.append((t, np.asarray(att, float), np.asarray(vel, float), float(height), trust_h, trust_climb,
                          down if tof is not None and tof > 0.0 else None, self.floor))
 
@@ -234,11 +241,11 @@ class GateFilter:
                     own = self.hgate - x[PW]
                     # floor: what it found on the way, as it was then, is none of these (a treadmill's motor hood, 15 cm higher than its belt)
                     h = min((down_range + f for f in (*self.known, floor)), key=lambda z: abs(z - own))
-                    trust_h = trust_h and abs(h - own) < SAME                # trust_h: not on the edge itself
+                    trust_h = trust_h and abs(h - own) < self.same                # trust_h: not on the edge itself
                 r = np.r_[vel[:2] - x[K] * vt - x[[BX, BY]], h - (self.hgate - x[PW]), vel[2] - x[VW]]
                 # rows come at 50 Hz and their errors last longer than one row, hence the wide noise
                 for j, sd in enumerate((0.15, 0.15, 0.08, 0.2)):
-                    if j != 2 and not self.use_velocity or near and (j == 3 or j == 2 and down_range is None):
+                    if j != 2 and not self.use_velocity or near and (j == 3 and not self.steady_climb or j == 2 and down_range is None):
                         continue
                     if j == 2 and not trust_h or j == 3 and not trust_climb:
                         continue
