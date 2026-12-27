@@ -76,6 +76,13 @@ def test_a_setpoint_is_repeated_a_little_apart_until_a_newer_one_comes(q):
     assert q.next(41) == stick(3)
 
 
+def test_a_ping_is_sent_once(q):
+    q.put(proto.ping(1, 0))
+    assert q.next(0) == proto.ping(1, 0)
+    q.done()
+    assert all(q.next(ms) is None for ms in range(1, 40))
+
+
 def test_guidance_is_a_setpoint_too(q):
     q.put(stick(1))
     q.put(proto.guide(2, 0.1, 0.0, 0.0, 0.0))

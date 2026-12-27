@@ -4,7 +4,7 @@ each round trip into the way there, the vehicle's own time and the way back, wit
 
     .venv/bin/python host/tools/link_probe.py --port <bridge> --seconds 120 [--out probe.csv]
 
-Nothing but PINGs is sent. The split of the fastest round trips is assumed even, so an equal delay on every single frame of one
+Only PINGs are sent, with --flight also level guidance, which the vehicle ignores on the ground. The split of the fastest round trips is assumed even, so an equal delay on every single frame of one
 way would not show; delays that come and go do.
 """
 import argparse
@@ -39,6 +39,7 @@ def main():
     ap.add_argument("--port", required=True)
     ap.add_argument("--seconds", type=float, default=120.0)
     ap.add_argument("--rate", type=float, default=50.0)
+    ap.add_argument("--flight", action="store_true", help="as in flight: level guidance at 50/s (ignored on the ground) and 10 PINGs a second")
     ap.add_argument("--out")
     a = ap.parse_args()
     tel, sent = [], {}
@@ -52,12 +53,16 @@ def main():
         time.sleep(1.5)
         tel.clear()
         b0, t0, n = link.bridge, time.monotonic(), 0
+        if a.flight:
+            a.rate = 10.0
+            link.set_guide(0.0, 0.0, 0.0, 0.0)
         while time.monotonic() - t0 < a.seconds:
             seq = link._next_seq()
             sent[seq] = time.monotonic_ns() // 1000
             link._write(proto.ping(seq, sent[seq] & 0xFFFFFFFF))
             n += 1
             time.sleep(max(0.0, t0 + n / a.rate - time.monotonic()))
+        link.stop_stream()
         time.sleep(1.0)
         b1, pongs = link.bridge, dict(link._pongs)
     rows = [(t1, *(lambda f, t4: (f.dev_rx_us, f.dev_tx_us, t4))(*pongs[s])) for s, t1 in sent.items() if s in pongs]

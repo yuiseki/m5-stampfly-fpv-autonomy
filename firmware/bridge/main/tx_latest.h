@@ -65,7 +65,7 @@ static inline bool tx_next(tx_latest_t* q, uint32_t now_ms, tx_frame_t* out)
     } else if (q->latest.len) {
         *out = q->again = q->latest;
         q->latest.len = 0;
-        q->left = TX_REPEATS - 1;
+        q->left = out->data[3] == SFA_T_PING ? 0 : TX_REPEATS - 1; /* every PING asks for an answer: once will do */
     } else if (q->left && now_ms - q->since_ms >= TX_SPACING_MS) {
         *out = q->again;
         q->left--;
