@@ -263,9 +263,9 @@ def may_go(flying, left, ready, at_least=0.4, within=0.15):
     return bool(flying >= at_least and ready and abs(left) < within)
 
 
-def settled_links(link, frames, patience=25.0, stop=lambda: False, check=link_trouble):
+def settled_links(link, frames, patience=25.0, stop=lambda: False, check=None):
     """link_trouble() again and again: camera and vehicle need some seconds after the battery is in, and the pilot is not to count them."""
-    t0 = time.monotonic()
+    check, t0 = check or link_trouble, time.monotonic()
     while (why := check(link, frames)) and time.monotonic() - t0 < patience and not stop():
         print("not yet:", why, flush=True)
     return "interrupted" if stop() else why
