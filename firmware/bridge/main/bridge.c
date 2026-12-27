@@ -175,11 +175,11 @@ static void tx_task(void* arg)
     (void)arg;
     tx_frame_t f;
     for (;;) {
-        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(20));
+        ulTaskNotifyTake(pdTRUE, 1);
         taskENTER_CRITICAL(&s_tx_lock);
         bool have = tx_next(&s_tx, now_ms(), &f);
         taskEXIT_CRITICAL(&s_tx_lock);
-        if (have && esp_now_send(s_have_peer ? s_peer : BCAST, f.data, f.len) != ESP_OK) {
+        if (have && esp_now_send(s_have_peer && !tx_broadcast(&f) ? s_peer : BCAST, f.data, f.len) != ESP_OK) {
             s_tx_fail++;
             taskENTER_CRITICAL(&s_tx_lock);
             tx_done(&s_tx); /* there will be no callback */

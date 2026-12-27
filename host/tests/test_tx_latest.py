@@ -58,8 +58,22 @@ def test_one_frame_at_a_time_and_only_the_newest_sticks(q):
         assert q.next() is None
     q.done()
     assert q.next() == stick(49) and q.dropped() == 47
+
+
+def test_a_setpoint_is_repeated_a_little_apart_until_a_newer_one_comes(q):
+    q.put(stick(1))
+    got = []
+    for ms in range(40):
+        f = q.next(ms)
+        if f is not None:
+            got.append((ms, f))
+            q.done()
+    assert got == [(0, stick(1)), (4, stick(1)), (8, stick(1)), (12, stick(1))]
+    q.put(stick(2))
+    assert q.next(40) == stick(2)
     q.done()
-    assert q.next() is None
+    q.put(stick(3))
+    assert q.next(41) == stick(3)
 
 
 def test_guidance_is_a_setpoint_too(q):
@@ -105,7 +119,7 @@ def test_a_lost_sent_callback_does_not_silence_the_link(q):
     q.put(stick(1))
     assert q.next(1000) == stick(1)
     q.put(stick(2))
-    assert q.next(1050) is None and q.next(1101) == stick(2)
+    assert q.next(1900) is None and q.next(2001) == stick(2)
 
 
 def test_full_of_actions_the_newest_is_kept(q):
