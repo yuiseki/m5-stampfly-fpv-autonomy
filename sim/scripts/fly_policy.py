@@ -227,7 +227,7 @@ def session(a, pilot, frames, tracker=None):
     return rc
 
 
-def link_trouble(link, frames, seconds=2.0, telemetry=42.0, camera=30.0, gap=0.25):
+def link_trouble(link, frames, seconds=2.0, telemetry=42.0, camera=30.0, gap=0.25, pings=15):
     """Watch both links for a moment. None if they are good enough to take off, or what is wrong."""
     t0 = last = time.monotonic()
     seq, n, worst, f0 = None, 0, 0.0, frames.received
@@ -239,6 +239,12 @@ def link_trouble(link, frames, seconds=2.0, telemetry=42.0, camera=30.0, gap=0.2
     worst = max(worst, time.monotonic() - last)
     fps = (frames.received - f0) / seconds
     print(f"links: telemetry {n / seconds:.0f}/s, longest gap {1e3 * worst:.0f} ms, camera {fps:.0f} frames/s", flush=True)
+    if n / seconds >= telemetry and worst <= gap and hasattr(link, "ping"):
+        # and the way there: the vehicle once sent everything and heard nothing, and only the take-off order told (2026-12-27)
+        got = sum(link.ping(0.1) is not None for _ in range(pings))
+        print(f"links: {got} of {pings} pings answered", flush=True)
+        if got < 0.8 * pings:
+            return f"the vehicle hardly hears: {got} of {pings} pings answered"
     if n / seconds < telemetry or worst > gap:
         return f"telemetry {n / seconds:.0f}/s with a gap of {1e3 * worst:.0f} ms"
     return f"camera {fps:.0f} frames/s" if fps < camera else None

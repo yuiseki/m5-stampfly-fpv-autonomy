@@ -375,6 +375,18 @@ def test_the_link_check(telemetry, camera, wrong):
     assert why is None if wrong is None else wrong in why
 
 
+@pytest.mark.parametrize("answered, wrong", [(1.0, None), (0.3, "hardly hears"), (0.0, "hardly hears")])
+def test_the_link_check_wants_answers_too(answered, wrong):
+    s, n = Streaming(), [0]
+
+    def ping(timeout=0.5):
+        n[0] += 1
+        return (4000, 0) if n[0] % 10 < 10 * answered else None
+    s.ping = ping
+    why = fly_policy.link_trouble(s, s, seconds=0.5)
+    assert why is None if wrong is None else wrong in why
+
+
 def test_it_waits_for_the_file_and_an_old_one_does_not_count(tmp_path, monkeypatch):
     go = tmp_path / "go"
     go.touch()                                                   # left over from an earlier flight
