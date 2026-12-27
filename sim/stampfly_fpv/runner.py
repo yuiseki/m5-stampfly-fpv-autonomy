@@ -220,7 +220,7 @@ class LeavePhase:
     real ones), so what it has measured has really been flown. The height is held on the filter's as before.
     The same protocol as GatePhase; "end" with "clear of the gate" when it has stopped, or after `timeout`."""
 
-    def __init__(self, pilot, tracker, speed=0.5, distance=0.20, kv=5.0, max_tilt=0.35, timeout=3.0, height_gains=(5.0, 0.5)):
+    def __init__(self, pilot, tracker, speed=0.5, distance=0.35, kv=5.0, max_tilt=0.35, timeout=3.0, height_gains=(5.0, 0.5)):
         self.pilot, self.tracker, self.speed, self.distance = pilot, tracker, speed, distance
         self.kv, self.max_tilt, self.timeout, self.height_gains = kv, max_tilt, timeout, height_gains
         self.send, self.t0, self.n0, self.stopping, self.psi = True, None, tracker.n, None, 0.0

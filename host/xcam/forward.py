@@ -2,10 +2,12 @@
 
 The XIAO streams to one port, which the recorder binds; a live consumer
 gets the frames from the recorder instead: record.py --forward 127.0.0.1:5611. A datagram is a 12-byte header
-(wall-clock arrival time as float64 seconds, frame id as uint32, little endian) followed by the JPEG.
+(wall-clock time as float64 seconds, frame id as uint32, little endian) followed by the JPEG. The time is when
+the frame would have arrived without being held up (CaptureClock).
 """
 import socket
 import struct
+from collections import deque
 
 HDR = struct.Struct("<dI")
 MAX_JPEG = 65507 - HDR.size     # one IPv4 UDP datagram
@@ -18,6 +20,26 @@ def pack(t_wall, frame_id, data):
 def unpack(b):
     t, fid = HDR.unpack_from(b)
     return t, fid, b[HDR.size:]
+
+
+class CaptureClock:
+    """Frames held up on the way (retries on a busy channel: 0.2 to 0.5 s in the flight of 2026-12-27, usually 27 ms) must not
+    pass for newer than they are. The camera's own clock stands on every frame: from it and the fastest frame of the last 10 s
+    follows when this one would have arrived in the usual time, which is what a consumer that takes off the usual delay needs."""
+    USUAL, FASTEST = 0.027, 0.0245      # [s] capture to arrival: the median and the least of nine recordings
+
+    def __init__(self, window=10.0):
+        self.window, self.seen, self.last = window, deque(), None
+
+    def usual_arrival(self, t_vsync_us, t_here):
+        t = t_vsync_us / 1e6
+        if self.last is not None and t < self.last - 1.0:       # the camera started again: its clock too
+            self.seen.clear()
+        self.last = t
+        self.seen.append((t_here, t_here - t))
+        while self.seen[0][0] < t_here - self.window:
+            self.seen.popleft()
+        return min(t_here, t + min(d for _, d in self.seen) + self.USUAL - self.FASTEST)
 
 
 class Forwarder:

@@ -118,9 +118,11 @@ class GateFilter:
                 trust_h = False                                       # crossing the edge
             else:
                 if self.ranges and self.ranges[-1][0] < self.stepped:             # across it: the height has not jumped
-                    self.floor = self.ranges[-1][2] - down
+                    # never below the floor it started from: off the stool in two steps once made a floor 43 cm deep, and the
+                    # vehicle, too low by that much as it thought, climbed to 1.1 m behind the gate
+                    self.floor = max(self.ranges[-1][2] - down, 0.0)
                     if self.x is not None and self.over_stand(self.x[PU], 0.15, self.x[PV]):       # known heights here
-                        self.floor = min((0.0, self.top, self.floor), key=lambda f: abs(f - self.floor) + 0.1 * (f not in (0.0, self.top)))
+                        self.floor = min((0.0, self.top, self.floor), key=lambda f: abs(f - self.floor) + 0.15 * (f not in (0.0, self.top)))
                     before = []
                 if before and abs(down - before[0][1]) > STEP and self.x is not None:
                     self.stepped, trust_h = t, False

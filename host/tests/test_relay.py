@@ -15,7 +15,7 @@ def test_frames_are_handed_on_and_the_last_one_is_reported():
     r.tick(0.0)
     assert told == []                                      # no address yet: nobody to tell
     r.on_hello(json.dumps({"ip": "192.0.2.7"}).encode())
-    r.on_frame(SimpleNamespace(frame_id=41, data=b"jpeg"))
+    r.on_frame(SimpleNamespace(frame_id=41, data=b"jpeg", t_vsync_us=5_000_000))
     r.tick(5.0)
     assert sent == [(41, b"jpeg")] and told == [(b"rx 41", "192.0.2.7")] and r.n == 1
 

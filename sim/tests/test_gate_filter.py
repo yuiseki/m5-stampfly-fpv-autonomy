@@ -252,3 +252,19 @@ def test_one_wrong_corner_does_not_turn_the_view_into_an_impossible_one():
     p, yaw, pitch, roll, n = f._alone(0.02, uv, np.ones(8, bool))
     assert n == 7 and np.allclose(p, [-1.57, 0.11, -0.15], atol=0.06)
     assert abs(yaw) < np.radians(5) and abs(roll) < np.radians(6)
+
+
+def test_off_the_stool_in_two_steps_the_floor_is_not_a_pit():
+    """The ranges of the flight of 2026-12-27: 0.24 m over the stool, 0.35, 0.46 on its edge, then 0.89 of the floor."""
+    f = GateFilter(config.load(overrides=["setup=milk_carton_gate"]))
+    f.x, f.C, f.t = np.zeros(10), np.diag([.05, .05, .05, .3, .3, .3, .03, .03, .03, .1]) ** 2, 0.0
+    f.x[0], f.x[9] = -0.30, 1.0
+    t = 0.0
+    for tof, n in ((0.60, 20), (0.24, 10), (0.35, 5), (0.46, 5), (0.89, 40)):
+        for _ in range(n):
+            t += 0.02
+            f.telemetry(t, [0.0, 0.0, 0.0], [0.4, 0.0, 0.0], tof, tof=tof)
+            f.x, f.C = f._advance(f.x, f.C, f.t, t, correct=True)
+            f.t = t
+            assert f.floor >= 0.0
+    assert f.floor == pytest.approx(0.0, abs=0.02) and f.tel[-1][3] == pytest.approx(0.89, abs=0.03)

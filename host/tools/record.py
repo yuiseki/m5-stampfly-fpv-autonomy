@@ -25,7 +25,7 @@ from pathlib import Path
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from xcam.net import iface_ip  # noqa: E402
 from xcam.control import ClockSync, Device, discover  # noqa: E402
-from xcam.forward import Forwarder  # noqa: E402
+from xcam.forward import CaptureClock, Forwarder  # noqa: E402
 from xcam.health import RxReporter, camera_status  # noqa: E402
 from xcam.proto import CTRL_PORT, HELLO_PORT, STREAM_PORT  # noqa: E402
 from xcam.receivers import UdpXcReceiver  # noqa: E402
@@ -33,6 +33,9 @@ from xcam.record import FrameLog, write_frames_tsv  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(__file__))
 from viewer import PRESETS  # noqa: E402
+
+
+capture = CaptureClock()
 
 
 def mono_to_wall_ns():
@@ -121,7 +124,7 @@ def main():
                     first_id = f.frame_id
                 log.write(f)
                 if a.fwd:
-                    a.fwd.send(time.time(), f.frame_id, f.data)
+                    a.fwd.send(capture.usual_arrival(f.t_vsync_us, time.time()), f.frame_id, f.data)
                 last_id = f.frame_id
                 n_win += 1
             now = time.monotonic()
@@ -229,7 +232,7 @@ def passive(a, stem, bind_ip, meta, quit_):
                     first_id = f.frame_id
                 log.write(f)
                 if a.fwd:
-                    a.fwd.send(time.time(), f.frame_id, f.data)
+                    a.fwd.send(capture.usual_arrival(f.t_vsync_us, time.time()), f.frame_id, f.data)
                 last_id, n_win = f.frame_id, n_win + 1
             now = time.monotonic()
             reporter.tick(now, last_id)

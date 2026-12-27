@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from xcam.forward import Forwarder  # noqa: E402
+from xcam.forward import CaptureClock, Forwarder  # noqa: E402
 from xcam.health import RxReporter  # noqa: E402
 from xcam.proto import CTRL_PORT, HELLO_PORT, STREAM_PORT  # noqa: E402
 from xcam.receivers import UdpXcReceiver  # noqa: E402
@@ -25,10 +25,11 @@ from xcam.receivers import UdpXcReceiver  # noqa: E402
 class Relay:
     def __init__(self, forward, tell):
         self.forward, self.ip, self.last_id, self.n = forward, None, None, 0
+        self.capture = CaptureClock()
         self.reporter = RxReporter(lambda b: self.ip and tell(b, self.ip))
 
     def on_frame(self, f):
-        self.forward(time.time(), f.frame_id, f.data)
+        self.forward(self.capture.usual_arrival(f.t_vsync_us, time.time()), f.frame_id, f.data)
         self.last_id, self.n = f.frame_id, self.n + 1
 
     def on_hello(self, data):

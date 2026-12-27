@@ -189,7 +189,7 @@ def test_it_leaves_the_gate_along_its_normal_before_it_stops():
     t.vel = [0.2, 0.0, 0.0]
     _, (_, roll, pitch, _), _ = leave.step(0.1, t)
     assert pitch < 0 and roll < 0                                     # on, and with the nose to the right that is also to its left
-    t.pos, t.vel = [1.36, 2.0, -0.3], [0.6, 0.0, 0.0]
+    t.pos, t.vel = [1.51, 2.0, -0.3], [0.6, 0.0, 0.0]
     assert leave.step(0.6, t)[1][2] > 0                               # far enough: now it stops
     t.vel = [0.1, 0.0, 0.0]
     kind, why, _ = leave.step(1.0, t)

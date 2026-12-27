@@ -68,7 +68,7 @@ def parse_args(argv=None):
                     help="arrival: record.py runs on another computer (give --frames 0.0.0.0:5611)")
     ap.add_argument("--shadow", action="store_true", help="send no sticks and do not take off: log only")
     ap.add_argument("--seconds", type=float, default=10.0, help="[s] shadow: how long to run")
-    ap.add_argument("--hold", type=float, default=5.0, help="[s] position hold after FLYING before the policy")
+    ap.add_argument("--hold", type=float, default=5.0, help="[s] at least this long between FLYING and the policy, the climb included")
     ap.add_argument("--hold-height", type=float, help="[m] climb to this in position hold before the policy (default: with "
                     "--gate-policy the height of the opening's centre; 0: stay at the stock takeoff height, about 0.58 m)")
     ap.add_argument("--duration", type=float, default=1.5, help="[s] the longest the policy has the sticks")
@@ -339,6 +339,7 @@ def fly(a, link, pilot, frames, log, interrupts, tracker=None):
     if r != "ok":
         reason = "no FLYING within 15 s" if r == "timeout" else r
     else:
+        t_flying = time.monotonic()
         bad, steer, left, duty = [None], [False], [0.0], []
         centre = getattr(tracker.filter, "hgate", None) if tracker else None
         target = a.hold_height if a.hold_height is not None else centre or 0.0
@@ -371,14 +372,14 @@ def fly(a, link, pilot, frames, log, interrupts, tracker=None):
             if r == "timeout":
                 print(f"holding {-link.telem.pos[2]:.2f} m", flush=True)
         if r == "timeout":
-            r = wait(hold_bad, a.hold - 1.0, "hold")
+            r = wait(hold_bad, max(0.0, a.hold - (time.monotonic() - t_flying)), "hold")
         if r == "timeout" and tracker:
             r = wait(lambda t: hold_bad(t) or (gate_ready(tracker.state(), tracker.half) and abs(left[0]) < 0.05), a.find_timeout, "hold")
             if r == "timeout":
                 r, bad[0] = "ok", f"the gate was not found well enough, or the height not reached ({left[0]:+.2f} m left): " + str(tracker.state())
             elif r == "ok" and bad[0] is None:
                 r = "timeout"                      # ready: on to measuring the hover throttle
-        if r == "timeout":
+        if r == "timeout" and not getattr(pilot, "guide", False):      # a guiding policy needs no hover throttle
             r = wait(hold_bad, 1.0, "hold")
         if duty:
             need = sum(duty[-100:]) / len(duty[-100:])                 # of the last 2 s

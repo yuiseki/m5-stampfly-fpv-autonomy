@@ -22,3 +22,14 @@ def test_forwarder_sends_and_skips_oversize():
     assert not fw.send(5.0, 2, b"x" * (MAX_JPEG + 1))
     t, fid, data = unpack(rx.recv(70000))
     assert fid == 1 and len(data) == 1000 and fw.sent == 1 and fw.skipped == 1
+
+
+def test_a_frame_held_up_on_the_way_is_not_taken_for_a_new_one():
+    from xcam.forward import CaptureClock
+    c = CaptureClock()
+    for i in range(100):                                                    # 41 a second, on the way for 25 to 30 ms
+        c.usual_arrival(7_000_000 + 24_390 * i, 500.0 + 0.02439 * i + 0.0245 + 0.0055 * (i % 4) / 3)
+    held = c.usual_arrival(7_000_000 + 24_390 * 100, 500.0 + 2.439 + 0.300)  # this one for 300 ms
+    assert abs(held - (500.0 + 2.439 + 0.027)) < 0.002                       # as if it had come in 27 ms
+    again = c.usual_arrival(1_000_000, 510.0)                                # the camera started again
+    assert abs(again - 510.0) < 0.004
