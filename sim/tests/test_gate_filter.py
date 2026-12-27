@@ -268,3 +268,12 @@ def test_off_the_stool_in_two_steps_the_floor_is_not_a_pit():
             f.t = t
             assert f.floor >= 0.0
     assert f.floor == pytest.approx(0.0, abs=0.02) and f.tel[-1][3] == pytest.approx(0.89, abs=0.03)
+
+
+def test_it_knows_what_the_stool_stands_on():
+    """`on:` is a yes in YAML: the treadmill's 13 cm never arrived, and 17 of 30 laps ended 17 cm "too low"."""
+    from stampfly_fpv import config
+    from stampfly_fpv.gate_filter import GateFilter
+    for setup in ("milk_carton_gate_treadmill", "loop_milk_carton_treadmill"):
+        f = GateFilter(config.load(overrides=[f"setup={setup}"]))
+        assert sorted(f.known) == [0.0, 0.13, 0.5775] and abs(f.hgate - 0.8625) < 1e-6

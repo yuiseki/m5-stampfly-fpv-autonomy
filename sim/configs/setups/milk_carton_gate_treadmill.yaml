@@ -1,0 +1,7 @@
+# The gate of milk cartons with its stool on a treadmill, 13 cm higher than on the floor: the opening's lower edge 65 cm above the
+# floor, as measured. The table is as high as treadmill and stool together.
+base: milk_carton_gate.yaml
+course:
+  table:
+    height: 0.5775
+    stands_on: 0.13                    # [m] what the stool stands on

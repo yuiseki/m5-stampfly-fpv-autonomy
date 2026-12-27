@@ -60,6 +60,7 @@ course:
   laps: 2                       # circuit: laps per episode
   circuit_oval: 0.0             # circuit: the ring is squashed into an oval by up to this fraction (0 = a circle)
   loop: false                   # true: one gate flown round and round, `laps` passes (setups/loop_one_gate.yaml)
+  keep: null                    # loop: [front, back, left, right] [m] from the gate's centre to what stands there; null: only the room
   circuit_start: 0.55           # circuit: the start is this many gate spacings before gate 0, on the loop
 
 vehicle_radius: 0.06            # [m] collision sphere (motor tips about 0.04 m from the centre, plus guards)
@@ -86,6 +87,7 @@ estimator:                      # errors of the estimated state a state policy s
   wander_time: 0.8              # [s]
   velocity: 0.08                # [m/s] std, per axis
   yaw_deg: 2.5                  # [deg] std
+  rear_from: 0.0                # [m] behind the gate in a loop: from here on its corners, seen from behind, hold the error too; 0: never
   coast_from: 0.30              # [m] in front of the gate: nearer than this its corners leave the view
 
 randomize:                      # ranges (uniform) used when domain randomisation is on

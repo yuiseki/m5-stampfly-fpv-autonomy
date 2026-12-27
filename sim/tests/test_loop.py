@@ -189,3 +189,25 @@ def test_the_way_back_is_higher_only_away_from_the_gate():
     for i in range(len(ROUND)):
         ph.step(0.02 * i, m)
     assert seen == [0.0, 0.0, 0.15, 0.15, 0.15, 0.0]
+
+
+def test_what_stands_round_the_loop_ends_it():
+    c = config.load(overrides=["setup=loop_one_gate", "course.keep=[1.3,1.0,1.0,0.25]"])
+    e = Env(c)
+    s = e.reset(jax.random.PRNGKey(0))
+    crs, r = s.course, e.radius
+    from stampfly_fpv import course as C
+    at = lambda u, v: bool(e._collides(crs.pos[0] + C.gate_rot(crs.yaw[0]) @ jnp.array([u, v, 0.0]), crs))      # noqa: E731
+    assert not at(0.5, 0.24 - r) and at(0.5, 0.26 - r) and not at(0.5, -0.99 + r) and at(0.5, -1.01 + r)
+    assert at(1.01 - r, -0.4) and at(-1.31 + r, -0.4) and not at(-1.2 + r, -0.4)
+
+
+def test_the_height_law_of_the_flight_holds_the_height_in_training():
+    e = Env(config.load(overrides=["setup=loop_one_gate", "action.guide=true", "action.height_law=[5,0.5]"]))
+    s = e.reset(jax.random.PRNGKey(1))
+    z = float(s.course.pos[0][2])
+    s = s.replace(body=s.body.replace(pos=s.body.pos.at[2].set(z + 0.15)))
+    step = jax.jit(e.step)
+    for _ in range(50):
+        s, *_ = step(s, jnp.array([-1.0, 0.0, 0.0, 0.0]))          # whatever the policy says about it
+    assert abs(float(s.body.pos[2]) - z) < 0.05

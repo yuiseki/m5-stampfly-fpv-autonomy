@@ -56,12 +56,17 @@ STEP = 0.07                  # [m] a range to the floor that changes by this muc
 STEP_WINDOW, STEP_OVER, CLIMB_WRONG = 0.10, 0.08, 0.6     # [s] ... the change takes, the vehicle's climb rate is wrong for
 SAME = 0.20                  # [m] near the gate's stand: a range that fits neither the floor nor its top this well is an edge
 MARGIN = 40.0                # [px] a corner expected farther than this outside the 640x480 picture is not looked for
+REAR_FROM = 0.35       # [m] behind the gate its corners can be in view again
 
 
 class GateFilter:
-    def __init__(self, cfg, gate_height=None, pixel_std=4.0, gate_sigma=4.0):
+    def __init__(self, cfg, gate_height=None, pixel_std=4.0, gate_sigma=4.0, rear=True):
         cc = cfg["course"]
         self.cam, self.P = cfg["camera"], GC.corner_points(cc)
+        # from behind the gate looks as from in front, so the network names its corners as seen from there; which side the vehicle is on
+        # only the filter knows
+        self.P_rear = self.P * np.array([-1.0, -1.0, 1.0])
+        self.rear = rear
         self.off = np.asarray(cfg["vehicle"]["camera"]["position"], float)
         t = cc.get("table") or {}
         self.hgate = gate_height if gate_height is not None else (
@@ -71,6 +76,8 @@ class GateFilter:
         # climb rate go wrong with it: within this distance of the gate's plane [m] the climb rate is not used, and the
         # range is either to the floor or to the table's top, whichever agrees with the height so far
         self.stand, self.top = None, float(t.get("height", 0.0))
+        # what may lie under the vehicle near the gate: the floor, the stand's top, and what the stand itself stands on (a treadmill)
+        self.known = (0.0, self.top) + ((float(t["stands_on"]),) if t.get("stands_on") else ())
         if cc.get("gate_stand") == "table":
             self.stand = tuple(t[k] + 0.12 if "shape" in t else t["top"] / 2 + 0.12 for k in ("front", "back", "side"))
         self.use_velocity = True         # False while the vehicle does not estimate it (in the hand, on the floor)
@@ -122,7 +129,7 @@ class GateFilter:
                     # vehicle, too low by that much as it thought, climbed to 1.1 m behind the gate
                     self.floor = max(self.ranges[-1][2] - down, 0.0)
                     if self.x is not None and self.over_stand(self.x[PU], 0.15, self.x[PV]):       # known heights here
-                        self.floor = min((0.0, self.top, self.floor), key=lambda f: abs(f - self.floor) + 0.15 * (f not in (0.0, self.top)))
+                        self.floor = min((*self.known, self.floor), key=lambda f: abs(f - self.floor) + 0.15 * (f not in self.known))
                     before = []
                 if before and abs(down - before[0][1]) > STEP and self.x is not None:
                     self.stepped, trust_h = t, False
@@ -148,7 +155,7 @@ class GateFilter:
             return
         self.x, self.C = self._advance(self.x, self.C, self.t, t, correct=True)
         self.t = t
-        if self.x[PU] > 0:                   # from behind the gate looks as from in front: its corners would mislead
+        if self.x[PU] > 0 and not (self.rear and self.x[PU] > REAR_FROM):    # in the opening there is nothing to see
             return
         self._corners(t, uv, use)
         if self.used >= 4 and np.isfinite(self.stepped):       # the height of a step is only roughly known: the corners tell
@@ -203,7 +210,7 @@ class GateFilter:
                 near = self.over_stand(x[PU], v=x[PV])
                 if near and down_range is not None:
                     own = self.hgate - x[PW]
-                    h = min((down_range, down_range + self.top), key=lambda z: abs(z - own))
+                    h = min((down_range + f for f in self.known), key=lambda z: abs(z - own))
                     trust_h = trust_h and abs(h - own) < SAME                # trust_h: not on the edge itself
                 r = np.r_[vel[:2] - x[K] * vt, h - (self.hgate - x[PW]), vel[2] - x[VW]]
                 # rows come at 50 Hz and their errors last longer than one row, hence the wide noise
@@ -225,7 +232,7 @@ class GateFilter:
 
     def _predict_uv(self, x, att):
         Rb = body_rot(att[0], att[1], att[2] + x[PSI])
-        return GC.project(self.P, x[:3] + Rb @ self.off, Rb @ camera_rot(x[MP], x[MR]), self.cam)
+        return GC.project(self.P if x[PU] <= 0 else self.P_rear, x[:3] + Rb @ self.off, Rb @ camera_rot(x[MP], x[MR]), self.cam)
 
     def _corners(self, t, uv, use):
         """Correct with the corners that lie where the filter expects them, linearising twice (iterated EKF)."""
@@ -319,6 +326,8 @@ class GateFilter:
         far from the gate, most corners refused for half a second. Then it forgets everything and starts again (ready is
         False until it has). Near the gate few corners are in view, and coasting on beats having no position."""
         r = self._alone(t, uv, use)
+        if r is not None and self.x[PU] > 0:                   # half a turn round the vertical through the gate's centre
+            r = (r[0] * np.array([-1.0, -1.0, 1.0]), _wrap(r[1] + np.pi), *r[2:])
         if r is not None:
             far = np.linalg.norm(r[0] - self.x[:3]) > 0.3 or abs(_wrap(r[1] - self.x[PSI])) > np.radians(25)
             # one image alone has a mirror twin: it does not count against a filter that explains most of the corners

@@ -1,0 +1,11 @@
+# Laps through the gate of milk cartons on the treadmill, round its right side (seen flying through). Flown with the policy of
+# loop_one_gate.yaml as its mirror image.
+base: loop_one_gate.yaml
+course:
+  loop_side: 1
+  gate_inner: 0.425
+  gate_border: 0.0725
+  gate_depth: 0.07
+  table: {shape: round, front: 0.16, back: 0.16, side: 0.16, height: 0.5775, thickness: 0.022, leg: 0.03, stands_on: 0.13}
+randomize:
+  stand: null

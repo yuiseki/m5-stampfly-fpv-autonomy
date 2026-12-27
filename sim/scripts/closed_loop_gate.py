@@ -64,6 +64,8 @@ def main():
     ap.add_argument("--floor-step-ahead", action="store_true", help="with --floor-step: always across the way in front of the gate")
     ap.add_argument("--bed", type=float, nargs=3, metavar=("SIDE", "HEIGHT", "EDGE"),
                     help="[m] a bed all along the right (SIDE > 0) or left of the gate from |SIDE| on, HEIGHT high, its EDGE sloping over this width")
+    ap.add_argument("--box", type=float, nargs=5, metavar=("FRONT", "BACK", "LEFT", "RIGHT", "HEIGHT"),
+                    help="[m] something flat lies here, in the gate's frame (a treadmill under the gate): -1.3 0.4 -0.4 0.3 0.13")
     ap.add_argument("--steady-height", type=float, metavar="SD", help="[m] the vehicle tells a floor that changes its height from a movement of "
                     "its own (firmware/app/floor_step.hpp), with this error of its height over the new floor. Default: the firmware before")
     ap.add_argument("--mirror", action="store_true", help="fly the policy left for right (with course.loop_side the other way)")
@@ -128,6 +130,8 @@ def main():
                 under = table["height"]
             if lump and not under and (np.abs(r[:2] - lump[0]) < lump[1]).all():
                 under = lump[2]
+            if a.box and not under and a.box[0] < r[0] < a.box[1] and a.box[2] < r[1] < a.box[3]:
+                under = a.box[4]
             if a.bed:
                 sheet = a.bed[1] * float(np.clip((np.sign(a.bed[0]) * r[1] - abs(a.bed[0])) / max(a.bed[2], 1e-3), 0, 1))
                 if sheet > under:

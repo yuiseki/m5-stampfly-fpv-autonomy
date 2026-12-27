@@ -172,6 +172,11 @@ class Env:
         if self.loop and (self.cc["num_gates"] != 1 or self.cc.get("random_num_gates", False)):
             raise ValueError("course.loop is flown round one gate: course.num_gates=1, course.random_num_gates=false")
         self.laps = int(self.cc.get("laps", 1)) if self.circuit or self.loop else 1
+        # keep: what stands round a loop as measured from the gate's centre, in its frame [front, back, left, right]: beyond it is a collision
+        k = self.cc.get("keep")
+        self.keep = None if not k or not self.loop else jnp.array([[-k[0], -k[2]], [k[1], k[3]]], jnp.float32)
+        # height_law (kz, kvz): the climb-rate stick comes from the estimated height as in flight (deploy.height_stick)
+        self.height_law = cfg["action"].get("height_law") if self.guide else None
         # stop_time > 0: after the last gate the episode goes on for this long; the vehicle has to stop (reward.stop
         # on |v|^2) without hitting anything, and only then is it a success (not on circuits)
         self.stop_time = 0.0 if self.circuit else float(self.cc.get("stop_time", 0.0))
@@ -413,6 +418,8 @@ class Env:
         if self.loop:                                 # nor is there a position while the camera looks elsewhere
             to = s.course.pos[g] - s.body.pos
             axis = V.quat_to_rot(s.body.quat) @ self.cam_axis_body(s.domain)
+            if ec.get("rear_from"):                   # from this far behind the gate its corners can be seen again
+                coast = coast & (x < ec["rear_from"])
             coast = coast | (axis @ to < jnp.cos(jnp.radians(ec["see_deg"])) * jnp.linalg.norm(to))
         f = jnp.exp(-dt / ec["wander_time"])
         q = jnp.sqrt(1 - f * f)
@@ -515,6 +522,9 @@ class Env:
         if crs.clutter is not None and crs.clutter.shape[0] > 0:      # boxes standing in the room
             q = jnp.clip(pos, crs.clutter[:, 0], crs.clutter[:, 1])
             wall = wall | jnp.any(jnp.linalg.norm(pos - q, axis=1) < r)
+        if self.keep is not None:
+            pl = (C.gate_rot(crs.yaw[0]).T @ (pos - crs.pos[0]))[:2]
+            wall = wall | jnp.any(pl - r < self.keep[0]) | jnp.any(pl + r > self.keep[1])
         return wall | jnp.any(hits)
 
     def _gate_index(self, gate, crs):
@@ -536,6 +546,10 @@ class Env:
         """One policy step. action in [-1, 1]^4. Returns (state, reward, done, info). Once done, the state is
         frozen (reward 0)."""
         sticks = self.action_to_sticks(action)
+        if self.height_law:
+            g = self._gate_index(s.gate, s.course)
+            w, vw = s.body.pos[2] - s.course.pos[g][2] + s.est[2] + s.est[5], s.body.vel[2] + s.est[8]
+            sticks = sticks.at[0].set(jnp.clip(0.5 + self.height_law[0] * w + self.height_law[1] * vw, 0.0, 1.0))
         if self.push_rate > 0:
             k = jax.random.split(jax.random.fold_in(jax.random.fold_in(s.key, 779), s.tick), 2)
             now = jax.random.uniform(k[0], ()) < self.push_rate * self.n_ctrl * self.ctrl_dt
