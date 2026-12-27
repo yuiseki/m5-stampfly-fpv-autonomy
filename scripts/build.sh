@@ -6,8 +6,9 @@
 #
 # vehicle: copies the upstream vehicle tree to build/eco, applies firmware/patches/bmi270-acc16g.patch (BMI270 accel
 #   +-16 g instead of the upstream +-8 g; at +-8 g the motor vibration biased the mean of accel z by up to 3.6 m/s^2
-#   and the vehicle slowly sank in hover) and builds it with firmware/app. The ecosystem submodule is not modified.
-#   --acc8g  the same with the upstream +-8 g, into build/vehicle-acc8g
+#   and the vehicle slowly sank in hover) and mixer-priority.patch (at the motors' limit roll and pitch come first)
+#   and builds it with firmware/app. The ecosystem submodule is not modified.
+#   --acc8g  without the patches, into build/vehicle-acc8g
 #   --stock  the upstream vehicle firmware as it is (no app), into build/vehicle-stock
 # xiao: needs firmware/xiao/main/secrets.h (copy secrets.h.example; it is git-ignored).
 #
@@ -36,6 +37,8 @@ case "$target" in
       cp -a "$ROOT/ecosystem/firmware/vehicle" "$ROOT/ecosystem/firmware/common" "$eco/firmware/"
       rm -rf "$eco/firmware/vehicle/build"
       patch -d "$eco" -p1 --forward < "$ROOT/firmware/patches/bmi270-acc16g.patch"
+      patch -d "$eco" -p1 --forward < "$ROOT/firmware/patches/mixer-priority.patch"
+      cp "$ROOT/firmware/app/mixer_priority.hpp" "$eco/firmware/vehicle/components/sf_actuator/include/"
       src="$eco/firmware/vehicle"
     fi
     idf.py -C "$src" -B "$out" "${app[@]}" build

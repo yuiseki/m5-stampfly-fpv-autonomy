@@ -3,6 +3,7 @@ local.env
 firmware/xiao/main/secrets.h
 # firmware builds
 build/
+.eco-sils/
 firmware/*/managed_components/
 firmware/*/sdkconfig.old
 # python
