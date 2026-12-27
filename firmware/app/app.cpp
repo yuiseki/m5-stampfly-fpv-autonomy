@@ -133,11 +133,11 @@ struct Fx : sfa::LinkCore::Effects {
     }
     // Sticks and the mode switch, published where the stock transmitter path (sf_comm -> sf_command) publishes
     // them. The stock ESP-NOW receive callback is replaced by this app, so nothing else writes these topics.
-    void sticks(float throttle, float roll, float pitch, float yaw) override
+    void sticks(float throttle, float climb, float roll, float pitch, float yaw) override
     {
         sf::CommandSetpoint sp{};
         sp.throttle = throttle; // STABILIZE: direct thrust
-        sp.throttle_axis = 0.0f; // position hold: no climb or descent from the "pilot"
+        sp.throttle_axis = climb; // ALT_HOLD: climb rate; 0 in position hold, no climb or descent from the "pilot"
         sp.roll = roll;
         sp.pitch = pitch;
         sp.yaw = yaw;
@@ -145,10 +145,11 @@ struct Fx : sfa::LinkCore::Effects {
         sp.timestamp = static_cast<uint32_t>(esp_timer_get_time()) | 1u; // 0 means "never received"
         sf::command_setpoint.publish(sp);
     }
-    void pilot_mode(bool pos_hold) override
+    void pilot_mode(sfa::LinkCore::Mode m) override
     {
         sf::PilotRequest r{}; // arm stays false: ARM is a toggle on its rising edge, never sent from here
-        r.pos_hold = pos_hold;
+        r.pos_hold = m == sfa::LinkCore::Mode::PosHold;
+        r.alt_hold = m == sfa::LinkCore::Mode::AltHold;
         r.source = 0;
         r.timestamp = static_cast<uint32_t>(esp_timer_get_time()) | 1u;
         sf::pilot_request.publish(r);

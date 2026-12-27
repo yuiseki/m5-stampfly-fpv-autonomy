@@ -112,3 +112,32 @@ def test_host_stick_hold_keeps_the_place_and_height():
         v.step([proto.action(v.seq(), proto.ACT_HOVER)], 20)
         v.idle(2.0)
         assert v.truth["state"] == "FLYING" and v.truth["mode"] == "POS_HOLD"
+
+
+def guide_for(v, seconds, climb=0.0, pitch=0.0):
+    out = []
+    for _ in range(int(round(seconds / 0.02))):
+        v.step([proto.guide(v.seq(), climb, 0.0, pitch, 0.0)], 20)
+        out.append((v.truth["pos"][2], v.truth["vel"][2]))
+    return -np.array(out)
+
+
+def test_guidance_flies_in_altitude_hold_and_ends_like_stick_mode(flying):
+    v = flying
+    guide_for(v, 0.2)
+    assert v.truth["mode"] == "ALT_HOLD" and v.telem.stick_active
+    p0 = v.truth["pos"].copy()
+    h = guide_for(v, 1.0, pitch=-0.4)                    # leaning forward costs little height, with no word about the thrust
+    assert np.hypot(*(v.truth["pos"] - p0)[:2]) > 0.3 and np.ptp(h[:, 0]) < 0.10
+    for _ in range(20):                                  # silent for 0.4 s: position hold by itself
+        v.step([], 20)
+    assert v.truth["mode"] == "POS_HOLD" and v.truth["state"] == "FLYING"
+
+
+def test_the_vehicle_holds_the_climb_rate_it_is_given(tmp_path):
+    (tmp_path / "p.txt").write_text("altitude.vel.kp 0.25\n")          # the stock 0.12 follows slowly
+    with SilsVehicle(env={"SILS_EMU_PARAMS_FILE": str(tmp_path / "p.txt")}) as v:
+        assert v.takeoff()
+        guide_for(v, 0.3)
+        for climb in (0.25, -0.25):
+            assert guide_for(v, 1.5, climb)[-25:, 1].mean() == pytest.approx(climb, abs=0.10)

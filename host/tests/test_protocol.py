@@ -104,3 +104,8 @@ def test_deframer_splits_stream_and_survives_garbage():
 
 def test_bench_matches_c(golden):
     assert proto.bench(7, proto.BENCH_ALL, 30, 20000) == golden["bench"]
+
+
+def test_guide_round_trip():
+    f = proto.parse(proto.guide(7, -0.25, 0.1, -0.2, 0.3))
+    assert f.type == "guide" and f.seq == 7 and abs(f.climb + 0.25) < 1e-6 and abs(f.pitch + 0.2) < 1e-6

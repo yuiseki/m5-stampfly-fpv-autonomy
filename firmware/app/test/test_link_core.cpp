@@ -35,11 +35,11 @@ struct Fake : LinkCore::Effects {
         benches.push_back({motor_id, duty, duration_ms});
     }
     void bench_stop() override { bench_stops++; }
-    struct S { float thr, roll, pitch, yaw; };
+    struct S { float thr, climb, roll, pitch, yaw; };
     std::vector<S> sticks_out;
-    std::vector<bool> modes; // pilot_mode(pos_hold) calls
-    void sticks(float thr, float roll, float pitch, float yaw) override { sticks_out.push_back({thr, roll, pitch, yaw}); }
-    void pilot_mode(bool pos_hold) override { modes.push_back(pos_hold); }
+    std::vector<LinkCore::Mode> modes;
+    void sticks(float thr, float climb, float roll, float pitch, float yaw) override { sticks_out.push_back({thr, climb, roll, pitch, yaw}); }
+    void pilot_mode(LinkCore::Mode m) override { modes.push_back(m); }
 };
 
 const uint8_t kBridge[6] = {1, 2, 3, 4, 5, 6};
@@ -543,13 +543,13 @@ void test_first_sticks_prime_the_mode_switch_before_taking_over()
     feed(core, fx, stick(1, 0.6f, 0.5f, 0, 0), 1000000, flying());
     core.tick(1001000, flying(), fx);
     assert(!(core.flags() & SFA_TF_STICK_ACTIVE));
-    assert(!fx.modes.empty() && fx.modes.back() == true);
+    assert(!fx.modes.empty() && fx.modes.back() == LinkCore::Mode::PosHold);
     assert(!fx.sticks_out.empty() && near(fx.sticks_out.back().thr, 0) && near(fx.sticks_out.back().roll, 0));
     feed(core, fx, stick(2, 0.6f, 0.5f, 0, 0), 1040000, flying());
     assert(!(core.flags() & SFA_TF_STICK_ACTIVE));              // 40 ms < stick_prime_ms (60)
     feed(core, fx, stick(3, 0.6f, 0.5f, 0, 0), 1060000, flying());
     assert(core.flags() & SFA_TF_STICK_ACTIVE);
-    assert(fx.modes.back() == false);
+    assert(fx.modes.back() == LinkCore::Mode::Stabilize);
     assert(near(fx.sticks_out.back().thr, 0.6f));
 }
 
@@ -589,7 +589,7 @@ void test_stick_stream_end_returns_to_position_hold()
     assert(!(core.flags() & SFA_TF_STICK_ACTIVE));
     // roll, pitch and yaw go neutral at once; the throttle stays where it was until the stock StateTask has
     // applied the switch (a zero throttle would still act in STABILIZE: the vehicle sank at every handback in SILS)
-    assert(fx.modes.back() == true && near(fx.sticks_out.back().thr, 0.6f) && near(fx.sticks_out.back().roll, 0));
+    assert(fx.modes.back() == LinkCore::Mode::PosHold && near(fx.sticks_out.back().thr, 0.6f) && near(fx.sticks_out.back().roll, 0));
     assert(fx.lines.empty());                                           // not yet: the mode switch comes first
     feed(core, fx, ping(2, 0), t + 150000, flying());
     core.tick(t + 179000, flying(), fx);
@@ -627,7 +627,7 @@ void test_hover_action_leaves_stick_mode()
     LinkCore core(cfg()); Fake fx;
     uint32_t t = stream_sticks(core, fx, 1000000, 6, 0.6f, 0.3f, 0, 0);
     feed(core, fx, action(1, SFA_ACT_HOVER), t, flying());
-    assert(!(core.flags() & SFA_TF_STICK_ACTIVE) && fx.modes.back() == true);
+    assert(!(core.flags() & SFA_TF_STICK_ACTIVE) && fx.modes.back() == LinkCore::Mode::PosHold);
     assert(last_ack(fx)->result == SFA_ACK_OK);
     assert(fx.lines.empty());                                // `stop` waits for the mode switch
     core.tick(t + 100000, flying(), fx);
@@ -639,7 +639,7 @@ void test_vel_frame_leaves_stick_mode()
     LinkCore core(cfg()); Fake fx;
     uint32_t t = stream_sticks(core, fx, 1000000, 6, 0.6f, 0.3f, 0, 0);
     feed(core, fx, vel(1, 0.1f, 0, 0, 0), t, flying());
-    assert(!(core.flags() & SFA_TF_STICK_ACTIVE) && fx.modes.back() == true);
+    assert(!(core.flags() & SFA_TF_STICK_ACTIVE) && fx.modes.back() == LinkCore::Mode::PosHold);
     assert(fx.vels.size() == 1 && (core.flags() & SFA_TF_VEL_ACTIVE));
 }
 
@@ -648,7 +648,7 @@ void test_land_and_emergency_leave_stick_mode_first()
     LinkCore core(cfg()); Fake fx;
     uint32_t t = stream_sticks(core, fx, 1000000, 6, 0.6f, 0, 0, 0);
     feed(core, fx, action(1, SFA_ACT_LAND), t, flying());
-    assert(!(core.flags() & SFA_TF_STICK_ACTIVE) && fx.modes.back() == true);
+    assert(!(core.flags() & SFA_TF_STICK_ACTIVE) && fx.modes.back() == LinkCore::Mode::PosHold);
     assert(fx.lines.back() == "land");
     core.tick(t + 200000, LinkCore::View{6 /*LANDING*/, true, 0.3f}, fx);
     assert(fx.lines.back() == "land");                       // no `stop` on top of the landing
@@ -660,7 +660,7 @@ void test_stick_mode_ends_at_the_height_limits_and_stays_out_until_hover()
     uint32_t t = stream_sticks(core, fx, 1000000, 6, 0.6f, 0, 0, 0);
     feed(core, fx, stick(1, 0.9f, 0, 0, 0), t, flying(1.61f));          // above stick_ceiling_m (1.6)
     assert(!(core.flags() & SFA_TF_STICK_ACTIVE) && (core.flags() & SFA_TF_STICK_INHIBIT));
-    assert(fx.modes.back() == true && near(fx.sticks_out.back().thr, 0.6f));   // the last accepted throttle
+    assert(fx.modes.back() == LinkCore::Mode::PosHold && near(fx.sticks_out.back().thr, 0.6f));   // the last accepted throttle
     const size_t n = fx.sticks_out.size();
     feed(core, fx, stick(2, 0.6f, 0, 0, 0), t + 20000, flying(1.0f));   // back in range: still refused
     assert(!(core.flags() & SFA_TF_STICK_ACTIVE) && fx.sticks_out.size() == n);
@@ -701,7 +701,7 @@ void test_stick_mode_ends_above_the_speed_limit_and_stays_out_until_hover()
     assert(core.flags() & SFA_TF_STICK_ACTIVE);
     feed(core, fx, stick(2, 0.6f, 0, 0.3f, 0), t + 20000, LinkCore::View{5, true, 0.8f, 2.1f});
     assert(!(core.flags() & SFA_TF_STICK_ACTIVE) && (core.flags() & SFA_TF_STICK_INHIBIT));
-    assert(fx.modes.back() == true && near(fx.sticks_out.back().pitch, 0));
+    assert(fx.modes.back() == LinkCore::Mode::PosHold && near(fx.sticks_out.back().pitch, 0));
     feed(core, fx, stick(3, 0.6f, 0, 0.3f, 0), t + 40000, LinkCore::View{5, true, 0.8f, 0.5f});  // slow again: refused
     assert(!(core.flags() & SFA_TF_STICK_ACTIVE));
     feed(core, fx, action(4, SFA_ACT_HOVER), t + 60000, flying());
@@ -714,7 +714,7 @@ void test_hover_action_keeps_the_throttle_until_the_mode_switch_is_through()
     uint32_t t = stream_sticks(core, fx, 1000000, 6, 0.55f, 0.3f, -0.2f, 0);
     feed(core, fx, action(1, SFA_ACT_HOVER), t, flying());
     const auto& s = fx.sticks_out.back();
-    assert(near(s.thr, 0.55f) && near(s.roll, 0) && near(s.pitch, 0) && fx.modes.back() == true);
+    assert(near(s.thr, 0.55f) && near(s.roll, 0) && near(s.pitch, 0) && fx.modes.back() == LinkCore::Mode::PosHold);
     core.tick(t + 50000, flying(), fx);
     assert(near(fx.sticks_out.back().thr, 0.55f));
     core.tick(t + 100000, flying(), fx);
@@ -739,7 +739,7 @@ void test_link_silence_in_stick_mode_holds_then_lands()
     uint32_t t = stream_sticks(core, fx, 1000000, 6, 0.6f, 0.3f, 0, 0);
     const uint32_t last = t - 20000;                                    // the last frame of any kind
     core.tick(last + 100000, flying(), fx);
-    assert(!(core.flags() & SFA_TF_STICK_ACTIVE) && fx.modes.back() == true);
+    assert(!(core.flags() & SFA_TF_STICK_ACTIVE) && fx.modes.back() == LinkCore::Mode::PosHold);
     core.tick(last + 300000, flying(), fx);
     assert(core.flags() & SFA_TF_LINK_HOVER);
     assert((fx.lines == std::vector<std::string>{"command", "stop"}));
@@ -752,7 +752,7 @@ void test_stick_mode_ends_when_the_vehicle_stops_flying()
     LinkCore core(cfg()); Fake fx;
     uint32_t t = stream_sticks(core, fx, 1000000, 6, 0.6f, 0, 0, 0);
     core.tick(t, ground(), fx);                                          // e.g. the stock impact disarm
-    assert(!(core.flags() & SFA_TF_STICK_ACTIVE) && near(fx.sticks_out.back().thr, 0) && fx.modes.back() == true);
+    assert(!(core.flags() & SFA_TF_STICK_ACTIVE) && near(fx.sticks_out.back().thr, 0) && fx.modes.back() == LinkCore::Mode::PosHold);
     assert(fx.lines.empty());
 }
 
@@ -761,6 +761,58 @@ void test_stick_updates_cmd_seq()
     LinkCore core(cfg()); Fake fx;
     feed(core, fx, stick(77, 0.6f, 0, 0, 0), 1000000, flying());
     assert(core.last_cmd_seq() == 77 && core.cmd_age_ms(1030000) == 30);
+}
+
+// ---------------------------------------------------------------- guidance (tilt, and a climb rate the vehicle holds)
+
+std::vector<uint8_t> guide(uint16_t seq, float climb, float roll, float pitch, float yaw)
+{
+    SfaGuide f{};
+    sfa_header(&f.h, SFA_T_GUIDE);
+    f.seq = seq; f.climb = climb; f.roll = roll; f.pitch = pitch; f.yaw = yaw;
+    sfa_seal(&f, sizeof f);
+    auto* p = reinterpret_cast<uint8_t*>(&f);
+    return {p, p + sizeof f};
+}
+
+uint32_t stream_guide(LinkCore& core, Fake& fx, uint32_t t_us, int n, float climb)
+{
+    for (int i = 0; i < n; i++, t_us += 20000) {
+        feed(core, fx, guide(static_cast<uint16_t>(500 + i), climb, 0.3f, 0, 0), t_us, flying());
+        core.tick(t_us + 1000, flying(), fx);
+    }
+    return t_us;
+}
+
+void test_guide_flies_in_altitude_hold_with_a_climb_rate()
+{
+    LinkCore core(cfg()); Fake fx;
+    uint32_t t = stream_guide(core, fx, 1000000, 6, 0.25f);
+    assert((core.flags() & SFA_TF_STICK_ACTIVE) && fx.modes.back() == LinkCore::Mode::AltHold);
+    assert(near(fx.sticks_out.back().climb, 0.55f));                    // deadzone 0.1, then half of the rest
+    assert(fx.sticks_out.back().roll > 0.2f && core.last_cmd_seq() == 505);
+    feed(core, fx, guide(1, -3.0f, 0, 0, 0), t, flying());
+    assert(near(fx.sticks_out.back().climb, -1.0f));
+    feed(core, fx, guide(2, 0.0f, 0, 0, 0), t + 20000, flying());       // zero climb is not "hold this height over the floor"
+    assert(fx.sticks_out.back().climb > 0.1f && fx.sticks_out.back().climb < 0.102f);
+    feed(core, fx, guide(3, NAN, 0, 0, 0), t + 40000, flying());
+    assert(fx.sticks_out.back().climb < 0.102f && (core.flags() & SFA_TF_STICK_ACTIVE));
+}
+
+void test_guide_ends_like_stick_mode()
+{
+    LinkCore core(cfg()); Fake fx;
+    uint32_t t = stream_guide(core, fx, 1000000, 6, 0.25f);
+    core.tick(t + 80000, flying(), fx);
+    assert(!(core.flags() & SFA_TF_STICK_ACTIVE) && fx.modes.back() == LinkCore::Mode::PosHold);
+    assert(near(fx.sticks_out.back().climb, 0) && near(fx.sticks_out.back().roll, 0));
+}
+
+void test_never_zero_thrust_should_the_vehicle_be_in_stabilize_during_guide()
+{
+    LinkCore core(cfg()); Fake fx;
+    stream_guide(core, fx, 1000000, 6, -0.5f);
+    assert(fx.sticks_out.back().thr > 0.6f);
 }
 
 int main()
@@ -817,6 +869,9 @@ int main()
     test_link_silence_in_stick_mode_holds_then_lands();
     test_stick_mode_ends_when_the_vehicle_stops_flying();
     test_stick_updates_cmd_seq();
+    test_guide_flies_in_altitude_hold_with_a_climb_rate();
+    test_guide_ends_like_stick_mode();
+    test_never_zero_thrust_should_the_vehicle_be_in_stabilize_during_guide();
     std::printf("link_core tests OK\n");
     return 0;
 }

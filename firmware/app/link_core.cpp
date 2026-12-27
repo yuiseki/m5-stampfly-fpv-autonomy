@@ -61,7 +61,15 @@ void LinkCore::on_frame(const uint8_t src_mac[6], const uint8_t* p, size_t n, ui
         std::memcpy(&f, p, sizeof f);
         last_cmd_seq_ = f.seq;
         last_cmd_us_ = now_us;
-        handle_stick(f, now_us, v, fx);
+        handle_stick(f.throttle, false, f.roll, f.pitch, f.yaw, now_us, v, fx);
+        break;
+    }
+    case SFA_T_GUIDE: {
+        SfaGuide f;
+        std::memcpy(&f, p, sizeof f);
+        last_cmd_seq_ = f.seq;
+        last_cmd_us_ = now_us;
+        handle_stick(f.climb, true, f.roll, f.pitch, f.yaw, now_us, v, fx);
         break;
     }
     case SFA_T_ACTION: {
@@ -115,10 +123,18 @@ void LinkCore::handle_vel(const SfaVel& f, uint32_t now_us, const View& v, Effec
     last_vel_us_ = now_us;
 }
 
-void LinkCore::handle_stick(const SfaStick& f, uint32_t now_us, const View& v, Effects& fx)
+float LinkCore::climb_axis(float climb_mps) const
+{
+    const float part = clampf(std::fabs(climb_mps) / cfg_.climb_rate_max, 0.001f, 1.0f); // just outside the deadzone at least
+    const float axis = cfg_.climb_deadzone + (1.0f - cfg_.climb_deadzone) * part;
+    return climb_mps < 0.0f ? -axis : axis;
+}
+
+void LinkCore::handle_stick(float vertical, bool guide, float roll, float pitch, float yaw, uint32_t now_us, const View& v,
+                            Effects& fx)
 {
     if (v.state != kStateFlying || stick_inhibit_) return;
-    if (!std::isfinite(f.throttle) || !std::isfinite(f.roll) || !std::isfinite(f.pitch) || !std::isfinite(f.yaw)) return;
+    if (!std::isfinite(vertical) || !std::isfinite(roll) || !std::isfinite(pitch) || !std::isfinite(yaw)) return;
     if (!stick_used_) {
         stick_used_ = true;
         stick_first_us_ = now_us;
@@ -134,12 +150,11 @@ void LinkCore::handle_stick(const SfaStick& f, uint32_t now_us, const View& v, E
         if (stick_active_) leave_stick(now_us, fx, true);
         return;
     }
-    stick_thr_ = clampf(f.throttle, 0.0f, 1.0f);
+    stick_thr_ = guide ? cfg_.guide_throttle : clampf(vertical, 0.0f, 1.0f);
     thr_held_ = false;
-    fx.sticks(stick_thr_, deadband(clampf(f.roll, -1.0f, 1.0f), cfg_.stick_deadband),
-              deadband(clampf(f.pitch, -1.0f, 1.0f), cfg_.stick_deadband),
-              deadband(clampf(f.yaw, -1.0f, 1.0f), cfg_.stick_deadband));
-    fx.pilot_mode(false);
+    fx.sticks(stick_thr_, guide ? climb_axis(vertical) : 0.0f, deadband(clampf(roll, -1.0f, 1.0f), cfg_.stick_deadband),
+              deadband(clampf(pitch, -1.0f, 1.0f), cfg_.stick_deadband), deadband(clampf(yaw, -1.0f, 1.0f), cfg_.stick_deadband));
+    fx.pilot_mode(guide ? Mode::AltHold : Mode::Stabilize);
     stick_active_ = true;
     last_stick_us_ = now_us;
     vel_active_ = false;
@@ -151,8 +166,8 @@ void LinkCore::leave_stick(uint32_t now_us, Effects& fx, bool then_stop, bool ke
     stick_active_ = false;
     thr_held_ = keep_throttle; // see link_core.hpp: a zero throttle would still act until the switch is applied
     thr_until_us_ = now_us + cfg_.stick_stop_delay_ms * 1000u;
-    fx.sticks(thr_held_ ? stick_thr_ : 0.0f, 0.0f, 0.0f, 0.0f);
-    fx.pilot_mode(true);
+    fx.sticks(thr_held_ ? stick_thr_ : 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
+    fx.pilot_mode(Mode::PosHold);
     if (then_stop) { // hold position and heading here, once the stock StateTask has applied the switch
         stop_pending_ = true;
         stop_delayed_ = true;
@@ -265,8 +280,8 @@ void LinkCore::tick(uint32_t now_us, const View& v, Effects& fx)
     if (stick_active_ && elapsed_ms(now_us, last_stick_us_) >= cfg_.stick_timeout_ms) leave_stick(now_us, fx, true);
     if (stick_used_ && !stick_active_) { // keep command_setpoint fresh (see link_core.hpp)
         if (thr_held_ && (v.state != kStateFlying || static_cast<int32_t>(now_us - thr_until_us_) >= 0)) thr_held_ = false;
-        fx.sticks(thr_held_ ? stick_thr_ : 0.0f, 0.0f, 0.0f, 0.0f);
-        fx.pilot_mode(true);
+        fx.sticks(thr_held_ ? stick_thr_ : 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
+        fx.pilot_mode(Mode::PosHold);
     }
     if (!heard_) return;
     const uint32_t silent = elapsed_ms(now_us, last_rx_us_);

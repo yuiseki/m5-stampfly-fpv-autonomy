@@ -35,7 +35,7 @@ static inline void tx_put(tx_latest_t* q, const uint8_t* frame, uint8_t n)
     const uint8_t type = frame[3];
     if (q->latest.len) q->dropped++;
     q->latest.len = 0;
-    if (type == SFA_T_VEL || type == SFA_T_STICK || type == SFA_T_PING) {
+    if (type == SFA_T_VEL || type == SFA_T_STICK || type == SFA_T_GUIDE || type == SFA_T_PING) {
         memcpy(q->latest.data, frame, n);
         q->latest.len = n;
         return;

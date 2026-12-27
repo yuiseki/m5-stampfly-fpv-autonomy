@@ -31,6 +31,7 @@ enum {
     SFA_T_PING = 0x04,     /* clock sync: vehicle answers with PONG */
     SFA_T_BENCH = 0x05,    /* bench motor test (props off): disarmed on the ground only, stops on link silence */
     SFA_T_STICK = 0x06,    /* Angle-mode sticks (what a transmitter sends), stream at ~50 Hz while FLYING */
+    SFA_T_GUIDE = 0x07,    /* tilt and yaw as STICK, but a climb rate the vehicle holds by itself; ~50 Hz while FLYING */
     SFA_T_TELEM = 0x81,    /* telemetry, ~50 Hz */
     SFA_T_ACK = 0x82,      /* receipt of VEL/ACTION/TEXT (whether the app accepted it, not the flight outcome) */
     SFA_T_PONG = 0x84,
@@ -94,6 +95,19 @@ typedef struct __attribute__((packed)) {
     float roll, pitch, yaw; /* [-1, 1]: roll right, pitch nose up, yaw clockwise positive */
     uint16_t crc;
 } SfaStick;
+
+/* What an autonomous pilot commands: the tilt and the yaw rate as in STICK, and instead of the thrust a climb rate that the
+   vehicle's own 400 Hz loop holds (the stock ALT_HOLD), so that a late or wrong command cannot let it drop. */
+typedef struct __attribute__((packed)) {
+    SfaHeader h;
+    uint16_t seq;
+    float climb; /* [m/s], up positive, limited to SFA_GUIDE_CLIMB_MAX */
+    float roll;
+    float pitch;
+    float yaw;
+    uint16_t crc;
+} SfaGuide;
+#define SFA_GUIDE_CLIMB_MAX 0.5f /* [m/s] the stock altitude.climb_rate and altitude.descent_rate */
 
 typedef struct __attribute__((packed)) {
     SfaHeader h;
@@ -230,6 +244,7 @@ static inline size_t sfa_fixed_len(uint8_t type)
     case SFA_T_PING: return sizeof(SfaPing);
     case SFA_T_BENCH: return sizeof(SfaBench);
     case SFA_T_STICK: return sizeof(SfaStick);
+    case SFA_T_GUIDE: return sizeof(SfaGuide);
     case SFA_T_TELEM: return sizeof(SfaTelem);
     case SFA_T_ACK: return sizeof(SfaAck);
     case SFA_T_PONG: return sizeof(SfaPong);

@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 
 MAGIC = b"SA"
 VERSION = 1
-T_VEL, T_ACTION, T_TEXT, T_PING, T_BENCH, T_STICK = 0x01, 0x02, 0x03, 0x04, 0x05, 0x06
+T_VEL, T_ACTION, T_TEXT, T_PING, T_BENCH, T_STICK, T_GUIDE = 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07
 T_TELEM, T_ACK, T_PONG, T_BRIDGE = 0x81, 0x82, 0x84, 0x41
 ACT_TAKEOFF, ACT_LAND, ACT_HOVER, ACT_EMERGENCY = 1, 2, 3, 4
 BENCH_ALL = 0xFF  # bench motor: 1..4 = M1..M4, 0 = stop
@@ -40,6 +40,14 @@ def _hdr(t: int) -> bytes:
 def vel(seq, vx, vy, vz, yaw_rate) -> bytes:
     """Body frame: forward, right, up [m/s]; yaw rate clockwise [rad/s]."""
     return _seal(_hdr(T_VEL) + struct.pack("<H4f", seq & 0xFFFF, vx, vy, vz, yaw_rate))
+
+
+GUIDE_CLIMB_MAX = 0.5       # [m/s]
+
+
+def guide(seq, climb, roll, pitch, yaw) -> bytes:
+    """Tilt and yaw as in stick(), and a climb rate [m/s] (up positive) that the vehicle holds by itself."""
+    return _seal(_hdr(T_GUIDE) + struct.pack("<H4f", seq & 0xFFFF, climb, roll, pitch, yaw))
 
 
 def stick(seq, throttle, roll, pitch, yaw) -> bytes:
@@ -130,6 +138,9 @@ def parse(f: bytes):
         if t == T_STICK and len(body) == 20:
             seq, *v = struct.unpack("<H4fH", body)[:5]
             return Frame("stick", seq, f, dict(throttle=v[0], roll=v[1], pitch=v[2], yaw=v[3]))
+        if t == T_GUIDE and len(body) == 20:
+            seq, *v = struct.unpack("<H4fH", body)[:5]
+            return Frame("guide", seq, f, dict(climb=v[0], roll=v[1], pitch=v[2], yaw=v[3]))
         if t == T_ACTION and len(body) == 5:
             seq, act, _ = struct.unpack("<HBH", body)
             return Frame("action", seq, f, dict(action=act))

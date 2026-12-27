@@ -18,6 +18,10 @@
 //     stick_max_speed; STICK is then refused until a HOVER action. The floor counts only after stick_low_ms without
 //     a break: over a stool or a table the estimate follows the downward sensor to its top (hardware, 2026-12-26),
 //   - the vehicle stops FLYING.
+// GUIDE frames are the same with a climb rate in place of the throttle: the switch goes to ALT_HOLD, whose 400 Hz loop
+// holds the rate and learns the hover thrust, so that a late or a wrong command cannot let the vehicle drop. All of the
+// above holds for them too. The rate is never exactly zero, which would make ALT_HOLD hold the height above whatever is
+// under the vehicle (a table, a stool) instead.
 // On the way out roll, pitch and yaw go neutral at once but the throttle stays at its last value for
 // stick_stop_delay_ms: until the stock StateTask has applied the switch the vehicle is still in STABILIZE, where a
 // zero throttle is zero thrust (in SILS the vehicle sank 0.1..0.2 m at every handback before this, 2026-12-06).
@@ -43,6 +47,8 @@ namespace sfa {
 
 class LinkCore {
 public:
+    enum class Mode : uint8_t { PosHold, Stabilize, AltHold };
+
     struct Config {
         uint32_t hover_ms = 300;
         uint32_t land_ms = 2000;
@@ -57,6 +63,9 @@ public:
         uint32_t stick_prime_ms = 60;       // "position hold" switch shown this long before the first takeover
         uint32_t stick_stop_delay_ms = 100; // the stock `stop` follows the switch back to position hold by this
         float stick_deadband = 0.05f;       // as sf_command applies to roll, pitch and yaw
+        float climb_deadzone = 0.1f;        // the stock stick_deadzone_ of the ALT_HOLD throttle axis
+        float climb_rate_max = SFA_GUIDE_CLIMB_MAX; // [m/s] at the axis' ends (altitude.climb_rate, .descent_rate)
+        float guide_throttle = 0.7f;        // published with GUIDE; only acts if the vehicle were in STABILIZE after all
         float stick_floor_m = 0.2f;         // estimated height limits of stick mode
         uint32_t stick_low_ms = 1500;       // below stick_floor_m for this long: longer than a pass over a table
         float stick_ceiling_m = 1.6f;
@@ -74,8 +83,9 @@ public:
         virtual void send(const uint8_t* frame, size_t n) = 0;
         virtual void bench_motor(uint8_t motor_id, float duty, uint32_t duration_ms) = 0; // id 0..3 or 0xFF
         virtual void bench_stop() = 0;
-        virtual void sticks(float throttle, float roll, float pitch, float yaw) = 0; // after the deadband
-        virtual void pilot_mode(bool pos_hold) = 0; // the mode switch: position hold, or STABILIZE
+        // after the deadband; climb: the symmetric throttle axis of ALT_HOLD in [-1, 1], 0 = hold
+        virtual void sticks(float throttle, float climb, float roll, float pitch, float yaw) = 0;
+        virtual void pilot_mode(Mode m) = 0; // the mode switch
         virtual ~Effects() = default;
     };
 
@@ -101,7 +111,8 @@ private:
     uint8_t handle_action(uint8_t action, const View& v, Effects& fx);
     uint8_t handle_text(const SfaTextHead& t, Effects& fx);
     uint8_t handle_bench(const SfaBench& f, uint32_t now_us, const View& v, Effects& fx);
-    void handle_stick(const SfaStick& f, uint32_t now_us, const View& v, Effects& fx);
+    void handle_stick(float vertical, bool guide, float roll, float pitch, float yaw, uint32_t now_us, const View& v, Effects& fx);
+    float climb_axis(float climb_mps) const;
     void leave_stick(uint32_t now_us, Effects& fx, bool then_stop, bool keep_throttle = true);
     void send_ack(uint8_t ref_type, uint16_t ref_seq, uint8_t result, Effects& fx);
     void send_pong(const SfaPing& f, uint32_t now_us, Effects& fx);

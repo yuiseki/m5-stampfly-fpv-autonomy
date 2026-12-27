@@ -62,6 +62,14 @@ def test_one_frame_at_a_time_and_only_the_newest_sticks(q):
     assert q.next() is None
 
 
+def test_guidance_is_a_setpoint_too(q):
+    q.put(stick(1))
+    q.put(proto.guide(2, 0.1, 0.0, 0.0, 0.0))
+    assert q.next() == proto.guide(2, 0.1, 0.0, 0.0, 0.0)
+    q.done()
+    assert q.next() is None
+
+
 def test_an_action_goes_first_and_no_older_stick_follows_it(q):
     q.put(stick(1))
     q.next()

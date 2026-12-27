@@ -36,6 +36,7 @@ class Link:
         self._pongs = {}
         self._cv = threading.Condition()
         self._vel = None  # current setpoint (vx, vy, vz, yaw_rate) or None
+        self._guide = None  # or (climb, roll, pitch, yaw)
         self._sticks = None  # or sticks (throttle, roll, pitch, yaw); at most one of the two is streamed
         self._stop = threading.Event()
         self._muted = False  # test hook: send nothing at all (simulates the host going away)
@@ -115,9 +116,11 @@ class Link:
         last_any = 0.0
         while not self._stop.is_set():
             now = time.monotonic()
-            vel, sticks = self._vel, self._sticks
-            if sticks is not None or vel is not None:
-                if sticks is not None:
+            vel, sticks, guide = self._vel, self._sticks, self._guide
+            if guide is not None or sticks is not None or vel is not None:
+                if guide is not None:
+                    self._write(proto.guide(self._next_seq(), *guide))
+                elif sticks is not None:
                     self._write(proto.stick(self._next_seq(), *sticks))
                 else:
                     self._write(proto.vel(self._next_seq(), *vel))
@@ -156,16 +159,16 @@ class Link:
         return self._action(proto.ACT_TAKEOFF, timeout)
 
     def land(self, timeout=1.0):
-        self._vel = self._sticks = None
+        self._vel = self._sticks = self._guide = None
         return self._action(proto.ACT_LAND, timeout, again=0.1)
 
     def hover(self, timeout=1.0):
-        self._vel = self._sticks = None
+        self._vel = self._sticks = self._guide = None
         return self._action(proto.ACT_HOVER, timeout, again=0.1)
 
     def emergency(self, timeout=1.0):
         """Motors off at once (the craft falls). The only command that stops the motors in the air."""
-        self._vel = self._sticks = None
+        self._vel = self._sticks = self._guide = None
         return self._action(proto.ACT_EMERGENCY, timeout)
 
     def bench(self, motor, duty_pct, seconds, timeout=1.0):
@@ -184,7 +187,7 @@ class Link:
         """Body frame forward/right/up [m/s], yaw clockwise [rad/s]. Streamed until changed or stop_stream()."""
         if not proto.finite(vx, vy, vz, yaw_rate):
             raise ValueError("velocity must be finite")
-        self._sticks = None
+        self._sticks = self._guide = None
         self._vel = (float(vx), float(vy), float(vz), float(yaw_rate))
 
     def set_sticks(self, throttle, roll, pitch, yaw):
@@ -195,12 +198,20 @@ class Link:
         horizontal speed exceeds 2 m/s; after those two it refuses sticks until hover()."""
         if not proto.finite(throttle, roll, pitch, yaw):
             raise ValueError("sticks must be finite")
-        self._vel = None
+        self._vel = self._guide = None
         self._sticks = (float(throttle), float(roll), float(pitch), float(yaw))
+
+    def set_guide(self, climb, roll, pitch, yaw):
+        """Tilt and yaw sticks as in set_sticks(), with a climb rate [m/s] (up positive, at most 0.5 either way) that the
+        vehicle's own loop holds, instead of the thrust. The same limits and the same ends as stick mode."""
+        if not proto.finite(climb, roll, pitch, yaw):
+            raise ValueError("guidance must be finite")
+        self._vel = self._sticks = None
+        self._guide = (float(climb), float(roll), float(pitch), float(yaw))
 
     def stop_stream(self):
         """Stop streaming velocity or sticks (heartbeat continues); the vehicle comes to a hold by itself."""
-        self._vel = self._sticks = None
+        self._vel = self._sticks = self._guide = None
 
     def ping(self, timeout=0.5):
         """One round trip: returns (rtt_us, offset_us) with offset = device clock - host clock at the midpoint."""
@@ -220,7 +231,7 @@ class Link:
 
     # ------------------------------------------------------------------ lifecycle
     def close(self):
-        self._vel = self._sticks = None
+        self._vel = self._sticks = self._guide = None
         self._stop.set()
         for t in self._threads:
             t.join(1.0)
