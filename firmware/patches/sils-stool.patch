@@ -1,4 +1,4 @@
-Simulator only: SILS_STOOL="from to height ..." raises the floor between pairs of distances from the take-off point, for the ToF and the flow.
+Simulator only: SILS_STOOL="from to height ..." raises the floor between pairs of distances from the take-off point, for the ToF and the flow. SILS_STRAY="from to range ..." makes the ToF read a value of its own there.
 --- a/simulator/sils/devices/virtual_board.cpp
 +++ b/simulator/sils/devices/virtual_board.cpp
 @@ -34,6 +34,7 @@
@@ -28,7 +28,7 @@ Simulator only: SILS_STOOL="from to height ..." raises the floor between pairs o
  
  namespace sils {
  
-@@ -901,12 +902,35 @@
+@@ -901,15 +902,54 @@
  // tof — 下向き距離。ESKF: height = distance·cosR·cosP、観測 −height。よって
  // distance = −pos_z/(cosR·cosP)。水平ホバー(高度0.5)で 0.5 m。
  // -----------------------------------------------------------------------------
@@ -54,6 +54,22 @@ Simulator only: SILS_STOOL="from to height ..." raises the floor between pairs o
 +    return top;
 +}
 +
++// SILS_STRAY="from to range ...": between these distances from where it took off the ToF reads this, whatever is below.
++static float sils_stray(float x, float y, float otherwise)
++{
++    static float s[12] = {};
++    static const int n = [] {
++        const char* e = std::getenv("SILS_STRAY");
++        int k = 0, used = 0;
++        while (e && k < 12 && std::sscanf(e, "%f%n", &s[k], &used) == 1) { e += used; k++; }
++        return k / 3;
++    }();
++    const float r = std::hypot(x, y);
++    for (int i = 0; i < n; i++)
++        if (r > s[3 * i] && r < s[3 * i + 1]) return s[3 * i + 2];
++    return otherwise;
++}
++
  sf::TofData Plant::tof() const
  {
      Truth t = truth();
@@ -64,4 +80,8 @@ Simulator only: SILS_STOOL="from to height ..." raises the floor between pairs o
 +    float dist = (std::fabs(denom) > 1e-3f) ? (above / denom) : above;
  
      sf::TofData out{};
-     out.distance = dist;
+-    out.distance = dist;
++    out.distance = dist = sils_stray(t.pos_ned.x, t.pos_ned.y, dist);
+     // Validity reflects whether a real target is in range (from the TRUE distance), NOT
+     // the noisy reading — a real VL53 sees the surface and reports VALID even with noise.
+     // 妥当性は真の距離（実標的が範囲内か）で決める。ノイズで揺れた値ではない。

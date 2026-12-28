@@ -241,3 +241,22 @@ def test_turning_to_the_other_side_behind_the_gate_costs(env):
     assert at(0.2, 0.0, 90) == 0.0 and at(0.5, 0.3, 170) == 0.0            # to the side it goes round, and about
     assert at(-0.2, 0.0, -10) == 0.0                                       # a little, to aim at the gate
     assert at(0.0, 0.7, -90) == 0.0 and at(-0.8, 0.4, -60) == 0.0          # from beside it and from in front the gate lies there
+
+
+class Still:
+    """A tracker whose estimate stands still just behind the gate, and a pilot who brakes."""
+    def __init__(self, u):
+        self.n, self.filter, self.u = 0, SimpleNamespace(used=0, go_on=False), u
+
+    def state(self, now):
+        return State(np.array([self.u, 0.0, 0.0]), np.array([0.5, 0.0, 0.0]), 0.0, np.zeros(12), 0.1)
+
+
+def test_the_ban_on_braking_in_the_opening_ends_although_the_estimate_stands_still():
+    pilot = SimpleNamespace(reset=lambda h: None, act=lambda *a: np.array([0.5, 0.0, 1.0, 0.0]), act_hist=np.zeros((4, 4)))
+    phase = GatePhase(pilot, Still(-0.1), 0.5, 18.0, 0.2125, laps=3, send=False)
+    telem = SimpleNamespace(att=(0.0, 0.0, 0.0), gyro=(0.0, 0.0, 0.0))
+    phase.step(0.0, telem)
+    phase.tracker.u = 0.18
+    brake = [phase.step(0.02 * i, telem)[1][2] for i in range(1, 100)]
+    assert brake[0] == 0.0 and brake[40] == 0.0 and brake[60] == 1.0 and brake[-1] == 1.0

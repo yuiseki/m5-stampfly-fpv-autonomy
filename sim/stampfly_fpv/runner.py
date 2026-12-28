@@ -167,6 +167,7 @@ class GatePhase:
         self.max_blind_pass = max_blind_pass
         # from this far in front of the gate on the policy cannot brake, unless it is faster than no_brake_below [m/s]
         self.no_brake, self.no_brake_below = no_brake, no_brake_below
+        self.t_opening = None                 # since when it has been there in this pass
         self.back_lift = back_lift            # [m] a loop's way back is this much higher (over a bed beside the gate)
         pilot.reset(hover_thr)
         self.t0 = None
@@ -217,7 +218,12 @@ class GatePhase:
         sticks = self.pilot.act(s.p, s.v, R, telem.gyro)
         # in a loop only in the opening itself: behind it the way back begins with a brake, and without one it drifted off for good
         opening = self.laps == 1 or (s.p[0] < 0.25 and coming)
-        if self.no_brake is not None and opening and s.p[0] > -self.no_brake and sticks[2] > 0.0 and s.v[0] < self.no_brake_below:
+        there = self.no_brake is not None and opening and s.p[0] > -self.no_brake
+        self.t_opening = None if not there else now if self.t_opening is None else self.t_opening
+        # on a lap for as long as the opening takes at 0.6 m/s and no longer: with an estimate that stood still in it, the vehicle was
+        # kept from braking for a second and flew on into what hung behind the gate (2026-12-28)
+        in_time = self.laps == 1 or (there and now - self.t_opening < (self.no_brake + 0.25) / 0.6)
+        if there and in_time and sticks[2] > 0.0 and s.v[0] < self.no_brake_below:
             sticks[2] = 0.0                      # no nose up in the opening: it stopped 18 cm behind the gate and drifted back
             self.pilot.act_hist[0][2] = 0.0      # what was sent, not what the policy asked for
         return "sticks", tuple(float(x) for x in sticks), info

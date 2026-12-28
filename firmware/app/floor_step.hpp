@@ -38,6 +38,7 @@ public:
     static constexpr float kBias = 1.0f;        // [m/s^2] the accelerometers read no more than this too little
     static constexpr float kAlike = 0.6f;       // [m/s] so many differences in a row as like as this are no edge
     static constexpr int kAlikeN = 10;
+    static constexpr float kTooNear = 0.10f;    // [m]
     static constexpr float kSame = 0.15f;       // [m] so near to that one: it is that one
 
     // dv: the change of the climb rate by the accelerometers [m/s] in dt [s]
@@ -63,6 +64,7 @@ public:
         const float dt = std::fmin((now_us - last_us_) * 1e-6f, 0.1f);
         last_us_ = now_us;
         last_ = range;
+        if (range >= kTooNear) before_ = range;
         const float since = std::fmax((now_us - sure_us_) * 1e-6f, 1e-3f);
         const float jump = range - sure_ - moved_;          // since the last sample it was sure of
         if (!flying_) {
@@ -123,8 +125,10 @@ public:
     float climb() const { return v_; }
     float floor() const { return floor_; } // [m] above the one it started from
     bool coasting() const { return flying_ && steady_ < kSteady; }
-    // What the optical flow sees is this far away: while an edge is being crossed only the range itself tells.
-    float below(float height) const { return coasting() ? last_ : height - floor_; }
+    // What the optical flow sees is this far away: while an edge is being crossed only the range itself tells. A range of a few
+    // centimetres is a stray reading or too near for the flow anyway: then what was below before it. Taken as it was, it made the
+    // flow of a flight at 1 m/s one of nothing (2026-12-28).
+    float below(float height) const { return last_ < kTooNear && flying_ ? before_ : coasting() ? last_ : height - floor_; }
 
 private:
     void sure(float range, uint32_t now_us)
@@ -144,7 +148,7 @@ private:
 
     float h_ = 0.0f, v_ = 0.0f, b_ = 0.0f;  // own height, climb rate, and what the accelerometers read too little [m/s^2]
     float moved_ = 0.0f;                    // own movement since the last sample it was sure of
-    float floor_ = 0.0f, last_ = 0.0f, sure_ = 0.0f, agreed_ = 0.0f, rate_ = 0.0f;
+    float floor_ = 0.0f, last_ = 0.0f, before_ = 0.0f, sure_ = 0.0f, agreed_ = 0.0f, rate_ = 0.0f;
     int steady_ = kStanding, alike_ = 0, doubts_ = 0, parts_ = 0;
     bool have_ = false, flying_ = false;
     uint32_t last_us_ = 0, sure_us_ = 0, parted_us_ = 0;

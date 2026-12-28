@@ -95,3 +95,21 @@ Applied by scripts/build.sh vehicle and sim/sils_app/build.sh to a copy of the u
      StateEstimate cached_state_ = {};
      // Last flow timestamp [us], kept as uint32 (NOT float): a float loses µs
      // resolution after ~17 min of uptime (24-bit mantissa), corrupting the flow
+--- a/firmware/vehicle/tasks/imu_task.cpp
++++ b/firmware/vehicle/tasks/imu_task.cpp
+@@ -578,7 +578,14 @@
+         // 同じサンプルを離着陸マネージャに注入し、sensor_tof キューを推定器と奪い合わない
+         // ようにする（単一 consumer）。鉛直速度（NED down）も注入し、着陸検出器を入力の純粋な
+         // 関数に保つ（マネージャ内でトピックを読まない）。
+-        g_takeoff_landing.update(tof, armed, g_estimator->getState().velocity[2],
++        // A reading of a few centimetres while the estimate is well above the floor and nobody lands is no floor: two of them
++        // (dark, shiny plastic under the vehicle) pinned position and velocity to zero in flight for half a second, and the
++        // vehicle flew on blind (m5-stampfly-fpv-autonomy, 2026-12-28). The manager sees such a sample as invalid.
++        sf::TofData seen = tof;
++        if (armed && !in_landing_descent && tof.distance < 0.10f && -g_estimator->getState().position[2] > 0.25f) {
++            seen.valid = false;
++        }
++        g_takeoff_landing.update(seen, armed, g_estimator->getState().velocity[2],
+                                  in_landing_descent);
+         feedToFHealth(tof);
+         feedBarometricHeightToF(tof);

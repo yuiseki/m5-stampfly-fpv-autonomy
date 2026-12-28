@@ -13,7 +13,7 @@ WRAP = """#include "%s"
 static sfa::FloorStep f;
 extern "C" { void reset() { f.reset(); } void predict(float dv, float dt) { f.predict(dv, dt); }
 float update(float r, float h, float v, unsigned t) { return f.update(r, h, v, t); }
-float floor_now() { return f.floor(); } float height() { return f.height(); } float climb() { return f.climb(); } int coasting() { return f.coasting(); } }
+float floor_now() { return f.floor(); } float height() { return f.height(); } float climb() { return f.climb(); } int coasting() { return f.coasting(); } float below(float h) { return f.below(h); } }
 """
 F = ctypes.c_float
 
@@ -147,3 +147,22 @@ def test_a_few_stray_readings_at_any_time_do_nothing(lib, follow, n, wrong):
         floor = lap(False)
         o = follow(lambda t: 0.86, lambda t: 0.86 - wrong if at < t < at + n / 30 else floor(t), 6.0)[600:]
         assert np.abs(o[:, 2]).max() < 0.8 and np.abs(o[:, 1]).max() < 0.35, (at, o[:, 2].min(), o[:, 2].max(), np.abs(o[:, 1]).max())
+
+
+def test_the_optical_flow_does_not_believe_that_the_ground_came_within_centimetres(lib):
+    """Readings of 3 to 6 cm in flight (2026-12-28): the flow taken over 6 cm instead of 0.8 m is a vehicle that has stopped."""
+    lib.reset()
+    lib.below.restype, lib.below.argtypes = F, [F]
+    t = 0
+    for i in range(60):                                           # 0.8 m over the floor, then over a stool
+        t += 33000
+        for _ in range(13):
+            lib.predict(0.0, 0.0025)
+        lib.update(0.80 if i < 40 else 0.30, 0.80, 0.0, t)
+    assert lib.below(0.80) == pytest.approx(0.30, abs=0.03)        # the stool is what the flow sees
+    for r in (0.045, 0.031, 0.056, 0.060, 0.051):
+        t += 33000
+        for _ in range(13):
+            lib.predict(0.0, 0.0025)
+        lib.update(r, 0.80, 0.0, t)
+        assert lib.below(0.80) == pytest.approx(0.30, abs=0.03), r

@@ -67,6 +67,8 @@ def main():
     ap.add_argument("--box", type=float, nargs=5, action="append", default=[], metavar=("FRONT", "BACK", "LEFT", "RIGHT", "HEIGHT"),
                     help="[m] something flat lies here, in the gate's frame (a treadmill under the gate): -0.6 0.6 -0.4 0.3 0.13. "
                          "May be given again: its motor hood is -0.62 -0.2 -0.4 0.3 0.28")
+    ap.add_argument("--stray", type=float, nargs=3, metavar=("FRONT", "BACK", "RANGE"),
+                    help="[m] between these distances behind the gate (in front: negative) the downward sensor reads RANGE, whatever is below: 0.2 0.45 0.045")
     ap.add_argument("--steady-height", type=float, metavar="SD", help="[m] the vehicle tells a floor that changes its height from a movement of "
                     "its own (firmware/app/floor_step.hpp), with this error of its height over the new floor. Default: the firmware before")
     ap.add_argument("--flow-drift", type=float, default=0.0, help="[m/s] std of a slow error (3 s) of the vehicle's horizontal velocity. 0.10 gives 0.5 m (std) "
@@ -146,6 +148,7 @@ def main():
                     under = sheet
                     over_bed.append(-p[2] - sheet)
             h = -p[2] - under
+            stray = a.stray and a.stray[0] < r[0] < a.stray[1] and abs(r[1]) < 0.3
             was = seen_h[0]
             seen_h[0] = h if was is None else was + 0.1 * (h - was)       # its estimator follows in 0.2 s
             if lump and was is not None and abs(h - was) > 0.05:           # and takes the step for a climb or a descent of its own
@@ -155,7 +158,7 @@ def main():
                     level[:] = under, 0.0 if under < 0.1 else step_rng.normal(0, a.steady_height)
                 wrong[0] += 0.1 * (level[1] - wrong[0])
                 seen_h[0], vt[2] = -p[2] + wrong[0], v[2] - 0.1 * (level[1] - wrong[0]) / 0.02 + rng.normal(0, 0.03)
-            m = SimpleNamespace(state_name="FLYING", stick_inhibit=False, vel=vt, pos=[(c_ * p[0] + s_ * p[1]) * scale, (-s_ * p[0] + c_ * p[1]) * scale, -seen_h[0]], tof_bottom_mm=1000 * h / (np.cos(e[0]) * np.cos(e[1])),
+            m = SimpleNamespace(state_name="FLYING", stick_inhibit=False, vel=vt, pos=[(c_ * p[0] + s_ * p[1]) * scale, (-s_ * p[0] + c_ * p[1]) * scale, -seen_h[0]], tof_bottom_mm=1000 * a.stray[2] if stray else 1000 * h / (np.cos(e[0]) * np.cos(e[1])),
                                 att=[e[0] + float(dom.vp.att_bias[0]), e[1] + float(dom.vp.att_bias[1]), e[2] - yaw0],
                                 gyro=np.asarray(s.body.omega) + rng.normal(0, 0.02, 3))
             tr.telemetry(m)

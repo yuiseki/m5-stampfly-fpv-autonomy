@@ -40,7 +40,11 @@ class GateTracker:
         """A telemetry frame of the vehicle (sfa.proto), received at t (default: now). Before take-off the vehicle's own
         position and velocity stay at zero, also when it is carried: the height is then the ToF sensor's."""
         flying = telem.state_name not in ("IDLE_GROUND", "IDLE_HELD")
+        # flying, and exactly nothing: the firmware pins its estimate to the floor for a reading of a few centimetres
+        pinned = flying and not any(telem.vel) and not any(telem.pos)
         height = -telem.pos[2] if flying else telem.tof_bottom_mm / 1000.0
+        if pinned:
+            return
         with self._lock:
             self.filter.use_velocity = flying
             self.filter.telemetry(self.clock() if t is None else t, telem.att, telem.vel, height,
