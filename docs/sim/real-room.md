@@ -98,7 +98,7 @@ With two backgrounds in `course.background`, every episode uses one of them. Suc
 | Trained with the night only (`background_prob=0.8`) | 0.00 / 0.02 | 0.98 / 0.77 | |
 | Trained on with both for 80 iterations (`background_prob=0.8`) | 0.99 / 0.73 | 0.99 / 0.79 | 0.82 / 0.41 |
 
-The student that had only seen the night hardly ever passed by day. On the real image path (VGA, JPEG, scaled down), the student trained on both reached 1.00 / 0.66 by day and 1.00 / 0.72 by night in 32 episodes.
+The student that had only seen the night hardly ever passed by day. On the real image path (VGA 640×480, JPEG, scaled down), the student trained on both reached 1.00 / 0.66 by day and 1.00 / 0.72 by night in 32 episodes.
 
 ```sh
 ROOM="--override course.background=[local_backgrounds/room_night.npz,local_backgrounds/room_day.npz] --override randomize.background_prob=0.8"

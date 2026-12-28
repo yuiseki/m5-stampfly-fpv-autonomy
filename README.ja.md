@@ -33,14 +33,14 @@ flowchart TB
     end
     BRIDGE["中継機<br/>ESP32-S3"]
     SF["機体<br/>StampFly"]
-    CAM -- "Wi-Fi: 映像、41 fps" --> CORNERS
+    CAM -- "Wi-Fi: VGA (640×480)、41 fps" --> CORNERS
     POLICY -- "USB: 指令" --> BRIDGE
     BRIDGE -- "USB: 姿勢、光学フロー、高さ" --> STATE
     BRIDGE -- "ESP-NOW: 指令" --> SF
     SF -- "ESP-NOW: テレメトリ" --> BRIDGE
 ```
 
-映像は Wi-Fi で PC (Raspberry Pi でもよい) へ、指令は ESP-NOW で機体へ送ります。PC では、3 つの小さな段が画像を指令に変えます。
+VGA (640×480)、41 fps の映像は Wi-Fi で PC (Raspberry Pi でもよい) へ、指令は ESP-NOW で機体へ送ります。PC では、3 つの小さな段が画像を指令に変えます。
 
 1. **角を見つける。** 描いた画像だけで訓練した小さな U-Net が、ゲートの 8 つの角を見つけます (Raspberry Pi 5 で 1 枚 22〜25 ms)。
 2. **機体の位置を求める。** カルマンフィルタが、角と、機体の姿勢、光学フロー、高さを組み合わせます。ここは学習しません。
@@ -60,7 +60,7 @@ flowchart TB
 
 機体が無くても、シミュレーターでの訓練と試験はできます。
 
-カメラだけに興味がある方へ: XIAO は、単体でも小さなデジタル FPV カメラとして使えます ([firmware/xiao](firmware/xiao/README.ja.md))。
+カメラだけに興味がある方へ: XIAO は、単体でも、VGA (640×480)、約 41 fps、遅延 約 27 ms の小さなデジタル FPV カメラとして使えます ([firmware/xiao](firmware/xiao/README.ja.md))。
 
 ### ゲートの作り方
 

@@ -98,7 +98,7 @@ $LIM .venv/bin/python scripts/evaluate.py --teacher checkpoints/teacher_short/te
 | 夜の背景だけで学習 (`background_prob=0.8`) | 0.00 / 0.02 | 0.98 / 0.77 | |
 | 昼と夜の背景で続けて 80 反復 (`background_prob=0.8`) | 0.99 / 0.73 | 0.99 / 0.79 | 0.82 / 0.41 |
 
-夜の背景だけで学習した生徒は、昼の背景ではほとんど通れませんでした。昼と夜の背景で学習した生徒に、実機と同じ画像の通り道 (VGA、JPEG、縮小) で画像を渡すと、32 エピソードで昼 1.00 / 0.66、夜 1.00 / 0.72 でした。
+夜の背景だけで学習した生徒は、昼の背景ではほとんど通れませんでした。昼と夜の背景で学習した生徒に、実機と同じ画像の通り道 (VGA 640×480、JPEG、縮小) で画像を渡すと、32 エピソードで昼 1.00 / 0.66、夜 1.00 / 0.72 でした。
 
 ```sh
 ROOM="--override course.background=[local_backgrounds/room_night.npz,local_backgrounds/room_day.npz] --override randomize.background_prob=0.8"

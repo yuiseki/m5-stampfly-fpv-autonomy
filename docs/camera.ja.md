@@ -6,7 +6,7 @@
 
 ```mermaid
 flowchart LR
-    X["XIAO<br/>OV3660、VGA の JPEG"] -- "Wi-Fi 2.4 GHz、UDP 5104" --> R["PC<br/>host/tools/record.py"]
+    X["XIAO<br/>OV3660、VGA (640×480) の JPEG"] -- "Wi-Fi 2.4 GHz、UDP 5104" --> R["PC<br/>host/tools/record.py"]
     R -- "--forward" --> P["方策やビューアー"]
 ```
 
@@ -16,7 +16,7 @@ XIAO は読み出し中の JPEG を 8 KB ためては UDP で送ります (UDPS 
 
 | 項目 | 値 |
 |---|---|
-| 画像 | 640 × 480、JPEG (品質設定 8)、41 fps 前後 |
+| 解像度 | **VGA (640×480)**、JPEG (品質設定 8)、41 fps 前後 |
 | 遅延 (センサーの読み出し開始から PC で 1 枚がそろうまで) | 中央値 26.9〜27.7 ms、95 パーセンタイル 37〜39 ms |
 | 欠けたフレーム | 飛行中の録画 26 本で、1 本あたり 0〜2 枚 (1 本だけ 11 枚) |
 | 電源を入れてから最初のフレームまで | 5.0 秒 |
@@ -86,7 +86,7 @@ XIAO の USB を PC につないだまま StampFly ごと動かすと、カメ�
 
 ## レンズの校正
 
-`calib/xiao_intrinsics.json` (VGA): fx 367.6、fy 367.5、cx 311.3、cy 247.7、k1 −0.088、k2 0.055、水平の画角 82.1°。29 枚、再投影誤差 0.230 px。シミュレーションのカメラはこの値を使っています。
+`calib/xiao_intrinsics.json` (VGA 640×480): fx 367.6、fy 367.5、cx 311.3、cy 247.7、k1 −0.088、k2 0.055、水平の画角 82.1°。29 枚、再投影誤差 0.230 px。シミュレーションのカメラはこの値を使っています。
 
 自分の XIAO で求め直すには、`host/tools/checkerboard.py` の市松模様 (内側の角 9 × 6) を画面に出し、XIAO を手で動かして `record.py --passive` で録り、`host/tools/calibrate.py <録画> calib/xiao_intrinsics.json` で求めます。画素が正方形でない画面に出すときは `--aspect` で縦横比を与えます。
 

@@ -62,12 +62,12 @@ All of these are explicit parameters with unit tests.
 
 ## Images (`stampfly_fpv/render.py`)
 
-A ray caster in JAX draws a room with textures (floor with 0.5 m squares, walls in 4 colours with vertical bars, light panels on the ceiling) and a square gate. The camera uses the XIAO's calibration at VGA (fx 367.6, cx 311.3, cy 247.7) with its radial distortion (k1 −0.088, k2 0.055).
+A ray caster in JAX draws a room with textures (floor with 0.5 m squares, walls in 4 colours with vertical bars, light panels on the ceiling) and a square gate. The camera uses the XIAO's calibration at VGA (640×480) (fx 367.6, cx 311.3, cy 247.7) with its radial distortion (k1 −0.088, k2 0.055).
 
 There are two paths that degrade the image:
 
 - For training (a stand-in): drawn at the policy's 64×48, the mean of the images at the start of the exposure and at capture (blur), brightness, contrast, noise, 8 bits. Fast enough to run inside vmap.
-- For evaluation (the real path): three poses during the exposure drawn at VGA and averaged, brightness, contrast, noise, encoded as JPEG quality 75 with OpenCV and decoded, then scaled down by area. Quality 75 corresponds to the XIAO's q8 (the quantisation tables of real frames are 50 % of the standard table). A synthetic JPEG has 22 to 26 kB, a real one 21 kB (median).
+- For evaluation (the real path): three poses during the exposure drawn at VGA (640×480) and averaged, brightness, contrast, noise, encoded as JPEG quality 75 with OpenCV and decoded, then scaled down by area. Quality 75 corresponds to the XIAO's q8 (the quantisation tables of real frames are 50 % of the standard table). A synthetic JPEG has 22 to 26 kB, a real one 21 kB (median).
 
 At 64×48 the two differ by about 0.011 on average on a scale from 0 to 1 (`tests/test_render.py` requires less than 0.03).
 

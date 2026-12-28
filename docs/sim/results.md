@@ -4,7 +4,7 @@ English | [日本語](results.ja.md)
 
 These are results in the simulator for the policies that go straight from images to sticks. On the real vehicle this approach did not pass the gate ([flight log](flight-log.md)). For the approach that does, see [gate-state.md](gate-state.md).
 
-Fixed seeds, 256 episodes per condition unless noted (`scripts/evaluate.py`, `results/eval/eval.md`). The student's images come from the same stand-in path as in training (drawn at 64×48 with blur and noise). Results on the real image path (VGA and JPEG q75) are in separate tables.
+Fixed seeds, 256 episodes per condition unless noted (`scripts/evaluate.py`, `results/eval/eval.md`). The student's images come from the same stand-in path as in training (drawn at 64×48 with blur and noise). Results on the real image path (VGA 640×480 and JPEG q75) are in separate tables.
 
 | Policy | Condition | Success | Collision | Missed gate | Flip | Timeout | Distance from the centre [m] | Time of the pass [s] | Stick magnitude | Stick change |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -36,7 +36,7 @@ The student's success rate over the DAgger iterations, with the same seeds:
 
 With 256 episodes, the 95 % confidence interval of a success rate near 0.5 is about ±0.06.
 
-The student on the real image path (three images during the exposure drawn at VGA and averaged, blur, noise, JPEG q75, scaled to 64×48; `scripts/evaluate.py --true-pipeline`). It draws one episode at a time and is slow, so 16 episodes per condition:
+The student on the real image path (three images during the exposure drawn at VGA 640×480 and averaged, blur, noise, JPEG q75, scaled to 64×48; `scripts/evaluate.py --true-pipeline`). It draws one episode at a time and is slow, so 16 episodes per condition:
 
 | Condition | Success | Collision | Missed gate | Distance from the centre [m] | Success on the stand-in path (256 episodes) |
 |---|---|---|---|---|---|

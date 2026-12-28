@@ -33,14 +33,14 @@ flowchart TB
     end
     BRIDGE["Bridge<br/>ESP32-S3"]
     SF["Vehicle<br/>StampFly"]
-    CAM -- "Wi-Fi: video, 41 fps" --> CORNERS
+    CAM -- "Wi-Fi: VGA (640×480), 41 fps" --> CORNERS
     POLICY -- "USB: commands" --> BRIDGE
     BRIDGE -- "USB: attitude, flow, height" --> STATE
     BRIDGE -- "ESP-NOW: commands" --> SF
     SF -- "ESP-NOW: telemetry" --> BRIDGE
 ```
 
-The video goes to the computer over Wi-Fi, and commands go back over ESP-NOW. On the computer, three small steps turn an image into a command:
+The video, VGA (640×480) at 41 fps, goes to the computer over Wi-Fi, and commands go back over ESP-NOW. On the computer, three small steps turn an image into a command:
 
 1. **Find the corners.** A small U-Net, trained on rendered images only, finds the gate's 8 corners (22 to 25 ms per image on a Raspberry Pi 5).
 2. **Work out where the vehicle is.** A Kalman filter combines the corners with the vehicle's attitude, optical flow and height. Nothing is learned here.
@@ -60,7 +60,7 @@ When a flight fails, the three steps show which part was wrong. An earlier versi
 
 You can train and test in the simulator without owning a vehicle.
 
-Only interested in the camera? The XIAO works on its own as a small digital FPV camera: [firmware/xiao](firmware/xiao/README.md).
+Only interested in the camera? The XIAO works on its own as a small digital FPV camera, VGA (640×480) at about 41 fps with about 27 ms of latency: [firmware/xiao](firmware/xiao/README.md).
 
 ### Building the gate
 

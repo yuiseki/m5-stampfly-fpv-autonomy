@@ -2,7 +2,7 @@
 
 English | [日本語](README.ja.md)
 
-This firmware turns a Seeed Studio XIAO ESP32-S3 Sense into a small Wi-Fi camera with low latency: 640×480 at about 41 fps, with a complete frame on the computer about 27 ms after the sensor starts to read it out. No other camera hardware is needed.
+This firmware turns a Seeed Studio XIAO ESP32-S3 Sense into a small Wi-Fi camera with low latency: **VGA (640×480) at about 41 fps, with a complete frame on the computer about 27 ms after the sensor starts to read it out.** No other camera hardware is needed.
 
 We built it for a [47 g drone that flies through a gate by itself](../../README.md), but it works on its own. You need the board, an access point and a computer. You do not need a drone or the rest of this repository.
 
@@ -11,6 +11,34 @@ flowchart LR
     X["XIAO ESP32-S3 Sense<br/>this firmware"] -- "UDP 5104<br/>JPEG in pieces" --> C["Computer<br/>examples/view.py"]
     C -- "UDP 5000<br/>settings, 'rx' every second" --> X
 ```
+
+## Performance
+
+All of this was measured at VGA (640×480), on our board with an OV3660 sensor. The XIAO was on an ordinary home access point and the computer on a cable.
+
+| Item | Value |
+|---|---|
+| **Resolution** | **VGA (640×480)**, colour, JPEG (quality setting 8) |
+| Frame rate at VGA (640×480) | About 41 fps |
+| Latency at VGA (640×480), start of the sensor's readout to complete JPEG on the computer | 26.9 to 27.7 ms median, 37 to 39 ms at the 95th percentile |
+| Missing frames | 0 to 2 per recording in 26 recordings of flights (11 in one) |
+| Size of a VGA (640×480) frame | About 21 kB, so about 7 Mbit/s |
+| Power-on to first frame | 5.0 s |
+
+What we have not measured: other resolutions, the latency from light to screen, which adds exposure, decoding and your display, and the range. For us the access point was always in the same room.
+
+- **The access point decides a lot.** On a busy home network, 42 % of the frames were broken. On an access point used by nothing else, none were. A Raspberry Pi with a USB Wi-Fi adapter can be one ([how](../../docs/field.md#preparation)).
+- **It gets hot.** Our chip reached 91 °C streaming on USB power without airflow. Give it some air or a heat sink.
+- **There is no security.** Video and commands are neither encrypted nor authenticated. Use it only on a network you trust.
+- **Lost frames are lost.** Nothing is sent twice. For FPV the next frame is worth more than the last one.
+- **Other sensors.** We have only used the OV3660. The drivers for the OV2640 and OV5640 are compiled in, but we have not tried them. The `pll=` setting below is for the OV3660, so leave it out on others.
+
+## Why it is fast
+
+- **Send while reading out.** Usually the driver waits for the whole JPEG, which costs a full frame time. The mode `udps` sends the first pieces while the sensor is still reading the frame out. The camera driver needed a small hook for that ([changes to esp32-camera](components/esp32-camera/VENDORED.md)).
+- **A faster sensor clock.** `pll=30,1,2,0,0,10` overrides the OV3660's clock settings in the driver.
+- **No queues.** If the network is late, old frames are dropped, not saved up.
+- **No Wi-Fi power saving** while somebody is watching.
 
 ## Try it
 
@@ -52,33 +80,6 @@ If the picture is upside down, send `set vflip=0`. The firmware flips the image 
 echo -n "set vflip=0" | nc -u -w1 192.168.1.23 5000
 ```
 
-## What to expect
-
-Measured on our board with an OV3660 sensor, VGA, JPEG quality setting 8, the XIAO on an ordinary home access point and the computer on a cable:
-
-| Item | Value |
-|---|---|
-| Frame rate | About 41 fps |
-| Latency, start of the sensor's readout to complete JPEG on the computer | 26.9 to 27.7 ms median, 37 to 39 ms at the 95th percentile |
-| Missing frames | 0 to 2 per recording in 26 recordings of flights (11 in one) |
-| Size of a frame | About 21 kB, so about 7 Mbit/s |
-| Power-on to first frame | 5.0 s |
-
-What we have not measured: the latency from light to screen, which adds exposure, decoding and your display, and the range. For us the access point was always in the same room.
-
-- **The access point decides a lot.** On a busy home network, 42 % of the frames were broken. On an access point used by nothing else, none were. A Raspberry Pi with a USB Wi-Fi adapter can be one ([how](../../docs/field.md#preparation)).
-- **It gets hot.** Our chip reached 91 °C streaming on USB power without airflow. Give it some air or a heat sink.
-- **There is no security.** Video and commands are neither encrypted nor authenticated. Use it only on a network you trust.
-- **Lost frames are lost.** Nothing is sent twice. For FPV the next frame is worth more than the last one.
-- **Other sensors.** We have only used the OV3660. The drivers for the OV2640 and OV5640 are compiled in, but we have not tried them. The `pll=` setting below is for the OV3660, so leave it out on others.
-
-## Why it is fast
-
-- **Send while reading out.** Usually the driver waits for the whole JPEG, which costs a full frame time. The mode `udps` sends the first pieces while the sensor is still reading the frame out. The camera driver needed a small hook for that ([changes to esp32-camera](components/esp32-camera/VENDORED.md)).
-- **A faster sensor clock.** `pll=30,1,2,0,0,10` overrides the OV3660's clock settings in the driver.
-- **No queues.** If the network is late, old frames are dropped, not saved up.
-- **No Wi-Fi power saving** while somebody is watching.
-
 ## Start streaming at power-on
 
 Save the settings on the board, and it streams to a fixed address as soon as it has power. This is how we fly.
@@ -100,7 +101,7 @@ You can also set a second network, `XCAM_OWN_AP_SSID` and `XCAM_OWN_AP_PASS` in 
 |---|---|
 | `mode` | `udps` for the lowest latency, `stop`. Others below |
 | `dst`, `port` | Where the video goes. `dst=ctrl` is whoever sent the last command |
-| `fs` | Size: `320x240`, `640x360`, `640x480`, `800x600`, `1280x720` and more. We have only measured `640x480` as above. Larger is slower |
+| `fs` | Size: `320x240`, `640x360`, `640x480`, `800x600`, `1280x720` and more. We have only measured VGA (`640x480`). Larger is slower |
 | `q` | JPEG quality from 0 to 63, lower is better and larger |
 | `vflip`, `hmirror` | Flip or mirror the image (0 or 1) |
 | `aec`, `aec_value`, `agc`, `gain` | Automatic exposure and gain on or off (1 or 0), and fixed values |

@@ -96,7 +96,7 @@ python scripts/train_student.py --teacher checkpoints/teacher_heavy/teacher.pkl 
 python scripts/train_student.py --teacher checkpoints/teacher_heavy/teacher.pkl --out checkpoints/student_room_rel --resume --iters 40 --beta_iters 5 $A   # 2 回
 ```
 
-実機と同じ画像の通り道 (VGA で描いて JPEG q75、縮小) で `student_room_rel` を 32 エピソードずつ評価すると、夜の背景の公称 1.000、ランダム化 0.531 でした (32 エピソードなので幅は大きい)。
+実機と同じ画像の通り道 (VGA 640×480 で描いて JPEG q75、縮小) で `student_room_rel` を 32 エピソードずつ評価すると、夜の背景の公称 1.000、ランダム化 0.531 でした (32 エピソードなので幅は大きい)。
 
 ## 2026-12-08: 5 回目と 6 回目 (`student_room_rel`)
 

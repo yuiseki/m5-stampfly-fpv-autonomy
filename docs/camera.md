@@ -6,7 +6,7 @@ This page is about the camera on the StampFly. To use the XIAO on its own, and f
 
 ```mermaid
 flowchart LR
-    X["XIAO<br/>OV3660, VGA JPEG"] -- "Wi-Fi 2.4 GHz, UDP 5104" --> R["Computer<br/>host/tools/record.py"]
+    X["XIAO<br/>OV3660, VGA (640×480) JPEG"] -- "Wi-Fi 2.4 GHz, UDP 5104" --> R["Computer<br/>host/tools/record.py"]
     R -- "--forward" --> P["Policy or viewer"]
 ```
 
@@ -16,7 +16,7 @@ The XIAO sends a JPEG over UDP in 8 KB pieces while the sensor is still reading 
 
 | Item | Value |
 |---|---|
-| Image | 640 × 480, JPEG (quality setting 8), about 41 fps |
+| Resolution | **VGA (640×480)**, JPEG (quality setting 8), about 41 fps |
 | Latency, from the start of the sensor's readout to a complete frame on the computer | 26.9 to 27.7 ms median, 37 to 39 ms at the 95th percentile |
 | Missing frames | 0 to 2 per recording in 26 recordings of flights (11 in one) |
 | From power-on to the first frame | 5.0 s |
@@ -86,7 +86,7 @@ With the XIAO's USB plugged into a computer while it sat on the StampFly, the ca
 
 ## Lens calibration
 
-`calib/xiao_intrinsics.json` (VGA): fx 367.6, fy 367.5, cx 311.3, cy 247.7, k1 −0.088, k2 0.055, horizontal field of view 82.1°. From 29 images, with a reprojection error of 0.230 px. The simulated camera uses these values.
+`calib/xiao_intrinsics.json` (VGA 640×480): fx 367.6, fy 367.5, cx 311.3, cy 247.7, k1 −0.088, k2 0.055, horizontal field of view 82.1°. From 29 images, with a reprojection error of 0.230 px. The simulated camera uses these values.
 
 To calibrate your own, show the checkerboard of `host/tools/checkerboard.py` (9 × 6 inner corners) on a screen, move the XIAO by hand while recording with `record.py --passive`, and run `host/tools/calibrate.py <recording> calib/xiao_intrinsics.json`. If your screen's pixels are not square, give the ratio with `--aspect`.
 
