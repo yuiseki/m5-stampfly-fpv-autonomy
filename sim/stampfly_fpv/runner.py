@@ -439,7 +439,7 @@ class RoundPhase:
                 if out.startswith("through the gate"):
                     self.passes += 1
                     self.tracker.filter.go_on = True
-                    if self.passes >= self.laps:
+                    if self.passes >= self.laps and not self.turn:
                         return "end", f"through the gate {self.passes} times", info
                     self.part = TurnPhase(self.pilot, self.tracker, self.side, *self.turn) if self.turn else LeavePhase(self.pilot, self.tracker, distance=self.leave, stop=False)       # no stop: every second out of view costs position
                 elif "late" in out or self.retries > 0 and any(w in out for w in self.AGAIN):
@@ -453,6 +453,8 @@ class RoundPhase:
                     return "end", out, info
                 self.part = BackPhase(self.pilot, self.tracker, self.side, **self.back)
                 self.part.at = 2 if self.turn else 0
+            elif self.passes >= self.laps:                       # home, to land where it took off: behind the gate it held its place over a chair,
+                return "end", f"{self.passes} laps, {out}", info     # rose by half a metre on false ranges and hit something (2026-12-28 21:50)
             elif out == "in front again":
                 self.part = self._gate()
             else:
@@ -482,14 +484,34 @@ class Limits:
     """When the flight tool hands back and lands: out of the free space, too high, or too low. The closed loop flies with the same.
     Too low by the range sensor alone is not enough at once: just behind the gate it read 3 to 6 cm for 0.3 s with the vehicle 0.8 m up,
     and one such reading landed a flight that had just passed cleanly (2026-12-28 17:21). The vehicle's own height, which follows the ranges
-    unless they jump by more than 0.7 m, has to be low as well; or the ranges stay low for `lasting` s, zeros (no range) in between or not."""
+    unless they jump by more than 0.7 m, has to be low as well; or the ranges stay low for `lasting` s, zeros (no range) in between or not.
+    And when the vehicle does not know its height: no believable range for `lost` s, or one that is `above` m more than its own height for
+    0.3 s. No floor lies lower than the one it started from, so it is higher than it thinks. Holding such a height it went up to the ceiling
+    in 2.4 s after its first three laps (2026-12-28 21:50)."""
 
-    def __init__(self, tracker=None, keep=None, min_alt=0.25, max_alt=1.5, lasting=1.0, near=0.2):
+    def __init__(self, tracker=None, keep=None, min_alt=0.25, max_alt=1.5, lasting=1.0, near=0.2, lost=0.8, above=0.3):
         self.tracker, self.keep, self.min_alt, self.max_alt = tracker, Keep(*keep) if keep else None, min_alt, max_alt
         self.lasting, self.near, self.since = lasting, near, None
+        self.lost, self.above, self.heard, self.higher = lost, above, None, None
+
+    def _height_unknown(self, now, tof, telem):
+        if tof > 0.08 or self.heard is None:
+            self.heard = now
+        if now - self.heard >= self.lost and -telem.pos[2] > 0.3:
+            return f"no range for {now - self.heard:.1f} s"
+        att = getattr(telem, "att", (0.0, 0.0, 0.0))
+        if tof * np.cos(att[0]) * np.cos(att[1]) > -telem.pos[2] + self.above:
+            self.higher = now if self.higher is None else self.higher
+            if now - self.higher >= 0.3:
+                return f"higher than it thinks: tof {1000 * tof:.0f} mm, {-telem.pos[2]:.2f} m by its own estimate"
+        elif tof > 0.08:
+            self.higher = None
+        return None
 
     def __call__(self, now, telem):
         tof = telem.tof_bottom_mm / 1000
+        if why := self._height_unknown(now, tof, telem):
+            return why
         if tof > self.max_alt:
             return f"too high: tof {1000 * tof:.0f} mm"
         est = self.tracker.state() if self.tracker else None        # by the tracker's own clock: `now` is another one

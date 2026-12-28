@@ -237,7 +237,7 @@ def test_laps_with_the_half_circle():
         if kind == "end":
             break
         w.fly(out)
-    assert out == "through the gate 3 times" and w.t < 25
+    assert out == "3 laps, in front again" and w.t < 30 and abs(w.p[0] + 1.05) < 0.25 and abs(w.p[1]) < 0.15        # and home
     u, v = np.array(w.path).T[:2]
     assert v[abs(u) < 0.15][abs(v[abs(u) < 0.15]) > 0.12].min() > 0.45                  # beside the gate: well clear of its frame
 
@@ -271,3 +271,15 @@ def test_no_pass_begins_while_the_telemetry_is_late():
     ph.part = ph._gate()
     w.p[0] = -0.3                                                                                   # too near to wait: on
     assert ph.step(0.04, late(0.3))[0] == "sticks" and isinstance(ph.part, GatePhase)
+
+
+def test_it_lands_when_it_does_not_know_its_height():
+    from stampfly_fpv.runner import Limits
+    up = Limits(max_alt=9.0)
+    said = [up(0.02 * i, heights(1050, 0.65)) for i in range(20)]                               # the first three laps, 0.9 s behind the gate
+    assert said[10] is None and "higher than it thinks" in said[16]
+    silent = Limits()
+    said = [silent(0.02 * i, heights([0, 50, 0, 76][i % 4], 0.66)) for i in range(50)]
+    assert all(w is None for w in said[:39]) and "no range" in said[41]
+    fine = Limits()                                                                             # taking off, and a short silence over the stool
+    assert all(fine(0.02 * i, heights(t, z)) is None for i, (t, z) in enumerate([(0, 0.0)] * 60 + [(300, 0.3), (700, 0.7)] + [(0, 0.8)] * 20 + [(820, 0.8)]))

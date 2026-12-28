@@ -9,7 +9,7 @@ Every flight of a learned policy on the real vehicle, with the failures and what
 | 2026-12-08 to 25 | Student policy, straight from images to sticks | 6 flights, 0 passes |
 | 2026-12-26 | Position from the gate's corners | 3 of 7 passed |
 | 2026-12-27 | The same, computed on a Raspberry Pi 5 alone | 8 of 10 passed. The last two without touching the gate and without a sudden climb |
-| 2026-12-28 | Three laps through one gate | 9 flights, none did three laps. Six passed the gate, the ninth did one lap and passed it again |
+| 2026-12-28 | Three laps through one gate | 10 flights. The tenth passed the gate three times in 15.6 s, then failed to land |
 
 The program or its settings changed between flights, so none of these numbers is a success rate.
 
@@ -147,7 +147,7 @@ Some more flights landed before going to the gate because of the battery or the 
 
 ## 2026-12-28: three laps through one gate
 
-The gate stood on a treadmill, 25 cm from a wall on the left. Nine flights for laps, and none did three.
+The gate stood on a treadmill, 25 cm from a wall on the left. Ten flights for laps. The last one flew through the gate three times.
 
 ### Flight 1
 
@@ -233,3 +233,13 @@ The first full lap: through the gate, half a circle behind it without stopping, 
 - Before take-off only 10 of 15 pings had been answered. The check repeated itself, got 13 and let it go. A few minutes later, in five minutes on the floor with the video running, no frame was later than 22 ms. We do not know what disturbed the radio.
 - Fixes. Telemetry carries the vehicle's clock, so `sfa/link.py` now knows how late each frame is, and the filter uses it as of when it was sent. While it is late, the filter goes by the orders it has sent, and pictures wait for the telemetry of their time. No pass begins while telemetry is more than 80 ms late. The check before take-off asks for 14 of 15 pings.
 - In the simulator with telemetry up to 0.38 s late now and then (`closed_loop_gate.py --late 5 0.38`): 13 of 40 flights did three laps when the ground did not know of the delay, 12 of 40 when it only put the readings at their right time, and 27 of 30 when it also went by its orders. This has not been flown yet.
+
+### Flight 10
+
+Through the gate three times, 15.6 s from the policy's start to the third pass, with nothing but its own camera and sensors. The pictures show the vehicle in the opening each time. Between the passes it came back beside the gate, at most 1.1 m from its middle.
+
+- The radio was good: 0.02 s from an order to the answer, 0.15 s at most. All 15 pings before take-off were answered. So the fixes for late telemetry were hardly tested.
+- **The landing failed.** Behind the gate, after the third pass, the flight tool held the vehicle in place for up to 3 s before it gave the order to land. It rose to the ceiling in 2.4 s, hit it and fell.
+- Why it rose: below it were the treadmill's end and a chair, and the range sensor gave nothing or 5 cm most of the time. Before that it had read 0.9 to 1.1 m while the vehicle's own height said 0.65 m. The vehicle held a height it was no longer at.
+- Fixes: after the last pass it flies home, half a circle and back to the front, and lands on the floor where it took off, without a hover. And it lands at once when it does not know its height: no believable range for 0.8 s, or a range 0.3 m longer than its own height, for no floor lies lower than the one it started from. Replayed, this would have landed the vehicle 1.7 s before it reached the ceiling. It does not act anywhere in flight 9.
+- The simulated flights had ended with the third pass, so they could not show it. Now the way home is part of them.

@@ -98,7 +98,7 @@ def main():
     ap.add_argument("--frames-dir", help="write what the policy flies on here: every second camera image, the corners found marked")
     ap.add_argument("--override", action="append", default=[])
     a = ap.parse_args()
-    cfg = config.load(overrides=a.override + ([f"course.laps={a.laps}"] if a.laps > 1 else []))
+    cfg = config.load(overrides=a.override + ([f"course.laps={a.laps + bool(a.turn)}"] if a.laps > 1 else []))
     env = Env(cfg, randomize=not a.nominal)
     if env.guide != bool(pickle.load(open(a.policy, "rb")).get("guide")):
         raise SystemExit("the policy and --override action.guide=... do not belong together")
@@ -269,7 +269,7 @@ def main():
                 m = look_and_listen()
         rel = Rg.T @ (np.asarray(s.body.pos) - gp)
         passed = int(s.gate) > 0
-        ok = passed and int(s.outcome) in (0, 1) and rel[0] > 0.12 if a.laps == 1 else int(s.gate) >= a.laps
+        ok = passed and int(s.outcome) in (0, 1) and rel[0] > 0.12 if a.laps == 1 else int(s.gate) >= a.laps and (not a.turn or "laps, in front again" in why)       # and home
         E = np.array([[r[1] - r[4], r[2] - r[5], r[3] - r[6]] for r in rows if r[1] > -0.3 and np.isfinite(r[4])]).reshape(-1, 3)
         results.append(dict(bed_gap_cm=round(100 * float(min(over_bed)), 1) if over_bed else None, stand=None if crs.stand is None else [round(float(x), 2) for x in crs.stand], ok=bool(ok), passed=passed, passes=int(s.gate), why=why, found_s=round(found, 2), flight_s=round(now[0] - found, 2),
                             miss_cm=None if not passed else round(100 * float(s.gate_err[0]), 1),

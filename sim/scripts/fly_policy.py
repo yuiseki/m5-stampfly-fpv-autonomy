@@ -473,7 +473,7 @@ def fly(a, link, pilot, frames, log, interrupts, tracker=None):
             print("hover:", link.hover(), f"(sticks {1e3 * (lag or 0):.0f} ms old at the end; policy phase ended by: {why}; {n} steps, {phase.n_frames} frames)",
                   flush=True)
             reason = f"policy phase ended by: {why}"
-            if why != "ctrl-c":
+            if why != "ctrl-c" and not tracker:                  # with a gate it lands where it is: nobody needs the hover, and it went wrong in it
                 wait(hold_bad, 3.0, "after")
     if reason != "emergency":
         interrupts[0] = 0                     # from here one Ctrl-C means EMERGENCY
