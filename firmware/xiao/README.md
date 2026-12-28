@@ -2,7 +2,7 @@
 
 English | [日本語](README.ja.md)
 
-This firmware turns a Seeed Studio XIAO ESP32-S3 Sense into a small Wi-Fi camera with low latency: **VGA (640×480) at about 41 fps, with a complete frame on the computer about 27 ms after the sensor starts to read it out.** No other camera hardware is needed.
+This firmware turns a [Seeed Studio XIAO ESP32-S3 Sense](https://www.seeedstudio.com/XIAO-ESP32S3-Sense-p-5639.html) into a small Wi-Fi camera with low latency: **VGA (640×480) at about 41 fps, with a complete frame on the computer about 27 ms after the sensor starts to read it out.** No other camera hardware is needed.
 
 We built it for a [47 g drone that flies through a gate by itself](../../README.md), but it works on its own. You need the board, an access point and a computer. You do not need a drone or the rest of this repository.
 
@@ -44,7 +44,7 @@ What we have not measured: other resolutions, the latency from light to screen, 
 
 You need:
 
-- XIAO ESP32-S3 Sense with its Wi-Fi antenna connected
+- [XIAO ESP32-S3 Sense](https://www.seeedstudio.com/XIAO-ESP32S3-Sense-p-5639.html) with its Wi-Fi antenna connected
 - A 2.4 GHz access point, and a computer on the same network, best by cable
 - [ESP-IDF v5.5](https://docs.espressif.com/projects/esp-idf/en/v5.5.2/esp32s3/get-started/index.html) (we use v5.5.2)
 

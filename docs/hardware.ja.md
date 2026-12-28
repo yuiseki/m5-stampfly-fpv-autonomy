@@ -6,7 +6,7 @@ XIAO ESP32-S3 Sense は、StampFly の Grove コネクタから 5 V をもらっ
 
 ## 用意するもの
 
-- XIAO ESP32-S3 Sense (ピンヘッダーがはんだ付けされているもの)
+- [XIAO ESP32-S3 Sense](https://www.seeedstudio.com/XIAO-ESP32S3-Sense-p-5639.html) (ピンヘッダーがはんだ付けされているもの)
 - [Grove to デュポン メス ケーブル](https://docs.m5stack.com/ja/accessory/cable/Grove_to_Dupont)
 - ポリイミドテープなどの絶縁テープ
 

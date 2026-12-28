@@ -6,7 +6,7 @@ The XIAO ESP32-S3 Sense runs on 5 V from the StampFly's Grove connector. No sign
 
 ## What you need
 
-- XIAO ESP32-S3 Sense with pin headers soldered on
+- [XIAO ESP32-S3 Sense](https://www.seeedstudio.com/XIAO-ESP32S3-Sense-p-5639.html) with pin headers soldered on
 - [Grove to Dupont female cable](https://docs.m5stack.com/en/accessory/cable/Grove_to_Dupont)
 - Polyimide tape or other insulating tape
 

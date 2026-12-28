@@ -2,7 +2,7 @@
 
 English | [日本語](README.ja.md)
 
-Autonomous indoor FPV flight for a palm-sized drone. An [M5 StampFly](https://docs.m5stack.com/en/app/StampFly) (47 g with everything on it) carries a XIAO ESP32-S3 Sense camera and flies through a gate made of milk cartons, guided by nothing but its own video and sensors. No external cameras, no motion capture, no markers on the gate.
+Autonomous indoor FPV flight for a palm-sized drone. An [M5 StampFly](https://docs.m5stack.com/en/app/StampFly) (47 g with everything on it) carries a [XIAO ESP32-S3 Sense](https://www.seeedstudio.com/XIAO-ESP32S3-Sense-p-5639.html) camera and flies through a gate made of milk cartons, guided by nothing but its own video and sensors. No external cameras, no motion capture, no markers on the gate.
 
 The flight policy is trained entirely in simulation and runs on a Raspberry Pi 5 or a laptop. Everything is here: firmware, radio link, simulator, training, and the flight tools.
 
@@ -51,7 +51,7 @@ When a flight fails, the three steps show which part was wrong. An earlier versi
 ## What you need
 
 - M5 StampFly
-- Seeed Studio XIAO ESP32-S3 Sense, with a Grove to Dupont cable and insulating tape
+- [Seeed Studio XIAO ESP32-S3 Sense](https://www.seeedstudio.com/XIAO-ESP32S3-Sense-p-5639.html), with a Grove to Dupont cable and insulating tape
 - Any ESP32-S3 board with native USB, as the ESP-NOW bridge
 - A computer to fly from: a Raspberry Pi 5, or a laptop or PC
 - A 2.4 GHz Wi-Fi access point used by nothing else. A Raspberry Pi with a USB Wi-Fi adapter can be one ([docs/field.md](docs/field.md))

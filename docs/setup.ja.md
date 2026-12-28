@@ -7,7 +7,7 @@
 | もの | 用途 |
 |---|---|
 | M5 StampFly | 機体。StampFly Ecosystem のファームウェアに、このリポジトリのアプリを足して書き込む |
-| Seeed Studio XIAO ESP32-S3 Sense (カメラ OV3660、ピンヘッダーはんだ付け済み) | FPV カメラ。StampFly に載せ、映像を Wi-Fi (UDP) で PC へ送る |
+| [Seeed Studio XIAO ESP32-S3 Sense](https://www.seeedstudio.com/XIAO-ESP32S3-Sense-p-5639.html) (カメラ OV3660、ピンヘッダーはんだ付け済み) | FPV カメラ。StampFly に載せ、映像を Wi-Fi (UDP) で PC へ送る |
 | [Grove to デュポン メス ケーブル](https://docs.m5stack.com/ja/accessory/cable/Grove_to_Dupont)、絶縁テープ | StampFly の Grove コネクタから XIAO へ 5 V を給電する |
 | ESP32-S3 の開発ボード (USB ネイティブのもの。作者は M5Stamp-S3Bat、2026-12-25 までは M5Stack AtomS3R) | 中継機。PC に USB でつなぎ、ESP-NOW で StampFly と話す |
 | PC (Linux で確かめた) | ビルド、書き込み、指令、映像の受信、学習 |

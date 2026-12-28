@@ -2,7 +2,7 @@
 
 [English](README.md) | 日本語
 
-Seeed Studio の XIAO ESP32-S3 Sense を、遅延の小さい Wi-Fi カメラにするファームウェアです。**VGA (640×480)、約 41 fps で、センサーが読み出しを始めてから約 27 ms で、PC に 1 枚がそろいます。**ほかのカメラの部品は要りません。
+Seeed Studio の [XIAO ESP32-S3 Sense](https://www.seeedstudio.com/XIAO-ESP32S3-Sense-p-5639.html) を、遅延の小さい Wi-Fi カメラにするファームウェアです。**VGA (640×480)、約 41 fps で、センサーが読み出しを始めてから約 27 ms で、PC に 1 枚がそろいます。**ほかのカメラの部品は要りません。
 
 [自分でゲートをくぐる 47 g のドローン](../../README.ja.md) のために作りましたが、これだけでも使えます。要るのは、基板、アクセスポイント、PC です。ドローンも、このリポジトリのほかの部分も要りません。
 
@@ -44,7 +44,7 @@ flowchart LR
 
 用意するもの:
 
-- Wi-Fi のアンテナをつないだ XIAO ESP32-S3 Sense
+- Wi-Fi のアンテナをつないだ [XIAO ESP32-S3 Sense](https://www.seeedstudio.com/XIAO-ESP32S3-Sense-p-5639.html)
 - 2.4 GHz のアクセスポイントと、同じネットワークの PC (有線が望ましい)
 - [ESP-IDF v5.5](https://docs.espressif.com/projects/esp-idf/en/v5.5.2/esp32s3/get-started/index.html) (作者は v5.5.2)
 

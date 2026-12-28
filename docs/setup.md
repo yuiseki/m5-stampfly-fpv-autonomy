@@ -7,7 +7,7 @@ English | [日本語](setup.ja.md)
 | Item | Used for |
 |---|---|
 | M5 StampFly | The vehicle. It gets the StampFly Ecosystem firmware plus the app in this repository |
-| Seeed Studio XIAO ESP32-S3 Sense (OV3660 camera, pin headers soldered on) | FPV camera. Sits on the StampFly and sends video to the computer over Wi-Fi (UDP) |
+| [Seeed Studio XIAO ESP32-S3 Sense](https://www.seeedstudio.com/XIAO-ESP32S3-Sense-p-5639.html) (OV3660 camera, pin headers soldered on) | FPV camera. Sits on the StampFly and sends video to the computer over Wi-Fi (UDP) |
 | [Grove to Dupont female cable](https://docs.m5stack.com/en/accessory/cable/Grove_to_Dupont), insulating tape | Powers the XIAO with 5 V from the StampFly's Grove connector |
 | An ESP32-S3 board with native USB (we use an M5Stamp-S3Bat, and an M5Stack AtomS3R until 2026-12-25) | The bridge. Plugs into the computer and talks to the StampFly over ESP-NOW |
 | Computer (tested on Linux) | Building, flashing, commands, video, training |

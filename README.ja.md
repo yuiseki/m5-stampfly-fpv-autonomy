@@ -2,7 +2,7 @@
 
 [English](README.md) | 日本語
 
-手のひらサイズのドローンの、屋内 FPV 自律飛行です。[M5 StampFly](https://docs.m5stack.com/ja/app/StampFly) (全部載せて 47 g) に XIAO ESP32-S3 Sense のカメラを載せ、機体自身の映像とセンサーだけを頼りに、牛乳パックで作ったゲートをくぐります。外部のカメラもモーションキャプチャーも、ゲートの目印も使いません。
+手のひらサイズのドローンの、屋内 FPV 自律飛行です。[M5 StampFly](https://docs.m5stack.com/ja/app/StampFly) (全部載せて 47 g) に [XIAO ESP32-S3 Sense](https://www.seeedstudio.com/XIAO-ESP32S3-Sense-p-5639.html) のカメラを載せ、機体自身の映像とセンサーだけを頼りに、牛乳パックで作ったゲートをくぐります。外部のカメラもモーションキャプチャーも、ゲートの目印も使いません。
 
 飛ばす方策はすべてシミュレーションで訓練し、Raspberry Pi 5 かノート PC で動かします。ファームウェア、無線の通信、シミュレーター、訓練、飛行の道具が、すべてこのリポジトリに入っています。
 
@@ -51,7 +51,7 @@ VGA (640×480)、41 fps の映像は Wi-Fi で PC (Raspberry Pi でもよい) �
 ## 用意するもの
 
 - M5 StampFly
-- Seeed Studio XIAO ESP32-S3 Sense と、Grove to デュポン メス ケーブル、絶縁テープ
+- [Seeed Studio XIAO ESP32-S3 Sense](https://www.seeedstudio.com/XIAO-ESP32S3-Sense-p-5639.html) と、Grove to デュポン メス ケーブル、絶縁テープ
 - ESP-NOW の中継機にする、USB ネイティブの ESP32-S3 の開発ボード
 - 飛ばすコンピューター (Raspberry Pi 5、ノート PC、デスクトップ PC のどれか)
 - ほかの機器と共用しない 2.4 GHz の Wi-Fi アクセスポイント。USB の Wi-Fi アダプターを付けた Raspberry Pi でも作れます ([docs/field.ja.md](docs/field.ja.md))
