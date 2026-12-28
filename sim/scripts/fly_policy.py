@@ -65,8 +65,8 @@ def parse_args(argv=None):
     ap.add_argument("--setup", default="cardboard_table_short_measured", help="with --gate-policy: the measured gate")
     ap.add_argument("--laps", type=int, default=1, help="with a policy trained on loop_one_gate: passes in a row, round the gate's side in between")
     ap.add_argument("--round", choices=("right", "left"), help="with --laps and a policy trained for one pass: a formula flies the way back, round this side of the gate")
-    ap.add_argument("--way", type=float, nargs=4, default=[0.50, 0.75, 1.05, 0.5], metavar=("BEHIND", "BESIDE", "FRONT", "SPEED"),
-                    help="[m] [m/s] with --round: how far from the gate's centre the way back leads, and how fast")
+    ap.add_argument("--way", type=float, nargs=5, default=[0.50, 0.90, 1.05, 1.0, 1.0], metavar=("BEHIND", "BESIDE", "FRONT", "SPEED", "GLANCE"),
+                    help="[m] [m/s] [rad] with --round: how far from the gate's centre the way back leads, and how fast")
     ap.add_argument("--keep", type=float, nargs=4, metavar=("FRONT", "BACK", "LEFT", "RIGHT"),
                     help="[m] land when the vehicle is this far from the gate's centre by its own reckoning: what is free round the gate")
     ap.add_argument("--mirror", action="store_true", help="fly the policy left for right (learned round the left side, flown round the right)")
@@ -202,7 +202,7 @@ def main(argv=None):
 def gate_phase(a, pilot, tracker, hover):
     if a.round:
         return RoundPhase(pilot, tracker, hover, a.duration, tracker.half, a.hand_over, laps=a.laps, side=1 if a.round == "right" else -1,
-                          back=dict(zip(("behind", "beside", "front", "speed"), a.way)))
+                          back=dict(zip(("behind", "beside", "front", "speed", "glance"), a.way)))
     return GatePhase(pilot, tracker, hover, a.duration, tracker.half, a.hand_over, laps=a.laps)
 
 

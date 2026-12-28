@@ -46,7 +46,7 @@ def test_the_way_back_keeps_clear_of_the_gate_and_ends_in_front_of_it(side):
     beside = abs(u) < 0.2
     assert (side * v[beside] > 0.55).all() and v[beside].size                    # round the asked side, 27 cm and more from the frame
     assert (side * v).min() > -0.15                                              # and never to the other side, where the wall is
-    assert abs(yaw[u > 0]).max() < 0.05                                          # looking ahead behind the gate
+    assert (side * yaw).min() > -1.1 and (side * yaw).max() < 0.1                 # it only ever turns towards the gate, by a glance
     assert -1.3 < u[-1] < -0.7 and abs(v[-1]) < 0.15 and abs(yaw[-1]) < 0.2
 
 
@@ -59,6 +59,18 @@ def test_it_does_not_hand_over_without_seeing_the_gate():
             break
         w.fly(out)
     assert out == "did not find the gate again"
+
+
+def test_it_does_not_come_in_from_the_side_before_it_has_seen_the_gate():
+    w = World((0.35, 0.0), see=lambda p, yaw: p[0] > 0 or p[0] < -1.0)               # in view later than hoped
+    back = BackPhase(SimpleNamespace(guide=True), w, 1)
+    for _ in range(900):
+        kind, out, _ = back.step(w.t, w.telem())
+        if kind == "end":
+            break
+        w.fly(out)
+    u, v, _ = np.array(w.path).T
+    assert out == "in front again" and v[np.argmax(u < -1.0)] > 0.8
 
 
 def straight(p, v, R, omega):
@@ -100,7 +112,35 @@ def test_the_flight_tool_flies_the_way_back_round_the_side_asked():
     base = ["--port", "x", "--gate-policy", "p", "--laps", "3"]
     tracker = SimpleNamespace(n=0, half=0.2125)
     pilot = SimpleNamespace(guide=True, reset=lambda h: None)
-    ph = fly.gate_phase(fly.parse_args([*base, "--round", "left", "--way", "0.6", "0.8", "1.0", "0.4"]), pilot, tracker, 0.7)
+    ph = fly.gate_phase(fly.parse_args([*base, "--round", "left", "--way", "0.6", "0.8", "1.0", "0.4", "0.6"]), pilot, tracker, 0.7)
     assert isinstance(ph, RoundPhase) and ph.side == -1 and ph.laps == 3
     assert BackPhase(pilot, tracker, ph.side, **ph.back).way[2] == pytest.approx([-1.0, -0.8])
     assert not isinstance(fly.gate_phase(fly.parse_args(base), pilot, tracker, 0.7), RoundPhase)
+
+
+def test_on_the_way_out_it_does_not_stop():
+    from stampfly_fpv.runner import LeavePhase
+    ends = []
+    for stop in (True, False):
+        w = World((0.12, 0.0))
+        w.v[0] = 0.5
+        leave = LeavePhase(SimpleNamespace(guide=True), w, stop=stop)
+        while (r := leave.step(w.t, w.telem()))[0] != "end":
+            w.fly(r[1])
+        ends.append((r[1], w.t, w.p[0], w.v[0]))
+    assert all(e[0].startswith("clear of the gate") and e[2] > 0.45 for e in ends)
+    assert ends[1][1] < ends[0][1] - 0.1 and ends[1][3] > 0.4
+
+
+@pytest.mark.parametrize("pull", [0.25, -0.25])
+def test_a_vehicle_that_pulls_to_one_side_is_handed_over_too(pull):
+    w = World((0.35, 0.0))
+    back = BackPhase(SimpleNamespace(guide=True), w, 1)
+    for _ in range(900):
+        kind, out, _ = back.step(w.t, w.telem())
+        if kind == "end":
+            break
+        w.fly(out)
+        w.yaw += 0.02 * pull                       # [rad/s] that its yaw loop leaves standing
+        w.v[1] -= 0.02 * 2.0 * pull                # and a tilt it does not know of: it hangs 7 cm to the side, and looks at the gate from there
+    assert out == "in front again" and w.t < 7 and abs(w.yaw) < 0.2

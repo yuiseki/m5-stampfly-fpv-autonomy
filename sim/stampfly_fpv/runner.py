@@ -249,10 +249,10 @@ class LeavePhase:
     vehicle 18 cm behind the gate, where its hold drew it back into the frame (2026-12-27): the filter, blind since 0.35 m
     before the gate, thought it 20 cm farther than it was. The vehicle's own estimate reads distances short (0.6 to 1.1 of the
     real ones), so what it has measured has really been flown. The height is held on the filter's as before.
-    The same protocol as GatePhase; "end" with "clear of the gate" when it has stopped, or after `timeout`."""
+    The same protocol as GatePhase; "end" with "clear of the gate" when it has stopped (stop=False: when it is there), or after `timeout`."""
 
-    def __init__(self, pilot, tracker, speed=0.5, distance=0.35, kv=5.0, max_tilt=0.35, timeout=3.0, height_gains=(5.0, 0.5)):
-        self.pilot, self.tracker, self.speed, self.distance = pilot, tracker, speed, distance
+    def __init__(self, pilot, tracker, speed=0.5, distance=0.35, kv=5.0, max_tilt=0.35, timeout=3.0, height_gains=(5.0, 0.5), stop=True):
+        self.pilot, self.tracker, self.speed, self.distance, self.stop = pilot, tracker, speed, distance, stop
         self.kv, self.max_tilt, self.timeout, self.height_gains = kv, max_tilt, timeout, height_gains
         self.send, self.t0, self.n0, self.stopping, self.psi = True, None, tracker.n, None, 0.0
 
@@ -275,7 +275,7 @@ class LeavePhase:
             return "end", "guidance ended by the vehicle (height or speed limit)", info
         if self.stopping is None and flown >= self.distance:
             self.stopping = now
-        if self.stopping is not None and (np.hypot(*v) < 0.15 or now - self.stopping > 1.2):
+        if self.stopping is not None and (not self.stop or np.hypot(*v) < 0.15 or now - self.stopping > 1.2):
             return "end", f"clear of the gate, {100 * flown:.0f} cm on by its own estimate", info
         if now - self.t0 >= self.timeout:
             return "end", f"still leaving the gate, {100 * flown:.0f} cm on", info
@@ -289,14 +289,19 @@ class LeavePhase:
 
 class BackPhase:
     """From behind the gate round its side to a place in front of it, by a formula on the filter's position: no policy. The way keeps
-    `beside` m from the gate's middle and passes corners at `behind` and `front` m from its plane. It looks ahead until it is past the
-    gate's plane and then to the gate, so that its corners are back in view on the way. The same protocol as GatePhase; "end" with
+    `beside` m from the gate's middle and passes corners at `behind` and `front` m from its plane. It turns
+    by `glance` [rad] towards the gate's side while it goes round, so that the corners are back in view as soon as it is in front of the plane;
+    until it has seen them it does not come in from the side, for by then its position may be half a metre wrong. The same protocol as GatePhase; "end" with
     "in front again" when it is on the gate's axis, heading along it, slow, and sure of its position."""
 
-    def __init__(self, pilot, tracker, side=1, behind=0.50, beside=0.75, front=1.05, speed=0.5, timeout=14.0, height_gains=(5.0, 0.5)):
-        self.pilot, self.tracker, self.speed, self.timeout, self.height_gains = pilot, tracker, speed, timeout, height_gains
+    SEEN = 0.3                    # [s] corners used no longer ago than this: the position is a measured one
+    BLIND = 0.5                   # [m] farther to the front than `front` at most, looking for the gate
+
+    def __init__(self, pilot, tracker, side=1, behind=0.50, beside=0.90, front=1.05, speed=0.8, timeout=14.0, height_gains=(5.0, 0.5), glance=0.7):
+        self.pilot, self.tracker, self.speed, self.timeout, self.height_gains, self.glance = pilot, tracker, speed, timeout, height_gains, glance
         self.way = [np.array(p) for p in ((behind, 0.0), (behind, side * beside), (-front, side * beside), (-front, 0.0))]
         self.send, self.t0, self.n0, self.sure, self.at = True, None, tracker.n, None, 0
+        self.trim = 0.0               # [rad/s]
 
     @property
     def n_frames(self):
@@ -316,21 +321,26 @@ class BackPhase:
             return "end", "did not find the gate again", info
         p, v = np.asarray(s.p[:2], float), np.asarray(s.v[:2], float)
         # on to the next corner when near this one, or past it: behind the gate and then beside it by enough, whatever the other axis says
-        a = self.at
+        a, seen = self.at, s.age < self.SEEN
         if (a == 0 and p[0] > self.way[0][0] - 0.12 or a == 1 and abs(p[1]) > abs(self.way[1][1]) - 0.15
-                or a == 2 and p[0] < self.way[2][0] + 0.25):
+                or a == 2 and seen and p[0] < self.way[2][0] + 0.25):
             self.at = a = a + 1
-        ready = a == 3 and gate_ready(s, 0.0) and abs(p[1]) < 0.15 and p[0] < -0.7 and np.hypot(*v) < 0.35 and abs(s.yaw) < 0.15
+        ready = a == 3 and gate_ready(s, 0.0) and abs(p[1]) < 0.15 and p[0] < -0.7 and np.hypot(*v) < 0.35 and abs(s.yaw) < 0.2
         self.sure = (now if self.sure is None else self.sure) if ready else None
         if ready and now - self.sure > 0.15:
             return "end", "in front again", info
-        want = 1.8 * (self.way[a] - p)
+        to = self.way[a] - (np.array([self.BLIND, 0.0]) if a == 2 and not seen else 0.0)
+        want = 1.8 * (to - p)
         want *= min(1.0, self.speed / max(np.hypot(*want), 1e-6))
         acc = 4.0 * (want - v)
         fwd, right = np.cos(s.yaw) * acc[0] + np.sin(s.yaw) * acc[1], -np.sin(s.yaw) * acc[0] + np.cos(s.yaw) * acc[1]
         tilt = [float(np.clip(np.arctan2(x, 9.81), -0.30, 0.30) / np.radians(30.0)) for x in (right, -fwd)]
-        look = float(np.arctan2(-p[1], -p[0])) if a >= 2 and p[0] < -0.25 else 0.0
-        turn = float(np.clip(2.5 * np.arctan2(np.sin(look - s.yaw), np.cos(look - s.yaw)), -1.5, 1.5)) / 5.0
+        glance = -self.glance * np.sign(self.way[1][1])
+        look = 0.0 if a == 0 else float(np.arctan2(-p[1], -p[0])) if a == 3 or seen and p[0] < -0.25 else glance
+        off = float(np.arctan2(np.sin(look - s.yaw), np.cos(look - s.yaw)))
+        if a == 3 and abs(off) < 0.4:                            # what its yaw loop leaves standing, or it never gets straight
+            self.trim = float(np.clip(self.trim + 0.02 * 2.0 * off, -0.5, 0.5))
+        turn = float(np.clip(2.5 * off + self.trim, -1.5, 1.5)) / 5.0
         return "sticks", (height_stick(s.p[2], s.v[2], *self.height_gains), *tilt, turn), info
 
 
@@ -367,7 +377,7 @@ class RoundPhase:
                     self.tracker.filter.go_on = True
                     if self.passes >= self.laps:
                         return "end", f"through the gate {self.passes} times", info
-                    self.part = LeavePhase(self.pilot, self.tracker)
+                    self.part = LeavePhase(self.pilot, self.tracker, stop=False)       # no stop: every second out of view costs position
                 elif self.retries > 0 and any(w in out for w in self.AGAIN):
                     self.retries -= 1
                     self.part = BackPhase(self.pilot, self.tracker, self.side, **self.back)

@@ -57,7 +57,7 @@ def main():
     ap.add_argument("--height-gains", type=float, nargs=2, metavar=("KZ", "KVZ"), help="deploy.StatePilot's height_gains")
     ap.add_argument("--no-brake-below", type=float, default=1.1, help="[m/s] GatePhase no_brake_below")
     ap.add_argument("--no-brake-ban", action="store_true", help="let the policy brake in the opening (GatePhase no_brake=None)")
-    ap.add_argument("--kick", type=float, nargs=2, metavar=("U", "DOWN"), help="[m] [m/s] U before the gate it is suddenly this much faster downwards")
+    ap.add_argument("--kick", type=float, nargs=2, metavar=("U", "DOWN"), help="[m] [m/s] [rad] U before the gate it is suddenly this much faster downwards")
     ap.add_argument("--floor-step", type=float, nargs=2, metavar=("LOW", "HIGH"),
                     help="[m] something flat of this height lies on the floor somewhere on the way (a treadmill, a mattress), "
                          "0.7 m by 1.4 m: the downward sensor measures its top. Its place and height differ per episode")
@@ -72,7 +72,7 @@ def main():
     ap.add_argument("--ahead", type=float, nargs=2, metavar=("DU", "DV"), help="[m] in the last stretch before the gate, without corners, the estimate "
                     "gets this far ahead of the vehicle and to the right of it within 0.5 s (real, 2026-12-28: 0.15 -0.09)")
     ap.add_argument("--round", action="store_true", help="with --laps: the passes by a policy for one pass, the way back by a formula (RoundPhase)")
-    ap.add_argument("--way", type=float, nargs=4, default=[0.50, 0.75, 1.05, 0.5], metavar=("BEHIND", "BESIDE", "FRONT", "SPEED"), help="[m] [m/s] BackPhase, with --round")
+    ap.add_argument("--way", type=float, nargs=5, default=[0.50, 0.90, 1.05, 1.0, 1.0], metavar=("BEHIND", "BESIDE", "FRONT", "SPEED", "GLANCE"), help="[m] [m/s] [rad] BackPhase, with --round")
     ap.add_argument("--no-lane", action="store_true", help="leave the roll in the opening to the policy (GatePhase lane=None)")
     ap.add_argument("--steady-height", type=float, metavar="SD", help="[m] the vehicle tells a floor that changes its height from a movement of "
                     "its own (firmware/app/floor_step.hpp), with this error of its height over the new floor. Default: the firmware before")
@@ -209,7 +209,7 @@ def main():
             phase = GatePhase(pilot, tr, float(dom.hover_thr) + a.hover_error, a.duration * a.laps, env.half, a.hand_over, laps=a.laps, back_lift=a.back_lift, no_brake_below=a.no_brake_below, **(dict(no_brake=None) if a.no_brake_ban else {}), **(dict(lane=None) if a.no_lane else {}))
             if a.round:
                 phase = RoundPhase(pilot, tr, float(dom.hover_thr), 20.0 * a.laps, env.half, a.hand_over, laps=a.laps, side=int(env.loop_side),
-                                   back=dict(zip(("behind", "beside", "front", "speed"), a.way)))
+                                   back=dict(zip(("behind", "beside", "front", "speed", "glance"), a.way)))
             kicked = not a.kick
             while True:
                 if not kicked and (Rg.T @ (np.asarray(s.body.pos) - gp))[0] > -a.kick[0]:
