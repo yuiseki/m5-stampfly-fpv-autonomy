@@ -211,6 +211,8 @@ class GatePhase:
         blind = self.max_blind_loop if self.passes else self.max_blind_pass if s.p[0] > -0.4 else self.max_blind
         if s.age > blind:
             return "end", f"no corner for {s.age:.1f} s", info
+        if self.edge_until is not None and s.p[0] < -0.5 and getattr(telem, "late", 0.0) > 2 * BackPhase.LATE:
+            return "end", f"the telemetry is {1e3 * telem.late:.0f} ms late", info       # still far enough in front to wait
         off = float(np.abs(s.p[1:3]).max())
         coming = self.laps == 1 or (s.v[0] > 0 and off < 0.5)                      # not on the way back beside the gate
         if -0.25 < s.p[0] < 0.0 and off > self.half - self.clearance and coming:
@@ -220,11 +222,14 @@ class GatePhase:
                 return "end", f"left FLYING ({telem.state_name})", info
             if telem.stick_inhibit:
                 return "end", "stick mode ended by the vehicle (height or speed limit)", info
-        R = body_rot(telem.att[0], telem.att[1], s.yaw)
+        att, gyro = telem.att, telem.gyro
+        if getattr(telem, "late", 0.0) > 0.05:                   # its attitude of then is no use to the policy
+            att, gyro = self.tracker.filter.attitude(now), (0.0, 0.0, 0.0)
+        R = body_rot(att[0], att[1], s.yaw)
         if self.back_lift:
             back = self.passes and self.passes < self.laps and (s.p[0] > 0.3 or abs(s.p[1]) > 0.35)
             self.pilot.lift = self.back_lift if back else 0.0
-        sticks = list(self.pilot.act(s.p, s.v, R, telem.gyro))
+        sticks = list(self.pilot.act(s.p, s.v, R, gyro))
         # in a loop only in the opening itself: behind it the way back begins with a brake, and without one it drifted off for good
         opening = self.laps == 1 or (s.p[0] < 0.25 and coming)
         there = self.no_brake is not None and opening and s.p[0] > -self.no_brake
@@ -300,6 +305,7 @@ class BackPhase:
 
     SEEN = 0.3                    # [s] corners used no longer ago than this: the position is a measured one
     IN = 0.6                      # [m/s] at most, onto the gate's axis: with 1 m/s it went 14 cm past it, to where the curtain hangs
+    LATE = 0.08                   # [s] it does not begin a pass while the telemetry comes later than this
     BLIND = 0.35                  # [m] farther to the front than `front` at most, looking for the gate
 
     def __init__(self, pilot, tracker, side=1, behind=0.50, beside=0.90, front=1.05, speed=0.8, timeout=14.0, height_gains=(5.0, 0.5), glance=0.7):
@@ -331,6 +337,7 @@ class BackPhase:
                 or a == 2 and seen and p[0] < self.way[2][0] + 0.25):
             self.at = a = a + 1
         ready = a == 3 and gate_ready(s, 0.0) and abs(p[1]) < 0.15 and p[0] < -0.7 and np.hypot(*v) < 0.35 and abs(s.yaw) < 0.2
+        ready = ready and getattr(telem, "late", 0.0) < self.LATE
         self.sure = (now if self.sure is None else self.sure) if ready else None
         if ready and now - self.sure > 0.15:
             return "end", "in front again", info
@@ -425,6 +432,8 @@ class RoundPhase:
             if now - self.t0 >= self.duration:
                 return "end", "duration", info
             if kind != "end":
+                if kind == "sticks" and hasattr(self.tracker.filter, "order"):
+                    self.tracker.filter.order(now, np.radians(30.0) * out[1], np.radians(30.0) * out[2], 5.0 * out[3])
                 return kind, out, info
             if isinstance(self.part, GatePhase):
                 if out.startswith("through the gate"):
@@ -433,8 +442,8 @@ class RoundPhase:
                     if self.passes >= self.laps:
                         return "end", f"through the gate {self.passes} times", info
                     self.part = TurnPhase(self.pilot, self.tracker, self.side, *self.turn) if self.turn else LeavePhase(self.pilot, self.tracker, distance=self.leave, stop=False)       # no stop: every second out of view costs position
-                elif self.retries > 0 and any(w in out for w in self.AGAIN):
-                    self.retries -= 1
+                elif "late" in out or self.retries > 0 and any(w in out for w in self.AGAIN):
+                    self.retries -= "late" not in out
                     self.part = BackPhase(self.pilot, self.tracker, self.side, **self.back)
                     self.part.at = 3
                 else:

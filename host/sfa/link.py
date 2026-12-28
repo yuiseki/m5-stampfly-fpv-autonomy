@@ -31,6 +31,8 @@ class Link:
         self._seq = 0
         self._sent = {}  # seq -> when it was sent, of the last 256
         self.cmd_lag = None  # [s] from sending the newest frame the vehicle has heard to knowing that it has
+        self._newest = None  # (vehicle's clock [s] unwrapped, last raw t_us)
+        self._fastest = []  # [(arrival, arrival - vehicle's clock)]: the smallest one of the last seconds is a frame without delay
         self._wlock = threading.Lock()
         self._acks = {}
         self._pongs = {}
@@ -61,6 +63,18 @@ class Link:
             self._sent[self._seq] = time.monotonic()
             self._sent.pop((self._seq - 256) & 0xFFFF, None)
             return self._seq
+
+    def _late(self, t_us, now, window=20.0):
+        """[s] how much later than the fastest frame of the last `window` s this one came. On a busy channel the radio repeats and queues:
+        0.4 s late, a range of the stool was taken for one of now, and the vehicle flew on into a post (2026-12-28 21:03)."""
+        raw = t_us & 0xFFFFFFFF
+        if self._newest is None or (step := (raw - self._newest[1]) & 0xFFFFFFFF) > 60_000_000:  # first, or the vehicle has restarted
+            self._newest, self._fastest = (0.0, raw), []
+        else:
+            self._newest = (self._newest[0] + step / 1e6, raw)
+        off = now - self._newest[0]
+        self._fastest = [q for q in self._fastest if q[0] > now - window and q[1] < off] + [(now, off)]
+        return off - self._fastest[0][1]
 
     def mute(self, on):
         """Send nothing (no VEL, no heartbeat, no commands) while on; receiving continues. For the link-loss test."""
@@ -93,7 +107,9 @@ class Link:
                     continue
                 with self._cv:
                     if f.type == "telem":
-                        self.telem, self._t_telem = f, time.monotonic()
+                        self._t_telem = time.monotonic()
+                        f.late = self._late(f.t_us, self._t_telem)
+                        self.telem = f
                         sent = self._sent.get(f.last_cmd_seq)
                         self.cmd_lag = None if sent is None else self._t_telem - sent - f.cmd_age_ms / 1000
                         if self.on_telem:

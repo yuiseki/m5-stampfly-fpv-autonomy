@@ -263,7 +263,7 @@ def link_trouble(link, frames, seconds=2.0, telemetry=42.0, camera=30.0, gap=0.2
         # and the way there: the vehicle once sent everything and heard nothing, and only the take-off order told (2026-12-27)
         got = sum(link.ping(0.1) is not None for _ in range(pings))
         print(f"links: {got} of {pings} pings answered", flush=True)
-        if got < 0.8 * pings:
+        if got < 0.9 * pings:                                    # 13 of 15 was let through: minutes later the link was 0.4 s late
             return f"the vehicle hardly hears: {got} of {pings} pings answered"
     if n / seconds < telemetry or worst > gap:
         return f"telemetry {n / seconds:.0f}/s with a gap of {1e3 * worst:.0f} ms"

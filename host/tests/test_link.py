@@ -44,9 +44,9 @@ class FakePort:
             return proto.Deframer().feed(bytes(self.written))
 
 
-def telem(seq=1, state=5, flags=proto.TF_FLYING | proto.TF_ARMED, last_cmd_seq=0):
+def telem(seq=1, state=5, flags=proto.TF_FLYING | proto.TF_ARMED, last_cmd_seq=0, t_us=1000):
     body = proto.MAGIC + bytes([proto.VERSION, proto.T_TELEM]) + proto._TELEM.pack(
-        seq, 1000, state, 3, flags, 80, 3900, last_cmd_seq, 5, *([0.0] * 15), 300, 0, 0, 0, 0, -50,
+        seq, t_us, state, 3, flags, 80, 3900, last_cmd_seq, 5, *([0.0] * 15), 300, 0, 0, 0, 0, -50,
         0, 0, 0, 0.0, 0.0, 0.0, 0.0, 0, 0, 0, 0, 0.0, 0.0, 0, 0.0, 0.0, 0.0, 0.0, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0)[:-2]
     return body + struct.pack("<H", proto.crc16(body))
 
@@ -291,3 +291,26 @@ def test_the_age_of_what_the_vehicle_has_heard():
         port.push(telem(seq=2, last_cmd_seq=seq))
         assert wait_for(lambda: link.cmd_lag is not None)
         assert 0.1 < link.cmd_lag < 0.35
+
+
+def test_a_frame_that_comes_late_is_known_to():
+    """2026-12-28 21:03: the ranges of the stool came 0.4 s after the vehicle had flown over it."""
+    link = Link(FakePort())
+    try:
+        t0, late = 0xFFFFFFFF - 90_000, []                                        # its clock wraps on the way
+        for i, delay in enumerate([0.004, 0.010, 0.002, 0.003, 0.300, 0.350, 0.2, 0.005]):
+            late.append(link._late((t0 + 20_000 * i) & 0xFFFFFFFF, 50.0 + 0.02 * i + delay))
+        assert max(late[2:4]) < 0.002 and abs(late[4] - 0.298) < 0.002 and abs(late[5] - 0.348) < 0.002 and late[7] < 0.004
+        assert link._late(5000, 60.0) == 0.0                                      # the vehicle has restarted
+    finally:
+        link.close()
+
+
+def test_telemetry_says_how_late_it_is():
+    port = FakePort()
+    with Link(port) as link:
+        port.push(telem(seq=1, t_us=1_000_000))
+        assert wait_for(lambda: link.telem is not None and link.telem.seq == 1)
+        time.sleep(0.15)
+        port.push(telem(seq=2, t_us=1_020_000))
+        assert wait_for(lambda: link.telem.seq == 2) and 0.1 < link.telem.late < 0.3

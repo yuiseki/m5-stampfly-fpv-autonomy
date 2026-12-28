@@ -71,6 +71,9 @@ def main():
     ap.add_argument("--limits", type=float, nargs=4, metavar=("FRONT", "BACK", "LEFT", "RIGHT"), help="[m] end the flight where the flight tool would "
                     "land it: --keep of fly_policy.py, and its checks for too low and too high")
     ap.add_argument("--min-alt", type=float, default=0.25, help="[m] with --limits: too low, by the range sensor. Over a bed 0.65 m high it needs 0.15")
+    ap.add_argument("--late", type=float, nargs=2, metavar=("EVERY", "DELAY"), help="[s] [s] now and then (EVERY on average) the telemetry comes up to DELAY "
+                    "late for 0.5 to 1.5 s, as on a busy channel. Real, 2026-12-28 21:03: about 5 0.38")
+    ap.add_argument("--late-unknown", action="store_true", help="with --late: the ground takes late telemetry for new, as it did in that flight")
     ap.add_argument("--room", help="a room measured from photos (stampfly_fpv/room.py): what the downward sensor sees besides the gate's stand, and what "
                     "ends a flight as a collision. Instead of --box and --bed; give the free space with --override course.keep=[...]")
     ap.add_argument("--room-reads", choices=("nearest", "most"), default="nearest", help="with --room: the range is that of the nearest surface in the "
@@ -119,7 +122,8 @@ def main():
             mine = copy.deepcopy(cfg)
             mine["course"]["table"].update(shape="round" if rnd > 0.5 else "square", front=front, back=back, side=side, height=height)
         tr = GateTracker(mine, find, fr, clock=lambda: now[0])
-        last_u = [None]
+        last_u, queue, burst, late_rng = [None], [], [0.0, 0.0], np.random.default_rng([a.seed, ep, 7])
+        given = [None]
         drift = np.zeros(2)
         level, wrong = [0.0, 0.0], [0.0]     # with --steady-height: the floor it knows and its error over it, now
         pilot = StatePilot(a.policy, tr.filter.hgate, int(cfg["action"]["history"]), height_gains=a.height_gains, mirror=a.mirror)
@@ -189,7 +193,19 @@ def main():
             m = SimpleNamespace(state_name="FLYING", stick_inhibit=False, vel=vt, pos=[(c_ * p[0] + s_ * p[1]) * scale, (-s_ * p[0] + c_ * p[1]) * scale, -seen_h[0]], tof_bottom_mm=1000 * a.stray[2] if stray else 1000 * h / (np.cos(e[0]) * np.cos(e[1])),
                                 att=[e[0] + float(dom.vp.att_bias[0]), e[1] + float(dom.vp.att_bias[1]), e[2] - yaw0],
                                 gyro=np.asarray(s.body.omega) + rng.normal(0, 0.02, 3))
-            tr.telemetry(m)
+            if a.late:                                                # sent now, heard later
+                queue.append((now[0], m))
+                if now[0] > burst[1] and late_rng.random() < 0.02 / a.late[0]:
+                    burst[:] = now[0], now[0] + late_rng.uniform(0.5, 1.5)
+                part = np.clip(min(now[0] - burst[0], burst[1] - now[0]) / 0.25, 0, 1) if burst[1] > 0 else 0.0
+                while queue and queue[0][0] + part * a.late[1] <= now[0] + 1e-9:
+                    sent, m = queue.pop(0)
+                    m.late = 0.0 if a.late_unknown else now[0] - sent
+                    tr.telemetry(m, None if a.late_unknown else sent)
+                    given[0] = m
+                m = given[0]
+            else:
+                tr.telemetry(m)
             while (k + 1) / 41 + lat + a.extra_latency <= now[0]:
                 k += 1
                 if k % a.every or rng.random() < float(dom.frame_drop):

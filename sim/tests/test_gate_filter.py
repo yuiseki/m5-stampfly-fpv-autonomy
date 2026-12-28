@@ -537,3 +537,34 @@ def test_beside_the_gate_after_a_blind_spell_corners_are_not_believed(u, moves):
     before = f.x[1]
     f.frame(0.03, uv, vis if vis.sum() >= 3 else np.ones(8, bool))
     assert (abs(f.x[1] - before) > 0.1) == moves
+
+
+def late_flight(orders):
+    """0.5 m/s forwards, then told to brake with 0.3 rad; the telemetry of the last 0.36 s has not come yet. Error of the position [m]."""
+    cfg = config.load(overrides=["setup=loop_milk_carton_treadmill"])
+    f, u, v, pitch, h = GateFilter(cfg), -0.9, 0.5, 0.0, 0.86
+    f.telemetry(-0.02, np.zeros(3), np.array([v, 0.0, 0.0]), h)
+    f.x, f.t, f.last_fix = np.zeros(N), 0.0, 0.0
+    f.x[:4], f.x[9] = (u, 0.0, f.hgate - h, v), 1.0
+    f.C = np.diag([.02, .02, .02, .05, .05, .05, .02, .02, .02, .05, .02, .02]) ** 2
+    for i in range(1, 41):
+        t = 0.02 * i
+        told = 0.3 if t > 0.42 else 0.0
+        if orders:
+            f.order(t, 0.0, told, 0.0)
+        pitch += (1 - np.exp(-0.02 / 0.07)) * ((0.3 if t > 0.45 else 0.0) - pitch)
+        v -= 0.02 * 9.81 * np.tan(pitch)
+        u += 0.02 * v
+        if t <= 0.44:
+            f.telemetry(t, np.array([0.0, pitch, 0.0]), np.array([v, 0.0, 0.0]), h)
+        if i % 2 == 0:
+            f.frame(t - 0.03, np.zeros((8, 2)), np.zeros(8, bool))
+    return f.state(0.8).p[0] - u, f
+
+
+def test_while_the_telemetry_is_late_it_goes_by_the_orders():
+    err, f = late_flight(True)
+    assert abs(err) < 0.05 and abs(late_flight(False)[0]) > 0.14                    # after 0.36 s of braking
+    assert f.waiting and f.t <= 0.48                                              # pictures wait for the telemetry of their time
+    f.telemetry(0.8, np.zeros(3), np.zeros(3), 0.86)
+    assert not f.waiting

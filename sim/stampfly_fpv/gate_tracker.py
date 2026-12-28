@@ -47,7 +47,11 @@ class GateTracker:
             return
         with self._lock:
             self.filter.use_velocity = flying
-            self.filter.telemetry(self.clock() if t is None else t, telem.att, telem.vel, height,
+            # true when the vehicle sent it, not when it came (sfa.link.Link: late)
+            if t is None:
+                t = self.clock() - getattr(telem, "late", 0.0)
+                t = max(t, self.filter.tel[-1][0] + 1e-4) if self.filter.tel else t
+            self.filter.telemetry(t, telem.att, telem.vel, height,
                                   tof=telem.tof_bottom_mm / 1000.0)
 
     def look(self):

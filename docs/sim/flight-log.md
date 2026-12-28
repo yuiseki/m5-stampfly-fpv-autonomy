@@ -9,7 +9,7 @@ Every flight of a learned policy on the real vehicle, with the failures and what
 | 2026-12-08 to 25 | Student policy, straight from images to sticks | 6 flights, 0 passes |
 | 2026-12-26 | Position from the gate's corners | 3 of 7 passed |
 | 2026-12-27 | The same, computed on a Raspberry Pi 5 alone | 8 of 10 passed. The last two without touching the gate and without a sudden climb |
-| 2026-12-28 | Three laps through one gate | 8 flights, none did three laps. Five passed the gate once |
+| 2026-12-28 | Three laps through one gate | 9 flights, none did three laps. Six passed the gate, the ninth did one lap and passed it again |
 
 The program or its settings changed between flights, so none of these numbers is a success rate.
 
@@ -147,7 +147,7 @@ Some more flights landed before going to the gate because of the battery or the 
 
 ## 2026-12-28: three laps through one gate
 
-The gate stood on a treadmill, 25 cm from a wall on the left. Six flights for laps, and none did three.
+The gate stood on a treadmill, 25 cm from a wall on the left. Nine flights for laps, and none did three.
 
 ### Flight 1
 
@@ -223,3 +223,13 @@ Passed the gate, stopped, began to move aside to the right and caught the right 
 - That alone did not help much. Stopping behind the gate and then moving aside leaves room for errors of about 0.2 m between the post and the chair. With this flight's error 10 to 15 of 40 simulated flights did three laps, whatever numbers we tried.
 - Fix 2: it does not stop any more. `TurnPhase` (`--turn RADIUS SPEED`) flies half a circle behind the gate, as racing pilots do in a "ladder": through one gate, round, and through the next in the same direction. The idea and the numbers to begin with came from an answer in a chat of drone builders. The bank for the speed is fed forward, the velocity is corrected, the position only a little. It needs 15 to 20 degrees of bank and leaves about 0.3 m on both sides.
 - In the room model 79 of 80 simulated flights did three laps with this flight's error, and 233 of 240 over all conditions. With 0.8 instead of 1.0 m/s on the way back and new random numbers: 119 of 120. This has not been flown yet.
+
+### Flight 9
+
+The first full lap: through the gate, half a circle behind it without stopping, back beside it, and through it a second time. Then it flew straight on into the clothes behind the gate and fell. 12 s in all.
+
+- The radio was the cause. From an order to the answer that it had arrived usually takes 0.02 s; here it took up to 0.32 s in the first half circle and 0.39 s in the second pass. The pictures show the vehicle in the opening at 10.5 s, but the range sensor's reading of the stool came at 10.96 s. The ground took it for a reading of now, believed the vehicle was still in front of the gate and did not turn.
+- The first half circle was too wide for the same reason. It came back over the bed, about 1.3 m beside the gate instead of 0.7 m.
+- Before take-off only 10 of 15 pings had been answered. The check repeated itself, got 13 and let it go. A few minutes later, in five minutes on the floor with the video running, no frame was later than 22 ms. We do not know what disturbed the radio.
+- Fixes. Telemetry carries the vehicle's clock, so `sfa/link.py` now knows how late each frame is, and the filter uses it as of when it was sent. While it is late, the filter goes by the orders it has sent, and pictures wait for the telemetry of their time. No pass begins while telemetry is more than 80 ms late. The check before take-off asks for 14 of 15 pings.
+- In the simulator with telemetry up to 0.38 s late now and then (`closed_loop_gate.py --late 5 0.38`): 13 of 40 flights did three laps when the ground did not know of the delay, 12 of 40 when it only put the readings at their right time, and 27 of 30 when it also went by its orders. This has not been flown yet.

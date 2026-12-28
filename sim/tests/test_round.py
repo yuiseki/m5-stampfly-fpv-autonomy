@@ -12,7 +12,7 @@ class World:
     """A vehicle that tilts at once, seen by a tracker without error. In the gate frame, heading included."""
     def __init__(self, p, yaw=0.0, see=lambda p, yaw: True):
         self.p, self.v, self.yaw, self.t, self.see, self.seen = np.array([*p, 0.0]), np.zeros(3), yaw, 0.0, see, 0.0
-        self.n, self.filter, self.path = 0, SimpleNamespace(used=8, go_on=False), []
+        self.n, self.filter, self.path = 0, SimpleNamespace(used=8, go_on=False, attitude=lambda t: (0.0, 0.0, self.yaw)), []
 
     def state(self, now):
         self.seen = now if self.see(self.p, self.yaw) else self.seen
@@ -253,3 +253,21 @@ def test_it_is_not_through_before_the_stools_edge():
     assert ph.step(0.02, w.telem())[1] == "through the gate"
     w.filter.edge_t, w.p[0] = -5.0, 0.46                                         # an edge it missed does not hold it for ever
     assert ph.step(0.04, w.telem())[1] == "through the gate"
+
+
+def test_no_pass_begins_while_the_telemetry_is_late():
+    from stampfly_fpv.runner import GatePhase
+    w = World((-1.05, 0.0))
+    late = lambda s: SimpleNamespace(**vars(w.telem()), late=s)                                    # noqa: E731
+    back = BackPhase(SimpleNamespace(guide=True), w, 1)
+    back.at = 3
+    for i in range(50):
+        assert back.step(0.02 * i, late(0.3))[0] == "sticks"
+    assert [back.step(1.0 + 0.02 * i, late(0.01))[1] for i in range(12)][-1] == "in front again"
+    pilot = SimpleNamespace(guide=True, reset=lambda h: None, act=straight, act_hist=np.zeros((4, 4)))
+    ph = RoundPhase(pilot, w, 0.75, 60.0, 0.2125, laps=3, turn=(0.35, 0.8))
+    assert ph.step(0.0, late(0.01))[0] == "sticks" and isinstance(ph.part, GatePhase)
+    assert ph.step(0.02, late(0.3))[0] == "sticks" and isinstance(ph.part, BackPhase) and ph.part.at == 3 and ph.retries == 2
+    ph.part = ph._gate()
+    w.p[0] = -0.3                                                                                   # too near to wait: on
+    assert ph.step(0.04, late(0.3))[0] == "sticks" and isinstance(ph.part, GatePhase)

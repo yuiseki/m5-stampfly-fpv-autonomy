@@ -74,6 +74,9 @@ ON_TOP, OFF_TOP = 0.075, 0.05   # [m], [s] the range says "over the stand's top"
                              # its end after so long without: over the stool the real one gave nothing for one reading now and then
 EDGE_SD, EDGE_DOUBT = 0.04, 0.30     # [m] how well such an edge tells where the vehicle is, and how wrong the filter may be there, whatever it thinks:
                              # in the last 0.4 m, where hardly a corner fits, it got 0.24 m ahead of the vehicle (flight 8 of 2026-12-28)
+BEHIND, WAIT = 0.03, 0.6     # [s] telemetry older than this is late: until it comes the vehicle is where its orders take it. A picture waits for the
+                             # telemetry of its time, but no longer than WAIT
+OBEYS, TILTS = 0.03, 0.07    # [s] an order takes this long to work, and the attitude follows it with this time constant
 REAR_FROM = 0.35       # [m] behind the gate its corners can be in view again
 
 
@@ -125,6 +128,8 @@ class GateFilter:
         self.edge_t = -np.inf        # when an edge last told the position
         self.top_since = self.top_last = None    # over the stand's top by the range: from when to when
         self.stepped = -np.inf       # when the floor last changed its height
+        self.waiting = []                # pictures newer than the newest telemetry
+        self.orders = deque(maxlen=150)  # (t, roll, pitch [rad], yaw rate [rad/s]) as sent
         self.starts = []
         self.elsewhere = 0           # images in a row that disagree with the filter
         self.last_fix = self.found_again = -np.inf
@@ -181,6 +186,8 @@ class GateFilter:
             trust_climb = self.steady_climb or t > self.stepped + CLIMB_WRONG
         self.tel.append((t, np.asarray(att, float), np.asarray(vel, float), float(height), trust_h, trust_climb,
                          down if tof is not None and tof > 0.0 else None, self.floor))
+        while self.waiting and (self.waiting[0][0] <= t + BEHIND):
+            self._frame(*self.waiting.pop(0))
         if tof is not None and self.edges and self.x is not None:
             self._edge(t, float(own_height) - down if tof > 0.0 else None)
 
@@ -201,6 +208,7 @@ class GateFilter:
             self.top_since = None
 
     def _at_edge(self, now, t, entering):
+        now = max(now, self.t)                                               # pictures newer than this range have been used already
         s = self.state(now)
         front, back, side = self.edges
         way = 1 if s.v[0] > 0 else -1
@@ -217,8 +225,18 @@ class GateFilter:
         self.C[PU, PU] += EDGE_DOUBT ** 2
         self.x, self.C = self._scalar(self.x, self.C, H, r, EDGE_SD)
 
+    def order(self, t, roll, pitch, yaw_rate):
+        """What the vehicle was told at t: attitude [rad] and yaw rate [rad/s]."""
+        self.orders.append((t, roll, pitch, yaw_rate))
+
     def frame(self, t, uv, use):
         """Corners of the image captured at t: pixels (8, 2) and which of them were detected."""
+        self.waiting.append((t, uv, use))
+        while self.waiting and (not self.tel or not self.orders or self.waiting[0][0] <= self.tel[-1][0] + BEHIND
+                                or self.waiting[0][0] < t - WAIT):
+            self._frame(*self.waiting.pop(0))
+
+    def _frame(self, t, uv, use):
         uv = np.asarray(uv, float)
         use = np.asarray(use, bool) & (uv > EDGE).all(1) & (uv < np.array([639.0, 479.0]) - EDGE).all(1)
         self.used = 0
@@ -238,6 +256,10 @@ class GateFilter:
             self.floor += 0.05 * (self.hgate - self.x[PW] - self.ranges[-1][1] - self.floor) if self.tel[-1][4] else 0.0
         self._check(t, uv, use)
 
+    def attitude(self, t):
+        """Roll, pitch, yaw at t, as measured or, while the telemetry is late, as ordered."""
+        return self._at(t)[1]
+
     def state(self, t):
         x, C = self._advance(self.x, self.C, self.t, max(t, self.t), correct=False)
         return State(x[:3], x[3:6], float(x[PSI] + self._at(t)[1][2]), np.sqrt(np.diag(C)), t - self.last_fix)
@@ -246,6 +268,18 @@ class GateFilter:
     def _at(self, t):
         """Telemetry interpolated at t (held at the ends)."""
         T = self.tel
+        if t > T[-1][0] + BEHIND and self.orders:                       # not heard of yet: as ordered since the last that was
+            t0, att, *rest = T[-1]
+            r, p, y = att
+            at = t0
+            while at < t - 1e-6:
+                dt = min(0.02, t - at)
+                o = next((q for q in reversed(self.orders) if q[0] + OBEYS <= at + dt + 1e-9), None)
+                if o is not None:
+                    f = 1.0 - np.exp(-dt / TILTS)
+                    r, p, y = r + f * (o[1] - r), p + f * (o[2] - p), y + dt * o[3]
+                at += dt
+            return (t, np.array([r, p, y]), *rest)
         if t >= T[-1][0]:
             return T[-1]
         for i in range(len(T) - 1, 0, -1):
@@ -282,7 +316,7 @@ class GateFilter:
             x[[BX, BY]] *= keep
             q[BX] = q[BY] = FLOW_SD ** 2 * (1 - keep ** 2)
             C = F @ C @ F.T + np.diag(q)
-            if correct:
+            if correct and not (self.orders and t0 + (i + 0.5) * dt > self.tel[-1][0] + BEHIND):         # nothing was measured then
                 c, s = np.cos(x[PSI]), np.sin(x[PSI])
                 vt = np.array([c * x[VU] + s * x[VV], -s * x[VU] + c * x[VV]])
                 H = np.zeros((4, N))
