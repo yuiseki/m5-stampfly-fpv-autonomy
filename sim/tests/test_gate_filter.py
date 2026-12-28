@@ -416,3 +416,40 @@ def test_sinking_onto_the_gates_lower_bar_is_seen(sink):
             f.x, f.C = f._advance(f.x, f.C, f.t, t, correct=True)
             f.t = t
             assert abs(f.hgate - f.x[2] - height(t)) < 0.05, t
+
+
+def blind(rows, u=0.55, vu=0.0, floor=0.0):
+    """The lap filter without corners, behind the gate: rows of (true height, what lies under, climb rate [m/s], range or None: the true one) at 50 Hz.
+    Yields its height."""
+    f = GateFilter(config.load(overrides=["setup=loop_milk_carton_treadmill"]))
+    f.x, f.t = np.zeros(N), 0.0
+    f.x[:6] = u, 0.0, f.hgate - rows[0][0], vu, 0.0, -rows[0][2]
+    f.x[9] = 1.0
+    f.C = np.diag([.03, .03, .03, .15, .15, .12, .02, .02, .02, .1, .1, .1]) ** 2
+    f.floor = floor
+    for i, (h, under, climb, tof) in enumerate(rows):
+        t = 0.02 * (i + 1)
+        f.telemetry(t, [0.0, 0.0, 0.0], [vu, 0.0, -climb], h, tof=h - under if tof is None else tof)
+        f.x, f.C = f._advance(f.x, f.C, f.t, t, correct=True)
+        f.t = t
+        yield f.hgate - f.x[2], f
+
+
+@pytest.mark.parametrize("rate", [-0.55, 0.5])
+def test_sinking_or_climbing_fast_is_not_a_floor_that_changes(rate):
+    """Lap flight 6 (2026-12-28): sinking at 0.55 m/s the range changes by 6 to 8 cm in 0.1 s, a step of the floor for the filter each
+    time: the floor rose with the vehicle's fall and it thought itself level, down to 0.4 m."""
+    h = np.r_[np.full(20, 0.95), 0.95 + rate * 0.02 * np.arange(1, 41)] - (0.2 if rate > 0 else 0.0)
+    climb = np.r_[np.zeros(20), np.full(40, rate)]
+    rng = np.random.default_rng(0)
+    for (own, f), true in zip(blind([(a, 0.0, c, a + rng.normal(0, 0.01)) for a, c in zip(h, climb)]), h):
+        assert abs(own - true) < 0.06 and f.floor < 0.03
+
+
+def test_the_floor_behind_the_stool_is_found_after_a_gap_in_the_ranges():
+    """The same flight: from the stool the ranges went 0.27, 0.30, 0.33, nothing for 0.14 s, and 0.88 on the floor behind it. With no range
+    in the last 0.1 s to compare with, that was no step: it kept the stool's height for the floor's."""
+    ranges = [0.30] * 10 + [0.296, 0.328, 0.36] + [0.0] * 6 + [0.883] * 40
+    for i, (own, f) in enumerate(blind([(0.88, 0.0, 0.0, r) for r in ranges], u=-0.05, vu=0.7, floor=0.5775)):
+        assert abs(own - 0.88) < 0.05, i
+    assert f.floor < 0.03

@@ -111,7 +111,8 @@ class GateFilter:
         self.x = self.C = self.t = None
         self.restarts = self.moved = self.doubts = 0
         self.tel = deque(maxlen=200)
-        self.ranges = deque(maxlen=20)   # (t, range to the floor straight down, height) of the last telemetry rows
+        self.ranges = deque(maxlen=20)   # (t, range to the floor straight down, height, climbed) of the last telemetry rows
+        self.climbed = 0.0           # [m] since the start by its climb rate, where that is believed over edges
         self.floor = 0.0             # [m] height of what is under the vehicle above the floor it started from
         self.stepped = -np.inf       # when the floor last changed its height
         self.starts = []
@@ -139,25 +140,32 @@ class GateFilter:
         trust_h, trust_climb, down = True, True, None
         if tof is not None:
             down = float(tof) * np.cos(att[0]) * np.cos(att[1])
+            if self.steady_climb and self.tel:                        # its own movement is no step of the floor
+                self.climbed -= float(vel[2]) * min(t - self.tel[-1][0], 0.1)
             before = [q for q in self.ranges if t - STEP_WINDOW - 1e-6 <= q[0]]
             if tof <= 0.0:
                 trust_h = False                                       # no reading
             elif t < self.stepped + STEP_OVER:
                 trust_h = False                                       # crossing the edge
             else:
-                if self.ranges and self.ranges[-1][0] < self.stepped:             # across it: the height has not jumped
+                # its own height as the filter has it: the last ranges before an edge may be of the edge
+                own = None if self.x is None or not self.steady_climb or not self.ranges else self.hgate - self.state(t).p[2]
+                # no range for a while, and now one that does not fit: the floor changed meanwhile
+                gap = own is not None and not before and abs(down + self.floor - own) > STEP
+                if self.ranges and (self.ranges[-1][0] < self.stepped or gap):    # across it: the height has not jumped
                     # never below the floor it started from: off the stool in two steps once made a floor 43 cm deep, and the
                     # vehicle, too low by that much as it thought, climbed to 1.1 m behind the gate
-                    self.floor = max(self.ranges[-1][2] - down, 0.0)
+                    was = self.ranges[-1][2] if own is None else own
+                    self.floor = max(was - down, 0.0)
                     if self.x is not None and self.over_stand(self.x[PU], 0.15, self.x[PV]):       # known heights here
                         self.floor = min((*self.known, self.floor), key=lambda f: abs(f - self.floor) + KNOWN * (f not in self.known))
                     before = []
-                if before and abs(down - before[0][1]) > STEP and self.x is not None:
+                if before and abs(down - before[0][1] - (self.climbed - before[0][3])) > STEP and self.x is not None:
                     self.stepped, trust_h = t, False
                     while len(self.ranges) > 1 and self.ranges[-1][0] > before[0][0]:         # rows of the edge itself
                         self.ranges.pop()
                 else:
-                    self.ranges.append((t, down, down + self.floor))
+                    self.ranges.append((t, down, down + self.floor, self.climbed))
             height = down + self.floor
             trust_climb = self.steady_climb or t > self.stepped + CLIMB_WRONG
         self.tel.append((t, np.asarray(att, float), np.asarray(vel, float), float(height), trust_h, trust_climb,
