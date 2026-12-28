@@ -1,0 +1,173 @@
+# Flight log
+
+English | [日本語](flight-log.ja.md)
+
+Every flight of a learned policy on the real vehicle, with the failures and what we found out about their causes. Unless noted otherwise, the numbers are measurements from the flight records (`flights/<time>-policy.csv`, telemetry at 50 Hz) and the XIAO's video. We do not show pictures of the room.
+
+| Date | Method | Result |
+|---|---|---|
+| 2026-12-08 to 25 | Student policy, straight from images to sticks | 6 flights, 0 passes |
+| 2026-12-26 | Position from the gate's corners | 3 of 7 passed |
+| 2026-12-27 | The same, computed on a Raspberry Pi 5 alone | 8 of 10 passed. The last two without touching the gate and without a sudden climb |
+| 2026-12-28 | Three laps through one gate | 3 flights, none did three laps. One passed the gate once |
+
+The program or its settings changed between flights, so none of these numbers is a success rate.
+
+## 2026-12-08: the first four attempts
+
+Conditions:
+
+- Policy: the student `student_room_dnl`, trained with the room by day and night as the background, 0.06 s of jitter in the video's delay and 0 to 15 % of missing frames.
+- Gate: one cardboard gate ([dimensions](real-room.md)).
+- Tool: `sim/scripts/fly_policy.py`. Take off, 4 s of position hold, sticks to the policy, back to position hold, land.
+- Oldest frame allowed: `--max-frame-age 0.3` (0.15 s by default), because on the floor at the start the video paused for more than 150 ms several times in 10 s.
+
+| Attempt | Start, from the gate's front face | Policy's time | Result |
+|---|---|---|---|
+| 1 | About 0.7 m (from the gate's size in the video) | 4.5 s | Went back 0.48 m and sank from 0.58 m to 0.27 m |
+| 2 | | | 3.84 V at rest: the tool refused to take off (`--min-start-bat 4.0`) |
+| 3 | 1.0 m | 4.5 s | About 0.5 m forward, in front of the opening when the time was up |
+| 4 | 1.0 m | 6.0 s | Height between 0.41 and 0.81 m, 0.35 m forward, below the opening when the time was up |
+
+All three flights ran through take-off, hold, policy and landing without an abort, and none passed the gate. In the first, the start was closer than in training (0.8 to 1.1 m), the top of the gate was out of the picture, and the policy backed off until it saw all of it.
+
+### Why it did not hold its height
+
+The policy's throttle averaged 0.71 and reached 0.87, never 1.0. The vehicle had thrust left, but the policy did not ask for enough. Compared by the throttle needed to hover (commanded thrust / 0.672 N), the real vehicle was much heavier, or weaker, than the simulated one:
+
+| | Throttle in hover |
+|---|---|
+| Real vehicle, position hold (12 flights) | 0.66 to 0.74 (mean of each flight) |
+| Simulated vehicle, nominal | 0.605 |
+| 2000 randomised simulated vehicles | mean 0.576, 95th percentile 0.674, only 1.1 % at 0.70 or above |
+
+With a simulated vehicle matched to the real one (40 g, thrust efficiency 0.82), the same student did far worse in the simulator:
+
+| Vehicle | Nominal | Randomised |
+|---|---|---|
+| As simulated until then | 0.965 | 0.578 |
+| Matched to the real throttle in hover | 0.375 (0.625 collisions) | 0.086 (0.863 collisions) |
+
+In hover, the diagonal motor pairs of the real vehicle were also 0.05 to 0.24 apart in duty. We take this as the effort against a constant yaw torque. The pair that works harder reaches 100 % first, so there is less room to climb. The simulator had nothing like it.
+
+### What we changed
+
+- Nominal thrust efficiency 0.85 and battery 4.10 V; randomised efficiency 0.72 to 1.10, battery 3.85 to 4.30 V, internal resistance 0.07 to 0.15 Ω.
+- A constant yaw torque of up to ±5e-4 N m, with the yaw rate loop's integrator already holding it at the start of an episode.
+- The student's throttle, in and out, is now relative to the throttle in hover (`train_student.py --relative-throttle`). The teacher knows the mass and the thrust. The student can only guess them from images. In flight, `fly_policy.py` measures the throttle in hover during the last second of position hold.
+
+Success rates in the changed simulator (256 episodes, with the measured link conditions):
+
+| Student | Night, nominal | Night, randomised | Day, nominal | Day, randomised |
+|---|---|---|---|---|
+| `student_room_dnl` (flown on 12-08) | 0.492 | 0.398 | 0.434 | 0.395 |
+| `student_room_heavy` (trained on for 80 iterations) | 0.531 | 0.312 | 0.598 | 0.383 |
+| `student_room_rel` (relative throttle, 120 iterations) | 0.969 | 0.672 | 0.914 | 0.684 |
+
+## 2026-12-08: flights 5 and 6 (`student_room_rel`)
+
+| Attempt | Policy's time | Result |
+|---|---|---|
+| 5 | 6.0 s | Right in front of the opening, 0.21 m before the gate, and stayed there until the time was up |
+| 6 | 60 s planned | Stopped by the height limit after 3.7 s (range 0.23 m). Landed normally |
+
+- We measured the position in flight 5 by registering the XIAO's frames in a COLMAP model of the room (234 of 239 frames, median reprojection error 2.7 px).
+- The vehicle's own estimate from optical flow read the distance 40 % short (0.54 m instead of 0.79 m). `--max-distance` uses that estimate, so the vehicle can go half as far again.
+- In flight 6, 15 % of the frames the policy used were broken JPEGs, cut off or mixed from two frames. OpenCV returned them as images, and the policy answered with large sticks and sank. Flight 5 had 1 %, flights 3 and 4 none. The receiver now drops every frame libjpeg warns about (`stampfly_fpv/jpeg_strict.py`).
+
+### Speed through the gate
+
+Until 2026-12-08 `pass_speed` in `evaluate.py` measured the speed after stopping behind the gate, not the speed through it. Measured again (256 episodes, night background, measured link conditions):
+
+| Policy | Nominal: success / time / speed | Randomised: success / time / speed |
+|---|---|---|
+| Teacher `teacher_heavy` | 1.000 / 1.88 s / 0.38 m/s | 0.785 / 2.29 s / 0.22 m/s |
+| Teacher `teacher_pass` | 1.000 / 1.80 s / 0.49 m/s | 0.773 / 2.00 s / 0.42 m/s |
+| Student `student_room_rel` | 0.969 / 2.23 s / 0.30 m/s | 0.668 / 2.82 s / 0.28 m/s |
+| Student `student_room_pass` | 0.895 / 1.82 s / 0.50 m/s | 0.691 / 2.23 s / 0.42 m/s |
+
+The two `_pass` policies were trained on with a reward for the speed through the gate (`reward.pass_speed` 10 per m/s, up to 0.4 m/s).
+
+## 2026-12-25: flight 7 (`student_room_pass`)
+
+It reached the lower right corner of the opening, hit the right post after 3.4 s and fell. The vehicle stopped its motors by itself.
+
+- It had enough drive forward this time: 0.72 m by its own estimate, still 0.2 to 0.3 m/s just before the post.
+- It drifted 0.42 m to the right. It moved right from 1.2 s on, and sticks to the left came only in the last 0.4 s, with the post right in front.
+- The video ran at about 41 fps without a single broken frame. This failure was not caused by the video.
+
+The same day we weighed the vehicle: 46.66 g with the 320 mAh battery and 46.83 g with the 300 mAh one. We had assumed 40 g and trained on 38 to 46 g, so the real vehicle was outside the range. With the measured mass the model matches a real hover (motor duty 0.785, measured 0.778). The difference between the diagonal motor pairs was 0.91 to 0.65, the other way round than on 2026-12-06. We do not know why it changes.
+
+After this flight we gave up going straight from images to sticks.
+
+## 2026-12-26: position from the corners, the first passes
+
+The gate of milk cartons (opening 42.5 cm, `setup=milk_carton_gate`) on a round stool, starting 1.1 m in front of it, no external camera. **3 of 7 flights passed and landed on the other side.**
+
+| Flight | Result |
+|---|---|
+| 1 | In the middle of the opening the vehicle took the stool for the floor and ended stick mode. It hit the stool and fell |
+| 2 | Ended in the middle for the same reason, but coasted through and landed |
+| 3 | Passed without touching. Then it misjudged its height and rose to about 1 m |
+| 4 | Passed under the policy's control up to 0.3 m behind the gate, and landed. Rose to about 1.1 m on the way |
+| 5 | Lost its balance in position hold and fell before going to the gate |
+| 6 | Lost the gate 1 m in front of it and landed |
+| 7 | Judged itself 17 cm below the centre at 18 cm from the gate, stopped and landed |
+
+- **Battery.** In the 8 flights that day, the 5 whose voltage dropped by 0.32 to 0.40 V from rest to hover flew well. The 3 with 0.49 to 0.52 V (flights 5 and 6 and a separate hover) fell or lost the gate. The voltage at rest does not tell them apart.
+- **Yaw.** In position hold the difference between the diagonal motor pairs changes a lot every few seconds, and one pair can reach 100 %. We do not know the cause.
+- **Speed.** 0.5 to 0.7 m/s just before the gate, because the reward for speed stopped growing at 0.4 m/s (`reward.pass_speed_cap`).
+
+## 2026-12-27: on a Raspberry Pi 5 alone, passes without a touch
+
+Everything ran on a Raspberry Pi 5: telemetry, corners, policy and commands. One image took about 29 ms. Same gate, on the stool.
+
+| Time | Result |
+|---|---|
+| 08:34 | Passed and landed. Almost stopped just before the gate |
+| 08:45 | Passed fast, then came down fast to the floor |
+| 09:54 | Sank in front of the gate and landed on the stool |
+| 12:44 | Passed, stopped 18 cm behind it, was drawn back by position hold and touched the frame. GUIDE from here on |
+| 14:30 | Passed without touching. Rose to 1.1 m afterwards |
+| 16:12 | Passed without touching. Rose during the pass |
+| 18:52 | Turned left by more than a full circle before going to the gate, and landed |
+| 18:58 | Passed. Rose by about 30 cm during the pass |
+| 19:45 | Passed without touching. No sudden climb any more |
+| 20:18 | Passed without touching, 2.4 s after take-off |
+
+Some more flights landed before going to the gate because of the battery or the link, or did not take off.
+
+**The climb over the stool.** The edge of the stool takes 0.1 to 0.2 s to pass through the range sensor's field of view. The range shrinks by 3 to 11 cm per sample, and the vehicle's estimator took that for a fall and added thrust. `firmware/app/floor_step.hpp` keeps a second height that relies mainly on the accelerometers. When the range disagrees with it, the floor has changed. An earlier version that only looked at the size of single changes never triggered on the real vehicle, because our simulated stool had sharp edges.
+
+**Yaw.** The unexplained torque is still there, up to about 9e-4 N m by the motor commands (the limit is 1.2e-3 N m). It changes over seconds, and it also appears in flights whose battery hardly sagged.
+
+## 2026-12-28: three laps through one gate
+
+The gate stood on a treadmill, 25 cm from a wall on the left. Three flights with a policy for laps, and none did three.
+
+### Flight 1
+
+Broken off inside the opening. The vehicle went into position hold just above the gate and the stool, lost its balance about 0.8 s later and fell.
+
+- The filter on the ground had the height wrong. In front of the stool the treadmill has a motor hood, 28 cm high, and the range sensor measured its top. Near the gate the filter allowed only three surfaces: the floor, the 13 cm belt and the stool's seat. It took the hood for the belt and the vehicle for 16 cm too low. In the video, the vehicle was well above the lower edge of the opening.
+- The simulator had no hood either, so its 72 of 80 had not shown this. With a hood, the same failure appeared and only 3 of 40 flights did three laps.
+- Two fixes. Surfaces found on the way count as well. And when a late image is processed together with older ranges, the height of the surface is taken from that time too. After this, 105 of 120 simulated flights did three laps.
+
+### Flight 2
+
+Passed the gate, then rose behind it and hit the wall on the left.
+
+- Up to turning left behind the gate, it was within what the simulator shows.
+- Then the range sensor read 14 cm and 6 cm right after 56 cm. The vehicle took that for a fall at 2.5 m/s and went to full thrust. After several edges in a row, the old `floor_step.hpp` was no longer sure of its height and believed the range as it was.
+- At the same time the vehicle turned past 180 degrees and the policy asked to go left. In the simulator, 48 of 51 passes that turned that far still came out on the right, so the turn alone does not explain it. We think the motors at their limit added to it, but have not confirmed that.
+
+We rewrote `floor_step.hpp`. The old version asked whether the range fits a floor it knows. The new one asks whether the vehicle can have moved like that since the last sample. In tests with random edges, gaps and stray readings, the climb rate was off by more than 1 m/s in 367 of 1200 runs before and in 2 of 1200 now. In the records of 13 real flights it wrongly reported a changed floor in 2 % of the samples.
+
+### Flight 3
+
+Touched the lower bar of the gate inside the opening and fell.
+
+- The vehicle's new height estimate was right. When it passed 8 cm above the bar, the range and the bar's height gave 0.73 m, and the vehicle said 0.75 m.
+- The filter on the ground was wrong. Near the stand it did not use the vehicle's climb rate, and it threw away ranges that fitted no surface it knew. So it did not notice that the vehicle was sinking and kept asking for full descent for about 0.8 s.
+- Fix: the filter uses the climb rate everywhere (`estimator.steady_climb`) and knows the top of the lower bar. Replaying this flight, the largest error of the height fell from 55 cm to within 3 cm of the vehicle's own value. This has not been flown yet.
+- The policy also turned the wrong way. It had learned to turn about to the left, towards the wall 25 cm away, because that takes less turning. All three flights went wrong around that turn. We are training policies that turn to the free side (`reward.wrong_turn`).

@@ -1,60 +1,64 @@
-# 実際の部屋をシミュレーターの背景にする
+# Using a real room as the simulator's background
 
-合成の部屋 (無地の壁、市松やフローリングの床) で学習した生徒は、実際の部屋の画像ではゲートを見分けられませんでした ([結果](results.md) の「段ボールのゲートと狭い部屋」)。そこで、飛ばす部屋を写真から 3D に復元し、その見た目をシミュレーターの背景にします。ゲートとその台はシミュレーター自身が描くので、実物のゲートが出来上がる前でも背景だけを用意できます。
+English | [日本語](real-room.ja.md)
 
-部屋の写真、復元、焼いた背景、そこから学習した方策は、どれも撮った人の私的な空間の写しです。`sim/local_backgrounds/` と、名前に `_room` を含む `sim/checkpoints/`、`sim/results/` の下は git の対象外にしてあります。
+This belongs to the first approach, the student that goes from images to sticks. The approach that flies now only needs some photos of the room without the gate ([gate-state.md](gate-state.md#train-your-own)).
 
-## 流れ
+Students trained in synthetic rooms (plain walls, checkerboard or wooden floors) could not tell the gate from other things in images of a real room ([results](results.md#cardboard-gate-in-a-small-room)). So we reconstruct the room in 3D from photos and use its looks as the simulator's background. The simulator draws the gate and its stand itself, so you can prepare the background before the real gate exists.
 
-1. 部屋の写真を撮る (スマートフォン数百枚と、機体の XIAO の映像)。
-2. COLMAP で写真の位置と向きを求め、XIAO のフレームも同じモデルに登録する。
-3. 寸法の分かる物 (ゲートを載せる台) から縮尺と床を決め、ゲートの位置と向きを復元の座標で表す。
-4. 3D Gaussian Splatting (作者は [Brush](https://github.com/ArthurBrussee/brush)) で部屋を学習し、ゲートと台を含む箱の中のガウシアンを取り除く。
-5. 飛ぶ範囲に格子を置き、各点で立方体の 6 面を描いて背景にまとめる (`scripts/bake_background.py`)。
-6. 背景を入れた環境で生徒を学習し直す (`course.background`、`randomize.background_prob`)。
+Photos of a room, its reconstruction, the baked background and the policies trained on it are all copies of someone's private space. `sim/local_backgrounds/` and everything with `_room` in its name under `sim/checkpoints/` and `sim/results/` is ignored by Git.
 
-## 1. 写真
+## Steps
 
-- 露出とピントを固定して撮ります。動画から切り出すより写真の方が鮮明です。
-- 機体が実際に飛ぶ位置と向きから撮った写真が要ります。3DGS は、撮った視点から離れるほど崩れます。作者の部屋では、光軸が 30° 以内で向きの揃った写真が 0.3 m 以内にある位置ではよく描けました。0.9 m 以上離れると、使えないほど崩れました (目視の分類と、最も近い写真までの距離の実測)。ゲートの奥側 (機体が通過後に止まる側) を向いた写真も忘れずに撮ってください。作者はこれを撮っておらず、奥側の背景はぼけています。
-- 夜の窓は部屋を映し込みます。映り込みは窓の奥にある物として復元されます。
-- 白い壁は模様が無いので、写真の位置合わせに使える点が少なくなります。
-- XIAO を載せた機体を手に持ち、ゲートの前を何度か歩いて XIAO の映像を記録します (`host/tools/record.py --passive`)。この映像は、背景が実物と合っているかの確認と、方策を実物の画像で試すのに使います。
+1. Take photos of the room (a few hundred with a phone, plus video from the vehicle's XIAO).
+2. Work out where they were taken with COLMAP, and register the XIAO's frames in the same model.
+3. Set the scale and the floor from something of known size (the gate's stand), and express the gate's position in the model's coordinates.
+4. Train 3D Gaussian Splatting on the room (we use [Brush](https://github.com/ArthurBrussee/brush)) and remove the Gaussians inside a box around the gate and its stand.
+5. Put a grid over the space where the vehicle flies, render the 6 faces of a cube at every point, and pack them into a background (`scripts/bake_background.py`).
+6. Train the student again with that background (`course.background`, `randomize.background_prob`).
 
-## 2〜3. COLMAP と座標
+## 1. Photos
 
-- スマートフォンの写真だけで、まずモデルを作ります。作者の例では、Pixel 7 の写真 271 枚を 2040×1536 に縮め、SIFT と総当たりの照合、インクリメンタルの mapper で 271 枚すべてが登録されました。
-- XIAO のフレームは、鮮明なもの (ラプラシアンの分散が大きいもの) を選び、別のカメラとして足します。XIAO の内部パラメーター (`configs/default.yaml` の `camera`) は固定します。作者の例では 342 枚中 335 枚が登録されました。
-- 縮尺は、台の天板の辺の長さと床からの高さの 2 通りで求め、差は 0.6% でした。床は、高さの最も低い点に平面を当てて決めます。
-- ゲートの位置と向きは、`bake_background.py` の docstring にある `gate_pose.json` の形 (`R`、`t`、`units_per_m`) で書きます。ゲートの座標は NED で、原点は開口の中心、x はゲートを通る向きです。
-- 実物のゲートができたら、ゲートを写した写真を同じモデルに登録して測ります。作者は、昼に撮った 49 枚を夜の写真のモデルに登録しました (内部パラメーターを固定、49 枚すべて登録、再投影誤差は 1 枚あたり平均 1.6〜5.7 px)。9 枚の写真で枠の角を手で 68 点取り、箱形の枠を当てはめました (残差 約 10 px、写真の距離で 5〜8 mm)。
-- 測った値は `setup=cardboard_table_short_measured` にあります。仮に置いた位置との差は、中心で 2.7 cm、向きで 1.5° でした。枠の奥行きは、仮の 1 cm に対して 4.7 cm ありました。作者の生徒をこの寸法で評価し直すと、背景ありの成功率は 0.99 / 0.77 から 1.00 / 0.75 になりました (2 本目は 0.99 / 0.79 から 0.98 / 0.73)。学習の乱数による揺れの範囲です。
-- 枠は 4.4° 傾いていました (上端が手前に寄る)。シミュレーターのゲートは傾けていません。
+- Lock exposure and focus. Photos are sharper than frames cut from a video.
+- You need photos from where the vehicle flies, looking where it looks. 3DGS falls apart away from the views it was trained on. In our room it was good within 0.3 m of a photo facing the same way (within 30°), and useless beyond 0.9 m. Also take photos looking to the far side of the gate, where the vehicle stops. We forgot them, and the background there is blurred.
+- Windows mirror the room at night. The reflections are reconstructed as things behind the window.
+- White walls have no texture, so few points there help to align the photos.
+- Hold the vehicle with the XIAO in your hand, walk past the gate a few times, and record its video (`host/tools/record.py --passive`). Use it to check the background and to try the policy on real images.
 
-## 4. 3DGS と切り取り
+## 2 and 3. COLMAP and coordinates
 
-- Brush の CLI で、写真と XIAO のフレームを合わせて 30,000 ステップ学習しました (RTX 3060 で約 27 分、ガウシアンは約 170 万個)。
-- スマートフォンの写真だけで学習すると、XIAO の画像との差が大きくなりました (PSNR が 18.2 dB から 14.7 dB に下がった)。XIAO のフレームも学習に入れてください。
-- 学習に使っていない XIAO のフレームの位置から描いて実物と比べると、近くに学習フレームがある場合は PSNR 約 29 dB、経路の区間ごと外した場合は約 18 dB でした。
-- Brush は Vulkan (wgpu) で GPU を選びます。GPU が複数ある機械では、CUDA の番号と Vulkan の番号が一致しないことがあります。作者の機械では逆でした。`DRI_PRIME=pci-<バス番号>` と `MESA_VK_DEVICE_SELECT_FORCE_DEFAULT_DEVICE=1` で、使う GPU を指定できます。
-- Brush は panic しても終了コード 0 を返すことがあります。成否は書き出された PLY の有無で判断します。
-- ゲートと台を含む箱 (作者の例では、台の中心から ±0.30 m、床の 2 cm 上から 1.15 m まで) の中に中心があるガウシアンを取り除きます。床は残します。
+- Build a model from the phone's photos first. Ours: 271 photos from a Pixel 7 scaled to 2040×1536, SIFT, exhaustive matching, incremental mapper. All 271 were registered.
+- Pick the sharp frames of the XIAO (high variance of the Laplacian) and add them as a second camera, with its intrinsics fixed (`camera` in `configs/default.yaml`). 335 of 342 were registered.
+- We took the scale from the stand in two ways, the length of its top's edge and its height above the floor. They differed by 0.6 %. The floor is a plane fitted to the lowest points.
+- Write the gate's position and direction in the format of `gate_pose.json`, described in the docstring of `bake_background.py` (`R`, `t`, `units_per_m`). The gate's coordinates are NED, with the origin in the centre of the opening and x through the gate.
+- Once the real gate exists, register photos of it in the same model and measure it. We added 49 photos taken by day to the model of the night (all registered, mean reprojection error 1.6 to 5.7 px per image), marked 68 corners of the frame by hand in 9 of them, and fitted a box-shaped frame (about 10 px, or 5 to 8 mm at that distance).
+- The measurements are in `setup=cardboard_table_short_measured`. The gate's centre was 2.7 cm and its direction 1.5° from where we had assumed them, and the frame was 4.7 cm deep, not 1 cm. The student's success rates hardly changed with the measured gate (0.99 / 0.77 to 1.00 / 0.75).
+- The real frame leaned by 4.4°. The simulated one stands upright.
 
-## 5. 背景を焼く
+## 4. 3DGS and cutting out the gate
+
+- We trained for 30,000 steps with Brush's CLI on the photos and the XIAO's frames together (about 27 minutes on an RTX 3060, about 1.7 million Gaussians).
+- Include the XIAO's frames. With the phone's photos alone, the renders were further from the XIAO's images (PSNR 14.7 dB instead of 18.2 dB).
+- For XIAO frames left out of the training, the renders reached about 29 dB with training frames nearby and about 18 dB when a whole stretch of the path was left out.
+- Brush picks a GPU through Vulkan (wgpu). With several GPUs, Vulkan's numbers can differ from CUDA's. On our machine they were reversed. Choose with `DRI_PRIME=pci-<bus>` and `MESA_VK_DEVICE_SELECT_FORCE_DEFAULT_DEVICE=1`.
+- Brush can panic and still exit with code 0. Check whether the PLY was written.
+- Remove Gaussians whose centre lies in a box around the gate and its stand (ours: ±0.30 m from the stand's centre, from 2 cm above the floor to 1.15 m). Keep the floor.
+
+## 5. Bake the background
 
 ```sh
 .venv/bin/python scripts/bake_background.py views --pose gate_pose.json --origin -1.2 -0.3 -0.23 --shape 25 7 7 \
     --step 0.1 --size 96 --out bake/
-# bake/sparse/0 (COLMAP のテキスト形式、PINHOLE、画角 90°) の各カメラで、切り取った 3DGS を bake/faces/ に描く
+# render each camera of bake/sparse/0 (COLMAP text format, PINHOLE, 90 deg field of view) from the cut 3DGS into bake/faces/
 .venv/bin/python scripts/bake_background.py assemble --views bake/views.json --faces bake/faces \
     --out local_backgrounds/room.npz
 ```
 
-- 格子は、ゲートの手前 1.2 m から奥 1.2 m まで、横 ±0.3 m、高さ 0.4〜1.0 m、0.1 m 間隔です。6 面ずつ描くので 7,350 面になり、Brush で約 2 分かかりました。背景のファイルは約 176 MB です。
-- Brush には描画だけのモードがありません。作者は、各カメラを評価用の画像として並べたデータセットを作り、学習率 0 で 1 ステップだけ回して、評価画像を保存させました。
-- 描画は、カメラの位置で格子の 8 点から立方体マップを引き、方向で色を補間します。XIAO のフレームと同じ位置から描いた背景は、実物と数画素 (1 texel 未満) の範囲で重なりました。格子の補間で失われる画質は、ほぼ 0 dB でした。画質を決めるのは面の解像度です (96 px で 19.1 dB、384 px なら 26.9 dB、どちらも 3DGS を直接描いた画像との比較)。方策の入力は 64×48 なので、作者は 96 px にしました。
+- The grid runs from 1.2 m in front of the gate to 1.2 m behind it, ±0.3 m sideways and 0.4 to 1.0 m high, every 0.1 m. That is 7,350 faces, about 2 minutes with Brush. The file is about 176 MB.
+- Brush has no mode that only renders. We made a dataset with every camera as an evaluation image, ran one step with learning rate 0, and had it save the evaluation images.
+- When rendering, the simulator looks up the cube maps at the 8 grid points around the camera and interpolates the colours by direction. Backgrounds drawn from the position of XIAO frames matched the real images to a few pixels, less than one texel. The interpolation costs almost no quality. The resolution of the faces decides it: 19.1 dB at 96 px and 26.9 dB at 384 px against renders straight from the 3DGS. The policy sees 64×48 pixels, so we use 96 px.
 
-## 6. 学習
+## 6. Training
 
 ```sh
 ROOM="--override course.background=local_backgrounds/room.npz --override randomize.background_prob=0.8"
@@ -67,43 +71,43 @@ $LIM .venv/bin/python scripts/evaluate.py --teacher checkpoints/teacher_short/te
     --override course.background=local_backgrounds/room.npz --out results/eval_room
 ```
 
-`$SHORT` は [セットアップ](setup.md) のものです。教師は背景を見ないので、学習し直す必要はありません。
+`$SHORT` is defined in [setup.md](setup.md). The teacher does not see the background, so it need not be trained again.
 
-作者の部屋での成功率です (この環境の中での実測。256 エピソード、公称 / ランダム化)。
+Success rates in our room, in the simulator (256 episodes, nominal / randomised):
 
-| 生徒 | 背景あり | 背景なし (合成の部屋) |
+| Student | With background | Without (synthetic room) |
 |---|---|---|
-| 合成の部屋だけで学習 (`student_short`) | 0.07 / 0.02 | 0.99 / 0.67 |
-| 背景だけで学習 | 0.99 / 0.82 | 0.04 / 0.04 |
+| Trained in synthetic rooms only (`student_short`) | 0.07 / 0.02 | 0.99 / 0.67 |
+| Trained with the background only | 0.99 / 0.82 | 0.04 / 0.04 |
 | `background_prob=0.8` | 0.99 / 0.77 | 0.90 / 0.47 |
 | `background_prob=0.5` | 0.98 / 0.70 | 0.99 / 0.62 |
 
-- 背景だけで学習した生徒は、背景を外すとほとんど通れません。ゲートではなく、背景との位置関係を手がかりにして飛んでいると考えます (推定)。実際の部屋でも、照明や家具が変わると同じことが起きるおそれがあります。
-- `randomize.background_prob` は、エピソードごとに背景を使う確率です。背景を使わない回は合成の部屋になります。この確率を上げると背景ありの成功率が上がり、背景なしの成功率が下がります。
-- `background_prob=0.8` で学習の乱数だけを変えた 2 本目は、0.99 / 0.79 と 0.91 / 0.54 でした。学習の乱数による揺れは ±0.05 ほどと見ています (推定)。DAgger の 1 反復あたりの勾配の歩数 (`--grad_steps`、既定 250) を 125 や 500 にしても、背景ありの成績は変わりませんでした。背景なしの公称は 0.77 (125)、0.90 (250)、0.42 (500) と大きく振れます。
-- どの生徒でも、ランダム化の失敗のうち床に落ちる 16〜18 件は、ホバーの余裕が無いドメイン (重い、推力が弱い) で起きています。教師も同じように落ちます。
+- A student trained with the background only hardly passes without it. We think it flies by where it is relative to the background, not by the gate. In a real room the same could happen when light or furniture change.
+- `randomize.background_prob` is the share of episodes that use the background. More of it helps with the background and hurts without.
+- A second student with `background_prob=0.8` and another random seed reached 0.99 / 0.79 and 0.91 / 0.54, so we estimate about ±0.05 from the seed alone. Changing the gradient steps per DAgger iteration (`--grad_steps`, 250 by default) to 125 or 500 made no difference with the background, but without it the nominal rate varied widely: 0.77, 0.90 and 0.42 for 125, 250 and 500.
+- For every student, 16 to 18 of the randomised failures are vehicles that fall to the floor because they are too heavy or too weak. The teacher loses the same ones.
 
-### 昼と夜
+### Day and night
 
-窓のある部屋は、昼と夜で見え方が大きく変わります。作者は、夜の写真で作った背景とは別に、昼に撮った写真 135 枚 (うち 123 枚が登録) とゲートの写真 49 枚で昼の 3DGS を学習し、同じ格子で昼の背景を焼きました。昼の写真は夜の写真のモデルにそのまま登録でき、`point_triangulator` で点を足しました (18.6 万点から 27.4 万点、写真の位置は動かさない)。3DGS の学習中に同じ GPU で別の COLMAP を動かしたところ、Brush は 13,200 ステップで黙って止まりました。学習中は GPU を空けてください。
+A room with windows looks very different by day and by night. Besides the background made from photos taken at night, we trained a second 3DGS from 135 photos taken by day (123 registered) and 49 of the gate, and baked it on the same grid. The photos of the day could be registered in the model of the night, and `point_triangulator` added points without moving the photos (186,000 to 274,000). While Brush was training, we ran another COLMAP on the same GPU and Brush stopped without a word at step 13,200. Keep the GPU free.
 
-`course.background` に 2 つの背景を並べると、エピソードごとにどちらかを選びます。実測したゲート (`setup=cardboard_table_short_measured`) での成功率です (256 エピソード、公称 / ランダム化)。
+With two backgrounds in `course.background`, every episode uses one of them. Success rates with the measured gate (`setup=cardboard_table_short_measured`, 256 episodes, nominal / randomised):
 
-| 生徒 | 昼の背景 | 夜の背景 | 背景なし |
+| Student | Day | Night | No background |
 |---|---|---|---|
-| 夜の背景だけで学習 (`background_prob=0.8`) | 0.00 / 0.02 | 0.98 / 0.77 | |
-| 昼と夜の背景で続けて 80 反復 (`background_prob=0.8`) | 0.99 / 0.73 | 0.99 / 0.79 | 0.82 / 0.41 |
+| Trained with the night only (`background_prob=0.8`) | 0.00 / 0.02 | 0.98 / 0.77 | |
+| Trained on with both for 80 iterations (`background_prob=0.8`) | 0.99 / 0.73 | 0.99 / 0.79 | 0.82 / 0.41 |
 
-夜の背景だけで学習した生徒は、昼の背景ではほとんど通れませんでした。昼と夜の背景で学習した生徒に、実機と同じ画像の通り道 (VGA、JPEG、縮小) で画像を渡すと、32 エピソードで昼 1.00 / 0.66、夜 1.00 / 0.72 でした。
+The student that had only seen the night hardly ever passed by day. On the real image path (VGA, JPEG, scaled down), the student trained on both reached 1.00 / 0.66 by day and 1.00 / 0.72 by night in 32 episodes.
 
 ```sh
 ROOM="--override course.background=[local_backgrounds/room_night.npz,local_backgrounds/room_day.npz] --override randomize.background_prob=0.8"
 ```
 
-この表の値は、どれもシミュレーターの中のものです。実機では、まだ確かめていません。
+All these numbers are from the simulator. On the real vehicle, students trained like this did not pass the gate ([flight log](flight-log.md)).
 
-### 実物の画像と並べる
+### Comparing with real images
 
-XIAO を載せた機体を手に持って歩いた記録から、鮮明なフレームを選んで COLMAP のモデルに登録しました。登録したフレームの位置と向きからシミュレーターで描くと、ゲートと背景は実物と同じ位置と大きさに描かれました。作者の例では、選んだ 685 枚のうち 483 枚が登録されました。`mapper` を `--Mapper.fix_existing_frames 1` で続けると、元の写真の位置を動かさずに登録できます。
+We picked sharp frames from the recording made by hand and registered them in the COLMAP model (483 of 685). Rendered from the same positions, gate and background appeared in the same place and size as in the real images. With `--Mapper.fix_existing_frames 1`, `mapper` registers new frames without moving the old photos.
 
-`scripts/shadow_vs_pose.py` は、`shadow_replay.py` の出力と、この位置と向きを突き合わせます。ゲートが画面の左右どちらにあるかと、生徒のヨーやロールの操作が合っているかを、距離の帯ごとに数えます。手で持って歩いた記録では、ゲートがほとんど画面の片側に写っていました (作者の例では 0.5〜1.5 m で、ゲートが中央の ±3° より外にあった 426 ステップのうち 4 ステップだけが左)。そのため、生徒の操作の偏りだけで一致率が高く見えます。左右を均した一致率も出しますが、片側が 5 ステップ未満なら出しません。生徒に静止画を 1 枚ずつ見せる比較も試しましたが、シミュレーターの画像でも、操作とゲートの向きの相関はほぼ 0 でした。生徒は数枚の映像の流れと自分の操作の履歴から飛ぶので、手で持った記録では方策の良し悪しを判定できないと考えています (推定)。
+`scripts/shadow_vs_pose.py` compares the output of `shadow_replay.py` with those positions. For bands of distance it counts whether the student steers to the side the gate is on. In our recording the gate was almost always on one side (at 0.5 to 1.5 m, only 4 of the 426 steps with the gate more than 3° off centre had it on the left), so a student that always steers one way looks good. The script also gives a rate balanced between left and right, but only if each side has at least 5 steps. Showing the student one still image at a time did not work either: even for simulated images its output had almost no correlation with the gate's direction. It flies on a sequence of images and its own past sticks, so we believe a recording made by hand cannot tell a good policy from a bad one.

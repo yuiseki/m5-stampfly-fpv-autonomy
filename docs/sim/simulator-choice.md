@@ -1,22 +1,24 @@
-# シミュレータの選定
+# Choice of simulator
 
-[StampFly Ecosystem](https://github.com/M5Fly-kanazawa/stampfly_ecosystem) (MIT、コミット f0041b76、2026-11-27) には、次の 3 つのシミュレータがあります。
+English | [日本語](simulator-choice.ja.md)
 
-| 候補 | 中身 | 長所 | 学習に使わない理由 |
+[StampFly Ecosystem](https://github.com/M5Fly-kanazawa/stampfly_ecosystem) (MIT, commit f0041b76, 2026-11-27) comes with several simulators:
+
+| Candidate | What it is | Good at | Why we do not train in it |
 |---|---|---|---|
-| SILS (`simulator/sils`) | MuJoCo 3.9 の機体に、手を加えていない機体ファームウェアを決定的な擬似 RTOS で載せたもの | ファームウェアそのものが動く。ESKF、状態機械、電池の電圧降下まで含む | 1 本の C++ プロセスが実時間程度で進む (15 秒の飛行に約 14 秒)。Python から 1 ステップずつ進める口がなく、スティックはシナリオファイルか、実時間で読む標準入力でしか入らない。並列の強化学習には使えない |
-| MuJoCo (MJX) | SILS の機体モデル | GPU なら並列にできる | ファームウェア部分は C++ のままなので、MJX に移すにはファームウェアの移植が要る。GPU が要る |
-| Genesis | 汎用の物理と描画 | 並列、描画あり | ファームウェアの応答 (PID、ミキサー、推力からデューティーへの変換、モーター) は無く、移植が要るのは同じ。GPU が要る |
-| VPython | 教育用の可視化つきシミュレータ | 読みやすい | 逐次実行で遅い |
+| SILS (`simulator/sils`) | A MuJoCo 3.9 vehicle running the unmodified vehicle firmware on a deterministic pseudo RTOS | Runs the firmware itself, with the ESKF, the state machine and the battery's voltage drop | One C++ process at about real time (14 s for a 15 s flight). It cannot be stepped from Python, and sticks only come from a scenario file or from standard input in real time. Not usable for parallel reinforcement learning |
+| MuJoCo (MJX) | The vehicle model of SILS | Parallel on a GPU | The firmware is C++ and would have to be ported. Needs a GPU |
+| Genesis | General physics and rendering | Parallel, with rendering | Has none of the firmware's behaviour (PID, mixer, thrust to duty, motors), so the same port is needed. Needs a GPU |
+| VPython | A visual simulator for teaching | Easy to read | Runs one step after the other, slow |
 
-そこで、次のように役割を分けました。
+So we split the roles:
 
-- 学習用: JAX で書いた専用の環境 (`sim/`)。エコシステムのモーター式 (SILS の `plant.cpp`) と、ファームウェアの STABILIZE の経路 (`pid.hpp`、`pid_controller.cpp`、`actuator.cpp`、`command.cpp`) を関数ごとに移植しました。32 コアの CPU で `vmap` と `jit` を使い、約 3 万ステップ/秒 (PPO の更新込み) で回ります。参考にした crazyflow (MIT) と同じ作りです。
-- 基準: SILS。同じスティック列を SILS と JAX の両方に入れて、応答を突き合わせます ([SILS での再評価](sils.md))。
+- For training: our own environment in JAX (`sim/`). We ported the ecosystem's motor equations (`plant.cpp` of SILS) and the firmware's STABILIZE path (`pid.hpp`, `pid_controller.cpp`, `actuator.cpp`, `command.cpp`) function by function. With `vmap` and `jit` it runs at about 30,000 steps per second on 32 CPU cores, PPO updates included. The design follows crazyflow (MIT).
+- As the reference: SILS. The same sticks go into SILS and JAX, and we compare the responses ([sils.md](sils.md)).
 
-参考にした OSS は次の 4 つです (いずれもコードは複製していません)。
+We learned from these four open source projects, without copying code:
 
-- [crazyflow](https://github.com/learnsyslab/crazyflow) (MIT): JAX で機体とファームウェアを書き、vmap で並列にする作り。
-- [gym-pybullet-drones](https://github.com/learnsyslab/gym-pybullet-drones) (MIT): 環境の切り方と報酬。
-- [aerial_gym_simulator](https://github.com/ntnu-arl/aerial_gym_simulator) (BSD-3-Clause): 並列の描画と、ゲートを置く課題の作り。
-- [flightmare](https://github.com/uzh-rpg/flightmare) (MIT): FPV 画像からのゲート通過という課題の立て方。
+- [crazyflow](https://github.com/learnsyslab/crazyflow) (MIT): vehicle and firmware in JAX, parallel through vmap.
+- [gym-pybullet-drones](https://github.com/learnsyslab/gym-pybullet-drones) (MIT): how to divide up the environment, and rewards.
+- [aerial_gym_simulator](https://github.com/ntnu-arl/aerial_gym_simulator) (BSD-3-Clause): parallel rendering, and tasks with gates.
+- [flightmare](https://github.com/uzh-rpg/flightmare) (MIT): flying through gates from FPV images as a task.

@@ -1,21 +1,25 @@
-# 学習
+# Training the first approach: teacher and student
 
-## 教師 (特権情報つき、PPO)
+English | [日本語](training.ja.md)
 
-- 観測: 今のゲートの座標系での位置・速度・姿勢 (遅延なし)、角速度、次のゲート、過去 4 回のスティック、ドメインの値 (ホバーの throttle、制御遅延、質量、推力効率)。
-- 行動: スティックの平均値 (ガウス方策)。出力 a は throttle = (a0 + 1)/2、roll/pitch/yaw = a1..a3 に写します。
-- PPO: 1024 環境 × 64 ステップ、4 エポック、8 ミニバッチ、γ 0.99、λ 0.95、clip 0.2、学習率 3e-4。ドメインランダム化をすべて有効にし、1〜3 ゲートのコースを混ぜて学習。8,000 万ステップ、約 45 分 (CPU)。
+This page is about the policy that goes straight from images to sticks. It did not pass the real gate ([flight log](flight-log.md)). To train the approach that did, see [gate-state.md](gate-state.md#train-your-own).
 
-## 生徒 (FPV、DAgger)
+## Teacher (privileged information, PPO)
 
-- 観測: 遅延・劣化した 64×48 のカラー画像 3 枚 (新しい順) とそれぞれの経過時間、過去 4 回のスティック。地上 PC が実際に持っている情報だけです。
-- 網: 畳み込み 4 層 + 全結合 3 層。出力は tanh。
-- 学習: DAgger。各反復で 256 環境 × 64 ステップを走らせ、実行する行動は確率 β で教師、それ以外は生徒 (β は 15 反復で 1 から 0 へ)。訪れたすべての状態に、真の状態から計算した教師の行動を正解として付け、15 万件の集約バッファから回帰します。40 反復を 1 回走らせたあと、`--resume` で 40 反復ずつ 2 回続け、計 120 反復 (約 4 時間、CPU)。続けるときバッファは空から始まります (β は 0 のまま)。固定シードの評価では 80 反復と 120 反復の差が誤差の範囲に収まったので、そこで止めました。
-- 非対称 actor-critic ではなく DAgger にした理由: 教師がすでに十分強く、生徒の状態分布の上で教師の行動を直接教えるほうが、画像からの強化学習 (CPU では遅い) よりサンプル効率がよいためです。
+- Observation: position, velocity and attitude relative to the current gate without delay, body rates, the next gate, the last 4 sticks, and the randomised values of the vehicle (hover throttle, control delay, mass, thrust efficiency).
+- Action: the mean of the sticks (Gaussian policy). The output a maps to throttle = (a0 + 1)/2 and roll, pitch, yaw = a1..a3.
+- PPO: 1024 environments × 64 steps, 4 epochs, 8 minibatches, γ 0.99, λ 0.95, clip 0.2, learning rate 3e-4. All randomisation on, courses of 1 to 3 gates mixed. 80,000,000 steps, about 45 minutes on the CPU.
 
-## 速度を抑えて学習し直す
+## Student (FPV, DAgger)
 
-報酬の `speed` (既定 0) を正にすると、速度が `speed_limit` [m/s] を超えた分の 2 乗に比例する罰が入ります。`--override` で設定を変え、`--init` で既存の重みから始めます。
+- Observation: the 3 newest colour images at 64×48, delayed and degraded, each with its age, and the last 4 sticks. This is only what the computer on the ground really has.
+- Network: 4 convolutional and 3 fully connected layers, tanh at the output.
+- Training: DAgger. Each iteration runs 256 environments × 64 steps. The teacher acts with probability β, otherwise the student (β falls from 1 to 0 over 15 iterations). Every state visited gets the teacher's action, computed from the true state, as its label, and the student regresses on a buffer of 150,000 samples. 40 iterations, then twice 40 more with `--resume`: 120 in all, about 4 hours on the CPU. The buffer starts empty each time. With fixed seeds, 80 and 120 iterations gave the same results within the error, so we stopped there.
+- Why DAgger and not an asymmetric actor-critic: the teacher is already strong. Showing its actions on the states the student visits needs fewer samples than reinforcement learning from images, which is slow on a CPU.
+
+## Training again for lower speed
+
+With a positive `speed` reward (0 by default), the square of the speed above `speed_limit` [m/s] costs something. Change settings with `--override` and start from existing weights with `--init`.
 
 ```sh
 .venv/bin/python scripts/train_teacher.py --out checkpoints/teacher_slow --init checkpoints/teacher/teacher.pkl \
@@ -27,8 +31,8 @@
     --student checkpoints/student_slow/student.pkl --out results/eval_slow
 ```
 
-教師は約 20 分、生徒は 1 反復あたり約 2.5 分でした (CPU 16 スレッド)。
+About 20 minutes for the teacher and 2.5 minutes per iteration of the student (CPU, 16 threads).
 
-## 周回コースで学習し直す
+## Training again on a circuit
 
-`course.circuit=true` で、ゲートを輪に並べたコースになります ([環境](environment.md#コース報酬終了条件))。速度を抑えた教師と生徒から始めて、12 ゲート、2 周、楕円 0〜0.3 のコースで追加学習しました。コマンドは [セットアップ](setup.md) に、結果は [結果](results.md#周回コース-checkpointsteacher_circuitcheckpointsstudent_circuit) にあります。エピソードが長い (1 回 35〜40 秒) ので、64 ステップごとの集計に出る成功率は、その間に終わった数回から二十数回ぶんの粗い値です。
+`course.circuit=true` puts the gates in a ring ([environment](environment.md#course-rewards-and-end-of-an-episode)). We started from the slower teacher and student and trained on with 12 gates, 2 laps and an oval of 0 to 0.3. The commands are in [setup.md](setup.md) and the results in [results.md](results.md#circuit). Episodes are long (35 to 40 s), so the success rate printed every 64 steps rests on only a few to about twenty finished episodes.

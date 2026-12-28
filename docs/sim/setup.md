@@ -1,6 +1,8 @@
-# シミュレーションと学習: セットアップと実行
+# Simulator and training: setup and commands
 
-コマンドはすべて `sim/` の中で実行します。
+English | [日本語](setup.ja.md)
+
+Run everything here inside `sim/`.
 
 ```sh
 cd sim
@@ -13,23 +15,27 @@ uv pip install --python .venv/bin/python "jax[cpu]" flax optax numpy pyyaml open
 uv pip install --python .venv/bin/python -e .
 ```
 
-以下のコマンドの `$LIM` は、メモリと CPU の上限を掛けるための前置きです。学習と評価はメモリと CPU を大きく使うので、作者は Linux の systemd-run で上限を掛けて走らせました (下の値は 32 コア、メモリ 94 GB の機械でのもの)。上限が要らなければ `LIM=` と空にしてください。
+`$LIM` in the commands below puts a limit on memory and CPU, since training and evaluation use a lot of both. We run them under systemd-run on Linux (the values are for a machine with 32 cores and 94 GB). If you do not need a limit, set `LIM=` to nothing.
+
+To train the approach that flies now (corners, state estimate, state policy), go to [gate-state.md](gate-state.md#train-your-own). The commands on this page are for the first approach, a teacher and a student that goes from images to sticks, and for the simulated firmware (SILS).
+
+## Teacher and student
 
 ```sh
 LIM="systemd-run --user --scope -q -p MemoryMax=24G -p MemorySwapMax=0 -p CPUQuota=2400% --"
-$LIM .venv/bin/python -m pytest -q                         # テスト (CPU 4 コアで約 4 分)
-$LIM .venv/bin/python scripts/replay_baselines.py          # 学習前: ランダム方策と手書き方策のリプレイ動画
-$LIM .venv/bin/python scripts/train_teacher.py --steps 80e6 # 教師 (約 45 分)
-$LIM .venv/bin/python scripts/train_student.py --iters 40 --beta_iters 15   # 生徒 (40 反復、約 85 分)
-$LIM .venv/bin/python scripts/train_student.py --resume --iters 40 --beta_iters 15   # 続き (2 回で計 120 反復)
-$LIM .venv/bin/python scripts/evaluate.py --episodes 256   # 固定シードの評価表
-$LIM .venv/bin/python scripts/evaluate.py --true-pipeline --episodes 16      # 生徒を本物の劣化経路で評価
+$LIM .venv/bin/python -m pytest -q                         # tests (about 10 minutes)
+$LIM .venv/bin/python scripts/replay_baselines.py          # before training: videos of a random and a hand-written policy
+$LIM .venv/bin/python scripts/train_teacher.py --steps 80e6 # teacher (about 45 min)
+$LIM .venv/bin/python scripts/train_student.py --iters 40 --beta_iters 15   # student (40 iterations, about 85 min)
+$LIM .venv/bin/python scripts/train_student.py --resume --iters 40 --beta_iters 15   # continued (twice, 120 iterations in all)
+$LIM .venv/bin/python scripts/evaluate.py --episodes 256   # table with fixed seeds
+$LIM .venv/bin/python scripts/evaluate.py --true-pipeline --episodes 16      # student on the real image path
 $LIM .venv/bin/python scripts/replay_policy.py --policy teacher
 $LIM .venv/bin/python scripts/replay_policy.py --policy student
 $LIM .venv/bin/python scripts/plot_training.py
 ```
 
-周回コース (ゲートを輪に並べて何周もする) の学習、評価、動画:
+Circuit: many gates in a ring, flown for several laps.
 
 ```sh
 CIRC="--override course.circuit=true --override course.num_gates=12 --override course.laps=2 --override course.room=[11.0,11.0,2.4] --override course.episode_time=3.0 --override course.circuit_oval=0.3"
@@ -45,7 +51,7 @@ $LIM .venv/bin/python scripts/replay_3d.py --student checkpoints/student_circuit
     --room "[11.0,11.0,2.4]" --override course.episode_time=3.0 --episodes 1 --seed 3 --out results/replays/student_circuit_3d.mp4
 ```
 
-段ボールのゲートと狭い部屋 (作者の部屋の配置) の学習と評価:
+Cardboard gate in a small room, laid out like ours:
 
 ```sh
 TAB="--override setup=cardboard_table --override course.num_gates=3 --override course.room=[9.0,7.0,2.4] --override course.random_num_gates=true"
@@ -57,65 +63,75 @@ $LIM .venv/bin/python scripts/train_student.py --teacher checkpoints/teacher_sho
 $LIM .venv/bin/python scripts/train_student.py --teacher checkpoints/teacher_short/teacher.pkl --out checkpoints/student_short --resume --iters 80 --beta_iters 10 $SHORT
 $LIM .venv/bin/python scripts/evaluate.py --teacher checkpoints/teacher_short/teacher.pkl --student checkpoints/student_short/student.pkl \
     --conditions short_nominal short_randomised --out results/eval_short
-$LIM .venv/bin/python scripts/shadow_replay.py <XIAO の記録> --student checkpoints/student_short/student.pkl --out-csv shadow.csv
+$LIM .venv/bin/python scripts/shadow_replay.py <XIAO recording> --student checkpoints/student_short/student.pkl --out-csv shadow.csv
 ```
 
-この節の方策の重みは配っていません。上の手順で作れます (`checkpoints/` には設定と学習の記録だけがあります)。
+The weights for this section are not published. The commands above produce them (`checkpoints/` has only the settings and the training logs).
 
-散らかった部屋は `$SHORT` の `setup=` を `cardboard_table_short_clutter` に替え、`student_short` から `--beta_iters 5` で 40 反復、`--resume --iters 60` でさらに 60 反復、合計 100 反復回しました (`checkpoints/student_clutter`)。`--resume` の `--iters` は追加の反復数です (`student_short` も合計 120 反復)。
+For the cluttered room, change `setup=` in `$SHORT` to `cardboard_table_short_clutter` and train on from `student_short`: 40 iterations with `--beta_iters 5`, then 60 more with `--resume --iters 60`, 100 in all (`checkpoints/student_clutter`). With `--resume`, `--iters` is the number of iterations to add.
 
-GPU を使う場合 (任意)。CUDA 版の JAX を別の仮想環境に入れ、上のコマンドの `.venv` を `.venv-gpu` に読み替えます。作者は RTX 3060 (12 GB) 1 枚で、周回コースの教師 3,000 万ステップを約 16 分、生徒の DAgger を 1 反復 約 10 秒 (CPU では約 150 秒) で回しました。
+## With a GPU (optional)
+
+Install the CUDA version of JAX into a second virtual environment and replace `.venv` with `.venv-gpu` in the commands. On one RTX 3060 (12 GB), 30,000,000 steps of the circuit teacher took about 16 minutes and one DAgger iteration of the student about 10 seconds (about 150 on the CPU).
 
 ```sh
 uv venv --python 3.12 .venv-gpu
 uv pip install --python .venv-gpu/bin/python "jax[cuda12]" flax optax numpy pyyaml opencv-python-headless scipy imageio imageio-ffmpeg pytest
 uv pip install --python .venv-gpu/bin/python -e .
-export CUDA_VISIBLE_DEVICES=0                  # 使う GPU を 1 枚に限る
-export XLA_PYTHON_CLIENT_MEM_FRACTION=0.7      # JAX が最初に確保する VRAM の割合
+export CUDA_VISIBLE_DEVICES=0                  # use one GPU only
+export XLA_PYTHON_CLIENT_MEM_FRACTION=0.7      # share of the VRAM JAX takes at the start
 ```
 
-SILS との比較には、リポジトリのサブモジュール `ecosystem/` ([StampFly Ecosystem](https://github.com/M5Fly-kanazawa/stampfly_ecosystem)、コミット f0041b76) の SILS を一度ビルドしておきます。Ecosystem の README にある「コアだけ」の構成 (`-DSILS_BUILD_MUJOCO_SMOKE=OFF`) では MuJoCo が取得されず `emu_vehicle` のビルドが止まるので、`ON` にします。
+## SILS: the real firmware in simulation
+
+To compare with SILS, build it once from the submodule `ecosystem/` ([StampFly Ecosystem](https://github.com/M5Fly-kanazawa/stampfly_ecosystem), commit f0041b76). The "core only" configuration in its README (`-DSILS_BUILD_MUJOCO_SMOKE=OFF`) does not fetch MuJoCo, and `emu_vehicle` fails to build. Use `ON`.
 
 ```sh
 cmake -S ../ecosystem/simulator/sils -B ../ecosystem/simulator/sils/build -G Ninja -DSILS_BUILD_MUJOCO_SMOKE=ON
 cmake --build ../ecosystem/simulator/sils/build -j 16 --target emu_vehicle
-$LIM .venv/bin/python scripts/sils_steps.py     # スティックのステップ応答
-$LIM .venv/bin/python scripts/sils_policy.py    # 方策のスティック列を SILS で再生
+$LIM .venv/bin/python scripts/sils_steps.py     # step responses to the sticks
+$LIM .venv/bin/python scripts/sils_policy.py    # replay a policy's sticks in SILS
 ```
 
-閉ループ (機体のファームウェアとこのリポジトリの機体アプリを SILS の上で動かし、本物の電文で方策に飛ばさせる) には、機体アプリを組み込んだ SILS を別にビルドします。出力は `build/sils-app/emu_vehicle` です。これが無いと `tests/test_sils_link.py` は飛ばされます。
+For the closed loop, in which a policy flies the vehicle's firmware with our app through the real messages, build SILS with the app. The result is `build/sils-app/emu_vehicle`. Without it, `tests/test_sils_link.py` is skipped.
 
 ```sh
 sils_app/build.sh
-$LIM .venv/bin/python scripts/sils_closed_loop.py --episodes 16                 # 生徒が SILS の機体でゲートをくぐる
+$LIM .venv/bin/python scripts/sils_closed_loop.py --episodes 16                 # the student flies the SILS vehicle through the gate
 $LIM .venv/bin/python scripts/sils_closed_loop.py --episodes 16 --noise n2 --tag noise
-$LIM .venv/bin/python scripts/sils_closed_loop.py --episodes 16 --no-speed-limit --tag nominal   # 前進スティックの抑えなし
+$LIM .venv/bin/python scripts/sils_closed_loop.py --episodes 16 --no-speed-limit --tag nominal   # without the limit on forward sticks
 ```
 
-実機で方策を走らせる道具は `scripts/fly_policy.py` です。映像は `host/tools/record.py --forward` から受け取ります。使い方は [sim と実機の差](sim2real-gaps.md) の最後にあります。
+With the same build, `scripts/sils_stool.py` flies over a stool and over a treadmill, and `scripts/sils_guide.py` tests GUIDE messages.
 
-## ファイル構成
+The tool that runs a policy on the real vehicle is `scripts/fly_policy.py`. It gets its video from `host/tools/record.py --forward`. See [gate-state.md](gate-state.md#fly).
+
+## Files
 
 ```
-configs/default.yaml               時間、カメラ、コース、報酬、ランダム化の範囲
-configs/vehicle/stampfly_37g.yaml  エコシステムの素の機体モデル (値ごとに出典)
-configs/vehicle/stampfly_xiao.yaml XIAO 付き (未計測、推定と仮置き)
-stampfly_fpv/vehicle.py            モーター、電池、剛体、ファームウェアの STABILIZE 経路
-stampfly_fpv/env.py                環境 (遅延、カメラのフレーム、判定、報酬、ランダム化)
-stampfly_fpv/course.py             ゲートとコース
-stampfly_fpv/render.py             レイキャスターと 2 つの劣化経路
-stampfly_fpv/policies.py           ランダム方策と手書き方策 (特権情報つき)
-stampfly_fpv/ppo.py                教師の PPO
-stampfly_fpv/student.py            生徒の観測と網
-stampfly_fpv/evaluate.py           評価の指標
-stampfly_fpv/sils.py               SILS のシナリオ、実行、ログの読み込み、JAX での再生
-stampfly_fpv/sils_link.py          機体アプリ入りの SILS を、本物の電文で 1 ステップずつ進める (閉ループ)
-stampfly_fpv/deploy.py             地上 PC で動く生徒 (映像を入れるとスティックが出る。SILS と実機で共通)
-stampfly_fpv/runner.py             実機用: 映像の受け取りと、方策がスティックを持つ区間
-sils_app/                          SILS に機体アプリ (firmware/app) を組み込むビルド
-stampfly_fpv/viz.py                リプレイ動画
-scripts/                           実行用スクリプト
-checkpoints/                       学習済みの教師と生徒、学習ログ
-results/                           評価表、グラフ、リプレイ動画、SILS の比較
-tests/                             単体テスト
+configs/default.yaml               timing, camera, course, rewards, ranges of the randomisation
+configs/setups/                    measured gates and rooms (setup=<name>)
+configs/vehicle/stampfly_37g.yaml  the ecosystem's stock vehicle (a source for every value)
+configs/vehicle/stampfly_xiao.yaml with the XIAO (mass and centre of mass measured, inertia estimated)
+stampfly_fpv/vehicle.py            motors, battery, rigid body, the firmware's STABILIZE path
+stampfly_fpv/env.py                the environment (delays, camera frames, judging, rewards, randomisation)
+stampfly_fpv/course.py             gates and courses
+stampfly_fpv/render.py             ray caster and the two image paths
+stampfly_fpv/gate_corners.py       network that finds the gate's corners
+stampfly_fpv/gate_filter.py        Kalman filter: position relative to the gate
+stampfly_fpv/gate_tracker.py       the two together, as used in flight
+stampfly_fpv/policies.py           random and hand-written policies (with privileged information)
+stampfly_fpv/ppo.py                PPO for teachers and state policies
+stampfly_fpv/student.py            the student's observation and network
+stampfly_fpv/evaluate.py           figures for the evaluation
+stampfly_fpv/sils.py               SILS scenarios: running, reading logs, replaying in JAX
+stampfly_fpv/sils_link.py          steps SILS with our app one message at a time (closed loop)
+stampfly_fpv/deploy.py             policies on the computer (the same code for SILS and the real vehicle)
+stampfly_fpv/runner.py             for real flights: receives video, and the phases in which a policy has control
+sils_app/                          builds SILS with our app (firmware/app)
+stampfly_fpv/viz.py                videos of episodes
+scripts/                           scripts to run
+checkpoints/                       policies of the first approach and training logs
+results/                           tables, plots, videos and comparisons with SILS
+tests/                             unit tests
 ```

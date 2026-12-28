@@ -1,115 +1,151 @@
 # m5-stampfly-fpv-autonomy
 
-M5 StampFly に XIAO ESP32-S3 Sense を載せて FPV 機にし、機体のカメラの映像だけを頼りに、段ボールのゲートを自律飛行でくぐらせるための、ファームウェア、PC 側の道具、シミュレーション環境です。部屋に外部のカメラは置きません。
+English | [日本語](README.ja.md)
 
-> **In English:** Autonomous indoor FPV for a 47 g M5 StampFly with a XIAO ESP32-S3 Sense camera. The video goes to a computer over Wi-Fi, a policy trained in a JAX simulator runs there, and the sticks go back over ESP-NOW. No external cameras or motion capture. The vehicle takes off, holds position and has handed its sticks to learned policies on real flights, but **it has not passed the gate yet** (6 policy flights as of 2026-12-26). The documents are in Japanese; code and comments are in English.
+Autonomous indoor FPV flight for a palm-sized drone. An [M5 StampFly](https://docs.m5stack.com/en/app/StampFly) (47 g with everything on it) carries a XIAO ESP32-S3 Sense camera and flies through a gate made of milk cartons, guided by nothing but its own video and sensors. No external cameras, no motion capture, no markers on the gate.
 
-| XIAO ESP32-S3 Sense を載せた StampFly | シミュレーションの中で、映像からゲートの角を見つけて (丸印) くぐる |
+The flight policy is trained entirely in simulation and runs on a Raspberry Pi 5 or a laptop. Everything is here: firmware, radio link, simulator, training, and the flight tools.
+
+| StampFly with the XIAO ESP32-S3 Sense | In the simulator: finding the gate's corners (circles) and flying through |
 |---|---|
-| <img src="docs/images/hardware/xiao-on-stampfly-oblique.png" width="360" alt="XIAO ESP32-S3 Sense を載せた M5 StampFly"> | <img src="docs/images/sim/gate-corners.gif" width="400" alt="シミュレーションの機体のカメラの映像。ゲートの角に丸印が付き、機体がゲートをくぐる"> |
+| <img src="docs/images/hardware/xiao-on-stampfly-oblique.png" width="360" alt="M5 StampFly with a XIAO ESP32-S3 Sense on top"> | <img src="docs/images/sim/gate-corners.gif" width="400" alt="View of the simulated vehicle's camera. The gate's corners are circled and the vehicle flies through the gate"> |
 
-左は実物の機体です ([取り付けと給電](docs/hardware.md))。右はシミュレーションで、実機の飛行ではありません ([方式](docs/sim/gate-state.md))。
+The picture on the left is the real vehicle ([mounting and power](docs/hardware.md)). The one on the right is a simulation, not a real flight ([how it works](docs/sim/gate-state.md)).
 
-```
-                         ESP-NOW                                     USB シリアル
-StampFly (Ecosystem + firmware/app) <------> 中継機 ESP32-S3 (firmware/bridge) <------> PC (host/sfa)
-   XIAO ESP32-S3 Sense (firmware/xiao) ---- Wi-Fi、UDP、VGA の JPEG 41 fps ---->      PC (host/xcam)
-                                                                                     sim/ (学習した方策)
-```
+## Where it stands (2026-12-28)
 
-必要なのは、機体、XIAO、中継機にする ESP32-S3 の開発ボード、PC、Wi-Fi のアクセスポイント、それに段ボールのゲートです。Raspberry Pi をアクセスポイントにすれば、場所を移しても飛ばせます ([docs/field.md](docs/field.md))。
-
-## いまの到達点 (2026-12-26)
-
-**実機では、まだゲートを通れていません。** 段ボールのゲートを作り、学習した方策にスティックを渡して 6 回飛ばしました。最も惜しかった回は、開口の正面、ゲートの面の 0.21 m 手前で止まりました。直近の回は開口の角まで進み、右の柱に当たりました。毎回の条件、結果、原因の調べは [実機で方策を飛ばした記録](docs/sim/first-flights.md) にあります。
-
-| 部分 | 実機 | シミュレーション |
+| Task | Real vehicle | Simulation |
 |---|---|---|
-| ESP-NOW での指令とテレメトリ | 離陸、ホバリング、速度指令での前進、U ターン、着陸を飛んだ | SILS (無改変の機体ファームウェア) で、電文の途絶、高さと速度の上限を試験 |
-| XIAO の FPV 映像 | 専用のアクセスポイントで 41 fps、壊れたフレーム 0 (機体は床の上)。遅延の中央値は約 27 ms | |
-| 方式 1: 映像から直接スティックを出す生徒の方策 | 6 回飛ばして、通過 0 回 | 作者の部屋を背景にして、公称で 0.9 以上、ランダム化で約 0.7 |
-| 方式 2: ゲートの角を見つけ、位置を求めて飛ぶ | 角の検出と位置の推定は、実飛行の映像で写真測量と比べて誤差の中央値 3.5〜4.6 cm (ゲートまで 0.3〜0.6 m)。**方策はまだ飛ばしていない** | 作者の機体の重さとモーターの偏りで 0.84、偏りが無ければ 0.96 |
+| Take off, find the gate, fly through it once, land behind it | Works. 8 of the 10 flights on 2026-12-27 went through, all computed on a Raspberry Pi 5. The last two did not touch the gate and did not jump up behind it | 40 of 40 |
+| Three laps through the same gate, round its side | Not yet. 3 flights on 2026-12-28: one passed the gate once, none finished the first lap | 105 of 120 |
 
-いまは方式 2 に切り替えています。[tAInyPilot](https://www.youtube.com/watch?v=Xip9WiQ0mCw) の構成を参考にしました ([docs/sim/gate-state.md](docs/sim/gate-state.md))。
+The software changed between flights, so the real numbers are a record of what happened, not a success rate. Every flight, the failed ones included, is in the [flight log](docs/sim/flight-log.md) with what we found out about the cause.
 
-シミュレーションには、ゲートを輪に並べて周回するコースもあります ([結果](docs/sim/results.md)、[動画](docs/images/sim/student-circuit.gif))。実機では試していません。
+The simulation counts are for the whole chain, from rendered images to sticks. The laps fail on the real vehicle for reasons the simulator did not contain. What we are working on now: a policy that turns about to the free side of the gate instead of towards the wall.
 
-### 実機で飛ばして分かったこと
+## How it works
 
-- **機体の重さを測ってください。** 40 g と仮定して訓練していましたが、キッチンスケールで測ると 46.7 g でした。最初の飛行では、方策が高さを保てずに沈みました。スロットルは、ホバーのスロットルとの差で方策に渡すと、重さの違いに強くなります。
-- **壊れた JPEG を捨ててください。** OpenCV は、途中で切れた JPEG も 2 枚が混ざった JPEG も、エラーにせず画像として返します。ある飛行では使ったフレームの 15 % が壊れていて、方策は大きなスティックで応じました。libjpeg の警告を失敗として扱うと防げます (`sim/stampfly_fpv/jpeg_strict.py`)。
-- **対角のモーターの差を見てください。** 作者の機体は、ホバリング中のデューティーが対角で 0.91 と 0.65 に分かれることがあります。シミュレーションでは、これを直すほうが、訓練を足すより成功率を大きく上げます。
-- **ゲートを載せた台の上では、下向きの距離センサーが天板を測ります。** 開口の中では高さの値を信用できません。
-- **家の 2.4 GHz を共用しないでください。** 専用のアクセスポイントでは壊れたフレームが 0、共用したときは 42 % でした。
+```mermaid
+flowchart TB
+    CAM["Camera<br/>XIAO ESP32-S3 Sense"]
+    subgraph computer["Raspberry Pi 5 or PC"]
+        CORNERS["1 Find the corners<br/>(U-Net)"] --> STATE["2 Work out the position<br/>(Kalman filter)"] --> POLICY["3 Fly<br/>(policy, PPO)"]
+    end
+    BRIDGE["Bridge<br/>ESP32-S3"]
+    SF["Vehicle<br/>StampFly"]
+    CAM -- "Wi-Fi: video, 41 fps" --> CORNERS
+    POLICY -- "USB: commands" --> BRIDGE
+    BRIDGE -- "USB: attitude, flow, height" --> STATE
+    BRIDGE -- "ESP-NOW: commands" --> SF
+    SF -- "ESP-NOW: telemetry" --> BRIDGE
+```
 
-## 段ボールのゲート
+The video goes to the computer over Wi-Fi, and commands go back over ESP-NOW. On the computer, three small steps turn an image into a command:
 
-正方形の枠を段ボールで作り、小さなテーブルか丸椅子の上に固定します。作者のゲートの寸法です。
+1. **Find the corners.** A small U-Net, trained on rendered images only, finds the gate's 8 corners (22 to 25 ms per image on a Raspberry Pi 5).
+2. **Work out where the vehicle is.** A Kalman filter combines the corners with the vehicle's attitude, optical flow and height. Nothing is learned here.
+3. **Fly.** A small network, trained with PPO in a JAX simulator, sees only that estimated state and asks for tilt and heading. A formula sets the climb rate, and the vehicle's own firmware holds it.
 
-| 項目 | 値 |
-|---|---|
-| 開口 | 41 cm × 41 cm |
-| 枠の幅 | 5.3 cm (外側は約 52 cm 四方) |
-| 枠の奥行き | 4.8 cm |
-| 台 | 30 cm 四方、高さ 52 cm のサイドテーブル |
+When a flight fails, the three steps show which part was wrong. An earlier version went straight from pixels to sticks: it never passed the real gate in 6 flights, and we could not tell whether it had misjudged the image or the flying. The structure follows [tAInyPilot](https://www.youtube.com/watch?v=Xip9WiQ0mCw). Details: [docs/sim/gate-state.md](docs/sim/gate-state.md).
 
-離陸した高さ (約 0.5 m) からカメラにゲート全体が入るように、台の高さは 40〜60 cm にしてください。別の台に載せるときは、`sim/configs/setups/gate_on_stand.yaml` を写して、測った寸法を書きます。色や目印は要りません。
+## What you need
 
-## 始め方
+- M5 StampFly
+- Seeed Studio XIAO ESP32-S3 Sense, with a Grove to Dupont cable and insulating tape
+- Any ESP32-S3 board with native USB, as the ESP-NOW bridge
+- A computer to fly from: a Raspberry Pi 5, or a laptop or PC
+- A 2.4 GHz Wi-Fi access point used by nothing else. A Raspberry Pi with a USB Wi-Fi adapter can be one ([docs/field.md](docs/field.md))
+- A gate (below), and free floor in front of it and behind it
+- For training, a GPU. We used one RTX 3060 (12 GB)
+
+You can train and test in the simulator without owning a vehicle.
+
+### Building the gate
+
+Ours is made of eight 1-litre milk cartons, on a round stool:
+
+1. Open the cartons flat without cutting them, and fold each back into a square tube 7 cm wide and 24 cm long, with the gable straightened.
+2. Join two tubes bottom to bottom into a bar of 48 cm. Make four bars.
+3. Join the bars into a square, each end against the side of the next bar. The opening is 42.5 cm square.
+4. Put it on a stool or a small table 40 to 60 cm high.
+
+No colours or markers are needed. A plain cardboard frame of about the same size worked for the corner network too. Measure what you built and write the numbers into a file like [`milk_carton_gate.yaml`](sim/configs/setups/milk_carton_gate.yaml).
+
+## Getting started
 
 ```sh
 git clone --recursive https://github.com/yuiseki/m5-stampfly-fpv-autonomy.git
 cd m5-stampfly-fpv-autonomy
-cp local.env.example local.env                                       # 3 台の MAC
-cp firmware/xiao/main/secrets.h.example firmware/xiao/main/secrets.h # XIAO の Wi-Fi
+cp local.env.example local.env                                       # the MACs of the three boards
+cp firmware/xiao/main/secrets.h.example firmware/xiao/main/secrets.h # Wi-Fi for the XIAO
 scripts/build.sh vehicle && scripts/flash.sh vehicle --erase         # ESP-IDF v5.5.2
 scripts/build.sh bridge  && scripts/flash.sh bridge
 scripts/build.sh xiao    && scripts/flash.sh xiao
 ```
 
-飛ばすのは、操縦者がその回の飛行を承認したときだけです。離陸する道具は `--i-have-approval` を付けないと動きません。StampFly の USB ケーブルは抜いてから飛ばしてください。PC からの電文が 0.3 秒途絶えると機体はその場でホバリングし、2 秒で着陸します (スティックモードでは 0.1 秒で位置保持へ戻ります)。
+Then:
 
-## 方策は自分で育てる
+1. [Hover it](docs/flying.md) with the host tools, and check the [video](docs/camera.md).
+2. [Set up the simulator](docs/sim/setup.md).
+3. [Train the corner network and the policy](docs/sim/gate-state.md#train-your-own) for your gate (about 20 and 95 minutes on our GPU).
+4. Test the whole chain in simulation with `sim/scripts/closed_loop_gate.py`.
+5. Hold the vehicle in your hand in front of the gate and check that the position is right, with `sim/scripts/watch_gate.py`.
+6. [Fly](docs/sim/gate-state.md#fly) with `sim/scripts/fly_policy.py`.
 
-方式 2 の学習済みの重みは配っていません。機体の脳を自分で作るところが、いちばん面白いからです。機体の重さ、ゲートの寸法、飛ばす場所も人によって違います。訓練は GPU 1 枚で回せて、機体が無くても始められます。
+We do not publish the weights of the corner network and the policy that flew. Weights, gate and room differ from person to person, and growing the brain of your own vehicle is the best part.
 
-1. [シミュレーション環境を用意する](docs/sim/setup.md)
-2. [ゲートの角を見つけるネットワークと、方策を訓練する](docs/sim/gate-state.md#自分で訓練する)
-3. 描画した映像から操縦までを通しで試す (`sim/scripts/closed_loop_gate.py`)
-4. 機体を手で持って、位置が正しく出るかを見る (`sim/scripts/watch_gate.py`)
-5. 飛ばす (`sim/scripts/fly_policy.py`)
+## Safety
 
-**ゲートの映っていない場所で、方策にスティックを渡さないでください。** 方式 1 の生徒は、ゲートが見えないと全力で前進するスティックを出します。
+- The take-off tools do nothing without `--i-have-approval`. Give it only when a person watching the vehicle has agreed to that one flight.
+- Unplug the StampFly's USB cable before flying.
+- When the computer goes silent for 0.3 s the vehicle hovers, and after 2 s it lands.
+- Never give a policy the sticks where there is no gate in view. The early pixels-to-sticks policy asks for full speed ahead.
+- Keep people and anything fragile away from the gate and the space behind it. This is experimental software, and it has flown into a wall.
 
-## ドキュメント
+## What we learned on the real vehicle
 
-| 文書 | 中身 |
+- Weigh your vehicle. We assumed 40 g and it was 46.7 g, so the first policy could not hold its height.
+- Throw broken JPEGs away. OpenCV returns a truncated JPEG as an image without an error. In one flight 15 % of the frames were broken, and the policy answered them with large sticks. Treating libjpeg's warnings as failures solves it (`sim/stampfly_fpv/jpeg_strict.py`).
+- The downward range sensor measures furniture. Over a stool the range drops by 45 cm, the vehicle takes that for a fall and climbs. Several of our crashes had to do with this ([`floor_step.hpp`](firmware/app/floor_step.hpp)).
+- Do not share the 2.4 GHz band. With an access point of its own the video had no broken frames; on the home network 42 % were broken. Measure the round trip of the command link too: signal strength and packet counts looked fine on a channel where answers took up to 0.9 s.
+- Put into the simulator what is in your room. The laps worked 72 times out of 80 until we added the motor hood of the treadmill the gate stood on; then it was 3 out of 40, with the same failure as the real flight.
+
+## Documentation
+
+| Document | What is in it |
 |---|---|
-| [docs/setup.md](docs/setup.md) | 用意するもの、ビルド、書き込み、試験 |
-| [docs/hardware.md](docs/hardware.md) | XIAO の取り付けと給電 |
-| [docs/flying.md](docs/flying.md) | ESP-NOW で飛ばす道具、スティックモード、安全の仕組み、作者が変えた設定、電文 |
-| [docs/field.md](docs/field.md) | Raspberry Pi とノート PC で、場所を移して飛ばす構成と、出先での書き込み |
-| [docs/sim/gate-state.md](docs/sim/gate-state.md) | ゲートの角から位置を求めて飛ぶ方式 (角の検出、状態推定、方策) と、その訓練の手順 |
-| [docs/sim/first-flights.md](docs/sim/first-flights.md) | 実機で方策を飛ばした記録。失敗と原因 |
-| [docs/sim/real-room.md](docs/sim/real-room.md) | 飛ばす部屋を写真から復元して、シミュレーターの背景にする |
-| [docs/camera.md](docs/camera.md) | XIAO の映像の送り方、受け方、映像が来ないときの調べ方、レンズの校正 |
-| [docs/sim/](docs/sim/setup.md) | シミュレーション環境、教師と生徒の学習、評価、SILS での閉ループ、実機で方策を動かす道具、sim と実機の差 |
+| [docs/setup.md](docs/setup.md) | Parts, build, flash, tests |
+| [docs/hardware.md](docs/hardware.md) | Mounting and powering the XIAO |
+| [docs/camera.md](docs/camera.md) | The video link, what to do when there is no video, lens calibration |
+| [docs/flying.md](docs/flying.md) | Flying over ESP-NOW, the control modes, the safeguards, the settings we changed |
+| [docs/field.md](docs/field.md) | Flying anywhere with a Raspberry Pi, flashing in the field, radio problems |
+| [docs/sim/gate-state.md](docs/sim/gate-state.md) | The method: corners, state estimate, policy. How to train it and fly it |
+| [docs/sim/flight-log.md](docs/sim/flight-log.md) | Every real flight of a policy, with failures and causes |
+| [docs/sim/setup.md](docs/sim/setup.md) | Simulator setup and commands |
+| [docs/sim/environment.md](docs/sim/environment.md) | The environment: vehicle model, timing, camera, courses, rewards |
+| [docs/sim/sim2real-gaps.md](docs/sim/sim2real-gaps.md) | What the simulator still gets wrong |
 
-## ディレクトリ
+About the first approach, from pixels to sticks: [training](docs/sim/training.md), [results](docs/sim/results.md), [evaluation on the real firmware in simulation](docs/sim/sils.md), [using photos of a real room as the background](docs/sim/real-room.md), [choice of simulator](docs/sim/simulator-choice.md).
 
-| 場所 | 中身 |
+## Directories
+
+| Directory | What is in it |
 |---|---|
-| `ecosystem/` | [StampFly Ecosystem](https://github.com/M5Fly-kanazawa/stampfly_ecosystem) (サブモジュール、f0041b76、無改変) |
-| `firmware/app/` | Ecosystem の拡張口に差し込む機体のアプリ (ESP-NOW の受信、指令、途絶えたときの処理) |
-| `firmware/bridge/` | 中継機のファームウェア |
-| `firmware/xiao/` | XIAO のカメラのファームウェア |
-| `firmware/patches/` | 機体のビルドで写しに当てる差分 (加速度計 ±16 g) |
-| `protocol/` | ESP-NOW の電文の定義 |
-| `host/` | PC 側の Python (`sfa`: 指令とテレメトリ、`xcam`: 映像の受信) と道具 |
-| `calib/` | XIAO のレンズの校正値 |
-| `viz/` | ブラウザで機体の姿勢を見るビジュアライザー |
-| `sim/` | シミュレーション環境、訓練と評価の道具、評価の結果、初期の方式の方策 |
+| `ecosystem/` | [StampFly Ecosystem](https://github.com/M5Fly-kanazawa/stampfly_ecosystem) (submodule, f0041b76, unmodified) |
+| `firmware/app/` | Our app for the vehicle: ESP-NOW link, commands, failsafes, floor steps |
+| `firmware/patches/` | Patches applied to a copy of the ecosystem when building |
+| `firmware/bridge/` | ESP-NOW bridge |
+| `firmware/xiao/` | XIAO camera |
+| `protocol/` | Message definitions for ESP-NOW |
+| `host/` | Python on the computer (`sfa`: commands and telemetry, `xcam`: video) and tools |
+| `sim/` | Simulator, training, evaluation, flight tools for policies |
+| `calib/` | Lens calibration of our XIAO |
+| `viz/` | Attitude viewer for the browser |
 
-## ライセンス
+## Contributing
 
-Apache-2.0 ([LICENSE](LICENSE))。StampFly Ecosystem (MIT) から移植した部分、Espressif の esp32-camera (Apache-2.0、変更あり)、ビジュアライザーの 3D モデル (MIT) の表示は [NOTICE](NOTICE) にあります。
+Issues and pull requests are welcome in English or Japanese. If you fly this, we would like to hear how it went, crashes included.
+
+## License
+
+Apache-2.0 ([LICENSE](LICENSE)). Notices for the parts ported from StampFly Ecosystem (MIT), for Espressif's esp32-camera (Apache-2.0, modified) and for the viewer's 3D model (MIT) are in [NOTICE](NOTICE).

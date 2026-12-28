@@ -1,0 +1,151 @@
+# m5-stampfly-fpv-autonomy
+
+[English](README.md) | 日本語
+
+手のひらサイズのドローンの、屋内 FPV 自律飛行です。[M5 StampFly](https://docs.m5stack.com/ja/app/StampFly) (全部載せて 47 g) に XIAO ESP32-S3 Sense のカメラを載せ、機体自身の映像とセンサーだけを頼りに、牛乳パックで作ったゲートをくぐります。外部のカメラもモーションキャプチャーも、ゲートの目印も使いません。
+
+飛ばす方策はすべてシミュレーションで訓練し、Raspberry Pi 5 かノート PC で動かします。ファームウェア、無線の通信、シミュレーター、訓練、飛行の道具が、すべてこのリポジトリに入っています。
+
+| XIAO ESP32-S3 Sense を載せた StampFly | シミュレーションの中で、映像からゲートの角を見つけて (丸印) くぐる |
+|---|---|
+| <img src="docs/images/hardware/xiao-on-stampfly-oblique.png" width="360" alt="XIAO ESP32-S3 Sense を載せた M5 StampFly"> | <img src="docs/images/sim/gate-corners.gif" width="400" alt="シミュレーションの機体のカメラの映像。ゲートの角に丸印が付き、機体がゲートをくぐる"> |
+
+左は実物の機体です ([取り付けと給電](docs/hardware.ja.md))。右はシミュレーションで、実機の飛行ではありません ([方式](docs/sim/gate-state.ja.md))。
+
+## いまの到達点 (2026-12-28)
+
+| 課題 | 実機 | シミュレーション |
+|---|---|---|
+| 離陸し、ゲートを見つけ、1 回くぐって、向こう側に着陸する | できた。2026-12-27 の 10 飛行のうち 8 回通過 (計算はすべて Raspberry Pi 5)。最後の 2 回は、ゲートに触れず、通過後の急な上昇も無かった | 40 回中 40 回 |
+| 同じゲートを、横を回って 3 周する | まだできていない。2026-12-28 の 3 飛行では、1 回がゲートを 1 度くぐり、1 周目を終えた回は無い | 120 回中 105 回 |
+
+飛行のたびにプログラムを変えているので、実機の数字は起きたことの記録で、成功率ではありません。失敗も含めたすべての飛行を、分かった範囲の原因と一緒に [飛行の記録](docs/sim/flight-log.ja.md) に残しています。
+
+シミュレーションの回数は、描いた画像から操縦までの全部をつないだ試験のものです。周回が実機で失敗するのは、シミュレーターに入っていなかった理由によるものです。いまは、壁側ではなく、ゲートの空いている側へ振り向く方策に取り組んでいます。
+
+## 仕組み
+
+```mermaid
+flowchart TB
+    CAM["カメラ<br/>XIAO ESP32-S3 Sense"]
+    subgraph computer["Raspberry Pi 5 または PC"]
+        CORNERS["1 角を見つける<br/>(U-Net)"] --> STATE["2 位置を求める<br/>(カルマンフィルタ)"] --> POLICY["3 飛ぶ<br/>(方策、PPO)"]
+    end
+    BRIDGE["中継機<br/>ESP32-S3"]
+    SF["機体<br/>StampFly"]
+    CAM -- "Wi-Fi: 映像、41 fps" --> CORNERS
+    POLICY -- "USB: 指令" --> BRIDGE
+    BRIDGE -- "USB: 姿勢、光学フロー、高さ" --> STATE
+    BRIDGE -- "ESP-NOW: 指令" --> SF
+    SF -- "ESP-NOW: テレメトリ" --> BRIDGE
+```
+
+映像は Wi-Fi で PC (Raspberry Pi でもよい) へ、指令は ESP-NOW で機体へ送ります。PC では、3 つの小さな段が画像を指令に変えます。
+
+1. **角を見つける。** 描いた画像だけで訓練した小さな U-Net が、ゲートの 8 つの角を見つけます (Raspberry Pi 5 で 1 枚 22〜25 ms)。
+2. **機体の位置を求める。** カルマンフィルタが、角と、機体の姿勢、光学フロー、高さを組み合わせます。ここは学習しません。
+3. **飛ぶ。** JAX のシミュレーターで PPO を使って訓練した小さなネットワークが、推定した状態だけを見て、傾きと機首の向きを決めます。上下の速さは計算式が決め、機体のファームウェアが保ちます。
+
+失敗したときに、どの段が誤ったのかを分けられます。以前の、映像から直接スティックを出す方式は、実機の 6 飛行で一度もゲートを通れず、画像を見間違えたのか操縦を誤ったのかも分けられませんでした。構成は [tAInyPilot](https://www.youtube.com/watch?v=Xip9WiQ0mCw) を参考にしています。詳しくは [docs/sim/gate-state.ja.md](docs/sim/gate-state.ja.md) にあります。
+
+## 用意するもの
+
+- M5 StampFly
+- Seeed Studio XIAO ESP32-S3 Sense と、Grove to デュポン メス ケーブル、絶縁テープ
+- ESP-NOW の中継機にする、USB ネイティブの ESP32-S3 の開発ボード
+- 飛ばすコンピューター (Raspberry Pi 5、ノート PC、デスクトップ PC のどれか)
+- ほかの機器と共用しない 2.4 GHz の Wi-Fi アクセスポイント。USB の Wi-Fi アダプターを付けた Raspberry Pi でも作れます ([docs/field.ja.md](docs/field.ja.md))
+- ゲート (下) と、その手前と奥の空いた床
+- 訓練には GPU。作者は RTX 3060 (12 GB) 1 枚を使いました
+
+機体が無くても、シミュレーターでの訓練と試験はできます。
+
+### ゲートの作り方
+
+作者のゲートは、1 リットルの牛乳パック 8 個で作り、丸椅子に載せています。
+
+1. 牛乳パックを切らずに平らに開き、一辺 7 cm、長さ 24 cm の四角い筒に折り直します (三角の口も伸ばす)。
+2. 底どうしを合わせて 2 つをつなぎ、48 cm の棒にします。これを 4 本作ります。
+3. 棒の端を次の棒の側面に当てて、正方形に組みます。開口は 42.5 cm 四方になります。
+4. 高さ 40〜60 cm の椅子か小さなテーブルに載せます。
+
+色や目印は要りません。ほぼ同じ大きさの段ボールの枠でも、角を見つけられました。作ったものの寸法を測り、[`milk_carton_gate.yaml`](sim/configs/setups/milk_carton_gate.yaml) のようなファイルに書いてください。
+
+## 始め方
+
+```sh
+git clone --recursive https://github.com/yuiseki/m5-stampfly-fpv-autonomy.git
+cd m5-stampfly-fpv-autonomy
+cp local.env.example local.env                                       # 3 台の MAC
+cp firmware/xiao/main/secrets.h.example firmware/xiao/main/secrets.h # XIAO の Wi-Fi
+scripts/build.sh vehicle && scripts/flash.sh vehicle --erase         # ESP-IDF v5.5.2
+scripts/build.sh bridge  && scripts/flash.sh bridge
+scripts/build.sh xiao    && scripts/flash.sh xiao
+```
+
+続けて、次の順に進めます。
+
+1. PC の道具で [ホバリング](docs/flying.ja.md) させ、[映像](docs/camera.ja.md) を確かめる
+2. [シミュレーション環境を用意する](docs/sim/setup.ja.md)
+3. 自分のゲートに合わせて [角のネットワークと方策を訓練する](docs/sim/gate-state.ja.md#自分で訓練する) (作者の GPU で約 20 分と約 95 分)
+4. `sim/scripts/closed_loop_gate.py` で、全部をつないでシミュレーションで試す
+5. `sim/scripts/watch_gate.py` で、機体を手に持ってゲートの前に立ち、位置が正しく出るかを見る
+6. `sim/scripts/fly_policy.py` で [飛ばす](docs/sim/gate-state.ja.md#飛ばす)
+
+実機で飛んだ角のネットワークと方策の重みは配っていません。機体の重さもゲートも部屋も人によって違いますし、自分の機体の脳を育てるところが、いちばん面白いからです。
+
+## 安全
+
+- 離陸する道具は `--i-have-approval` を付けないと動きません。機体を見ている人が、その 1 回の飛行を承認したときだけ付けてください。
+- StampFly の USB ケーブルは、抜いてから飛ばしてください。
+- PC からの電文が 0.3 秒途絶えると機体はホバリングし、2 秒で着陸します。
+- ゲートの映っていない場所で、方策にスティックを渡さないでください。映像から直接スティックを出す初期の方策は、全力の前進を指令します。
+- ゲートの近くとその奥に、人や壊れやすい物を置かないでください。実験中のソフトウェアで、壁にぶつかったこともあります。
+
+## 実機で飛ばして分かったこと
+
+- 機体の重さを測ってください。40 g と仮定していましたが、測ると 46.7 g でした。最初の方策は高さを保てませんでした。
+- 壊れた JPEG を捨ててください。OpenCV は、途中で切れた JPEG もエラーにせず画像として返します。ある飛行ではフレームの 15 % が壊れていて、方策は大きなスティックで応じました。libjpeg の警告を失敗として扱うと防げます (`sim/stampfly_fpv/jpeg_strict.py`)。
+- 下向きの距離センサーは家具を測ります。丸椅子の上では距離が 45 cm 縮み、機体はそれを落下と受け取って上昇します。何度かの墜落がこれに関係していました ([`floor_step.hpp`](firmware/app/floor_step.hpp))。
+- 2.4 GHz を共用しないでください。専用のアクセスポイントでは壊れたフレームが 0、家のネットワークでは 42 % でした。指令の通信も往復の時間を測ってください。受信強度と回数は正常に見えるのに、返事に最大 0.9 秒かかるチャンネルがありました。
+- 部屋にある物をシミュレーターにも入れてください。周回は 80 回中 72 回成功していましたが、ゲートを載せたルームランナーのモーターカバーを足すと 40 回中 3 回になり、実機と同じ失敗が再現しました。
+
+## ドキュメント
+
+| 文書 | 中身 |
+|---|---|
+| [docs/setup.ja.md](docs/setup.ja.md) | 用意するもの、ビルド、書き込み、試験 |
+| [docs/hardware.ja.md](docs/hardware.ja.md) | XIAO の取り付けと給電 |
+| [docs/camera.ja.md](docs/camera.ja.md) | 映像の送り方と受け方、映像が来ないときの調べ方、レンズの校正 |
+| [docs/flying.ja.md](docs/flying.ja.md) | ESP-NOW での飛ばし方、操縦の方式、安全の仕組み、作者が変えた設定 |
+| [docs/field.ja.md](docs/field.ja.md) | Raspberry Pi で場所を選ばず飛ばす構成、出先での書き込み、無線の問題 |
+| [docs/sim/gate-state.ja.md](docs/sim/gate-state.ja.md) | 方式 (角の検出、状態推定、方策) と、訓練と飛行の手順 |
+| [docs/sim/flight-log.ja.md](docs/sim/flight-log.ja.md) | 方策で実機を飛ばした全記録。失敗と原因 |
+| [docs/sim/setup.ja.md](docs/sim/setup.ja.md) | シミュレーターの準備とコマンド |
+| [docs/sim/environment.ja.md](docs/sim/environment.ja.md) | 環境の設計 (機体モデル、時間、カメラ、コース、報酬) |
+| [docs/sim/sim2real-gaps.ja.md](docs/sim/sim2real-gaps.ja.md) | シミュレーターと実機の、まだ残っている差 |
+
+映像から直接スティックを出す最初の方式については、[学習](docs/sim/training.ja.md)、[結果](docs/sim/results.ja.md)、[実機のファームウェアを使ったシミュレーション (SILS) での評価](docs/sim/sils.ja.md)、[実際の部屋の写真を背景にする](docs/sim/real-room.ja.md)、[シミュレーターの選定](docs/sim/simulator-choice.ja.md) にあります。
+
+## ディレクトリ
+
+| 場所 | 中身 |
+|---|---|
+| `ecosystem/` | [StampFly Ecosystem](https://github.com/M5Fly-kanazawa/stampfly_ecosystem) (サブモジュール、f0041b76、無改変) |
+| `firmware/app/` | 機体に足すアプリ (ESP-NOW の通信、指令、途絶えたときの処理、床の段差) |
+| `firmware/patches/` | ビルドのときに Ecosystem の写しへ当てる差分 |
+| `firmware/bridge/` | ESP-NOW の中継機 |
+| `firmware/xiao/` | XIAO のカメラ |
+| `protocol/` | ESP-NOW の電文の定義 |
+| `host/` | PC 側の Python (`sfa`: 指令とテレメトリ、`xcam`: 映像の受信) と道具 |
+| `sim/` | シミュレーター、訓練、評価、方策を飛ばす道具 |
+| `calib/` | 作者の XIAO のレンズの校正値 |
+| `viz/` | ブラウザで機体の姿勢を見るビューアー |
+
+## 参加
+
+Issue と Pull Request は、英語でも日本語でも歓迎します。飛ばしてみた方は、墜落した話も含めて、ぜひ教えてください。
+
+## ライセンス
+
+Apache-2.0 ([LICENSE](LICENSE))。StampFly Ecosystem (MIT) から移植した部分、Espressif の esp32-camera (Apache-2.0、変更あり)、ビューアーの 3D モデル (MIT) の表示は [NOTICE](NOTICE) にあります。

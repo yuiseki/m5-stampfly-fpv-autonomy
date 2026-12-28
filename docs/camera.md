@@ -1,89 +1,93 @@
-# XIAO の FPV 映像
+# FPV video from the XIAO
 
+English | [日本語](camera.ja.md)
+
+```mermaid
+flowchart LR
+    X["XIAO<br/>OV3660, VGA JPEG"] -- "Wi-Fi 2.4 GHz, UDP 5104" --> R["Computer<br/>host/tools/record.py"]
+    R -- "--forward" --> P["Policy or viewer"]
 ```
-XIAO (OV3660、VGA の JPEG)  --Wi-Fi 2.4 GHz、UDP 5104-->  PC  host/tools/record.py
-```
 
-XIAO は読み出し中の JPEG を 8 KB ためては UDP で送ります (UDPS 方式)。フレームの完成を待たないので、遅延が短くなります。再送はしません。PC は欠けたフレームを捨て、処理には最新の 1 枚だけを渡します。
+The XIAO sends a JPEG over UDP in 8 KB pieces while the sensor is still reading it out (mode UDPS). It does not wait for the frame to be complete, which keeps the latency short. Nothing is sent twice. The computer drops incomplete frames and hands on only the newest one.
 
-## 作者の環境での実測
+## What we measured
 
-| 項目 | 値 |
+| Item | Value |
 |---|---|
-| 画像 | 640 × 480、JPEG (品質設定 8)、41 fps 前後 |
-| 遅延 (センサーの読み出し開始から PC で 1 枚がそろうまで) | 中央値 26.9〜27.7 ms、95 パーセンタイル 37〜39 ms |
-| 欠けたフレーム | 飛行中の録画 26 本で、1 本あたり 0〜2 枚 (1 本だけ 11 枚) |
-| 電源を入れてから最初のフレームまで | 5.0 秒 |
+| Image | 640 × 480, JPEG (quality setting 8), about 41 fps |
+| Latency, from the start of the sensor's readout to a complete frame on the computer | 26.9 to 27.7 ms median, 37 to 39 ms at the 95th percentile |
+| Missing frames | 0 to 2 per recording in 26 recordings of flights (11 in one) |
+| From power-on to the first frame | 5.0 s |
 
-XIAO は家庭の共用アクセスポイントにつなぎ、PC は有線でつないでいました。PC 側も Wi-Fi だと、PC の背景の走査で受信が止まることがあります。
+The XIAO was on a home access point and the computer on a cable. If the computer is on Wi-Fi too, its background scans can interrupt the video.
 
-## 一度だけ: 送り先を XIAO に保存する
+## Once: save the destination on the XIAO
 
-StampFly の電池を抜くたびに XIAO の電源も切れます。そこで送り先と条件を XIAO に保存し、電源が入ればひとりでに送り始めるようにします。
+Taking out the StampFly's battery turns the XIAO off as well. So save the destination and the settings on it, and it starts streaming by itself whenever it gets power.
 
 ```sh
-.venv/bin/python host/tools/xc.py <XIAO の IP> "set fs=640x480 q=8 xclk=20 pll=30,1,2,0,0,10 agg=8192 dst=<PC の IP> port=5104 mode=udps"
-.venv/bin/python host/tools/xc.py <XIAO の IP> save      # NVS に残る。消すときは unsave
+.venv/bin/python host/tools/xc.py <XIAO's IP> "set fs=640x480 q=8 xclk=20 pll=30,1,2,0,0,10 agg=8192 dst=<computer's IP> port=5104 mode=udps"
+.venv/bin/python host/tools/xc.py <XIAO's IP> save      # stays in NVS. To delete it: unsave
 ```
 
-XIAO の IP は、起動時のシリアルログ (`host/tools/serial_log.py`) か、XIAO が毎秒出す放送 (UDP 5009) で分かります。
+You find the XIAO's IP in its serial log at boot (`host/tools/serial_log.py`) or in the broadcast it sends every second (UDP 5009).
 
-## カメラの状態を XIAO に聞く
+## Ask the XIAO about its camera
 
-映像が来ないときは、まず XIAO 自身の報告を読みます。シリアルをつなぐ必要はありません。
+When no video arrives, read the XIAO's own report first. You do not need a serial cable.
 
 ```sh
-.venv/bin/python host/tools/xc.py <XIAO の IP> diag
+.venv/bin/python host/tools/xc.py <XIAO's IP> diag
 ```
 
 ```
 ok fw=0.7.0 reset=1 temp_c=54.5 sock_renewals=0 cam=up stage=ok err=ESP_OK attempts=2 ok=2 fail=0 stalls=0 sda=1 scl=1 ... ack=0x3c pid=0x3660 ... why="up"
 ```
 
-| 項目 | 意味 |
+| Field | Meaning |
 |---|---|
-| `cam` | `up` (動作中)、`idle` (受け手がいないので休止中)、`down` (初期化に失敗して再試行中) |
-| `stage` | 最後の初期化が止まった段階。`sccb_bus` (制御線が低く掴まれている)、`sccb_no_ack` (どのアドレスも応答しない)、`sensor_id` (応答はあるが ID が対応センサーでない)、`sensor_reset` (ID は読めたがレジスタの書き込みに失敗)、`config`、`ok` |
-| `sda` `scl` | 初期化の直前に測ったカメラの制御線 (SCCB) の電圧レベル。何もしていない正常な線は 1 と 1 |
-| `bus_recoveries` | SDA が低く掴まれていたので、SCL を 9 回叩いて放させようとした回数 |
-| `ack` `pid` | 応答したアドレスと、読めたセンサーの ID (OV3660 は 0x3c と 0x3660) |
-| `attempts` `ok` `fail` `stalls` | 起動してからの初期化の回数と成否、動作中に映像が止まって作り直した回数 |
-| `temp_c` | チップ内蔵の温度計 |
-| `sock_renewals` | 受け手の報告でフレーム番号が進んでいないと分かり、送信ソケットを作り直した回数 |
-| `why` | 上の計測から言える理由を 1 行で |
+| `cam` | `up` (running), `idle` (paused, nobody is receiving), `down` (could not start, trying again) |
+| `stage` | Where the last start stopped. `sccb_bus`: a control line is held low. `sccb_no_ack`: no address answers. `sensor_id`: something answers, but it is not a supported sensor. `sensor_reset`: the ID was read but writing registers failed. `config`, `ok` |
+| `sda` `scl` | Level of the camera's control lines (SCCB) just before the start. Healthy idle lines are 1 and 1 |
+| `bus_recoveries` | How often SDA was held low and the XIAO tried to free it with 9 pulses on SCL |
+| `ack` `pid` | The address that answered and the sensor's ID (0x3c and 0x3660 for the OV3660) |
+| `attempts` `ok` `fail` `stalls` | Starts since boot, how they went, and how often a running camera stopped and was started again |
+| `temp_c` | The chip's built-in thermometer |
+| `sock_renewals` | How often the XIAO opened a new socket because the receiver reported no progress |
+| `why` | The likely reason in one line |
 
-同じ内容は毎秒の放送 (UDP 5009 の JSON) にも入っています。`record.py` は 5 秒間 1 枚も来ないと、その放送から理由を表示します。
+The same information is in the broadcast (JSON on UDP 5009). When no frame arrives for 5 seconds, `record.py` shows the reason from it. For `sda=0 scl=0`, see [hardware.md](hardware.md#if-the-camera-does-not-start).
 
-ファームウェアは次のように自分で立て直します。
+The firmware recovers by itself where it can:
 
-- カメラの初期化に失敗したら、1 秒おきに成功するまでやり直します。XIAO ESP32-S3 Sense にはカメラのリセット線も電源を切る線も無いので、やり直しの前に制御線を調べ、SDA が掴まれていれば SCL を叩いて放させます。
-- 動作中に映像が 1 秒止まったら (UDPS。ほかのモードでは 8 秒)、カメラを作り直します。
-- 受け手 (`record.py`) は最後に受け取ったフレーム番号を毎秒 XIAO に返します。XIAO は送っているのにその番号が進まないとき、送信ソケットを作り直します。XIAO が毎秒 41 枚送っているのに受け手に 1 個も届かない状態を 2 回見ていて (原因は分かっていません)、どちらも作り直しで直ったためです。
-- 受け手からの通信が 10 秒無いと、カメラを止めて Wi-Fi を省電力にします (`cam=idle`)。受け手が現れると 1 秒ほどで映像を始めます。作者の機体では、受け手がいないまま配信し続けるとチップが 91 °C に達し、休止中は 54 °C 前後でした (どちらも USB 給電、無風、室内)。
+- When the camera does not start, it tries again every second. There is no reset or power line to the camera on the XIAO ESP32-S3 Sense, so it checks the control lines first and tries to free SDA if it is held.
+- When video stops for 1 second (UDPS; 8 seconds in the other modes), it starts the camera again.
+- The receiver (`record.py`) reports the number of the last frame it got every second. When the XIAO is sending and that number does not move, it opens a new socket. We twice saw a XIAO that sent 41 frames a second of which none arrived. We do not know why, but a new socket fixed it both times.
+- When it hears nothing from a receiver for 10 seconds, it stops the camera and puts Wi-Fi into power saving (`cam=idle`). Video starts again about 1 second after a receiver appears. Streaming with nobody listening heated our chip to 91 °C; paused, it stays around 54 °C (both on USB power, indoors, no airflow).
 
-故障の注入 (`xc.py <IP> "camtest init_fails"`、`"camtest sda_low"`、`"camtest none"`) で、この立て直しを実機で試せます。
+You can try this on the real board by injecting faults: `xc.py <IP> "camtest init_fails"`, `"camtest sda_low"`, `"camtest none"`.
 
-## 受ける、見る
+## Receive and watch
 
 ```sh
-.venv/bin/python host/tools/record.py rec/ --passive               # 受けるだけ。フレームと時刻を rec/ に書く
-.venv/bin/python host/tools/record.py rec/ --passive --forward 127.0.0.1:5611   # 別のプロセスにも 1 枚ずつ渡す
-.venv/bin/python host/tools/viewer.py --dev <XIAO の IP>           # 窓に表示 (pygame が要る)
+.venv/bin/python host/tools/record.py rec/ --passive               # receive only: frames and their times go into rec/
+.venv/bin/python host/tools/record.py rec/ --passive --forward 127.0.0.1:5611   # also hand each frame to another process
+.venv/bin/python host/tools/viewer.py --dev <XIAO's IP>           # show it in a window (needs pygame)
 ```
 
-- `record.py` は、XIAO の時計と PC の時計を ping で合わせ、フレームごとの撮影時刻を PC の時計で書きます。
-- XIAO のストリームのポートを開けられるのは 1 つのプロセスだけです。方策など別の処理に映像を渡すときは `--forward` を使います。
+- `record.py` aligns the XIAO's clock with the computer's by pings, and writes the capture time of every frame in the computer's time.
+- Only one process can open the stream's port. Use `--forward` to give the video to another one, such as a policy.
 
-## 給電
+## Power
 
-XIAO の USB を PC につないだまま StampFly ごと動かすと、カメラが見つからないことがありました (3 回とも)。StampFly の電池か、StampFly の USB-C から給電すると 4 回中 3 回見つかりました。カメラを使うときは StampFly 側から給電してください。ファームウェアは、カメラの事象が 1 秒来なければカメラを作り直します。
+With the XIAO's USB plugged into a computer while it sat on the StampFly, the camera was not found in 3 of 3 tries. On the StampFly's battery or its USB-C it was found in 3 of 4. Power the XIAO from the StampFly when you use the camera.
 
-## レンズの校正
+## Lens calibration
 
-`calib/xiao_intrinsics.json` (VGA): fx 367.6、fy 367.5、cx 311.3、cy 247.7、k1 −0.088、k2 0.055、水平の画角 82.1°。29 枚、再投影誤差 0.230 px。シミュレーションのカメラはこの値を使っています。
+`calib/xiao_intrinsics.json` (VGA): fx 367.6, fy 367.5, cx 311.3, cy 247.7, k1 −0.088, k2 0.055, horizontal field of view 82.1°. From 29 images, with a reprojection error of 0.230 px. The simulated camera uses these values.
 
-自分の XIAO で求め直すには、`host/tools/checkerboard.py` の市松模様 (内側の角 9 × 6) を画面に出し、XIAO を手で動かして `record.py --passive` で録り、`host/tools/calibrate.py <録画> calib/xiao_intrinsics.json` で求めます。画素が正方形でない画面に出すときは `--aspect` で縦横比を与えます。
+To calibrate your own, show the checkerboard of `host/tools/checkerboard.py` (9 × 6 inner corners) on a screen, move the XIAO by hand while recording with `record.py --passive`, and run `host/tools/calibrate.py <recording> calib/xiao_intrinsics.json`. If your screen's pixels are not square, give the ratio with `--aspect`.
 
-## 制御の電文
+## Control messages
 
-XIAO は UDP 5000 で 1 行の文字列の指令 (`info`、`get`、`set k=v ...`、`defaults`、`save`、`ping`、`reboot` など) を受けます。認証も暗号化も無いので、信頼できる網の中だけで使ってください。フレームのヘッダーは 44 バイト (`firmware/xiao/main/xcam.h` と `host/xcam/proto.py`) です。
+The XIAO takes one-line text commands on UDP 5000 (`info`, `get`, `set k=v ...`, `defaults`, `save`, `ping`, `reboot` and others). There is no authentication and no encryption, so use it only on a network you trust. Frames have a header of 44 bytes (`firmware/xiao/main/xcam.h` and `host/xcam/proto.py`).

@@ -1,46 +1,63 @@
-# XIAO の取り付けと給電
+# Mounting and powering the XIAO
 
-XIAO ESP32-S3 Sense は、StampFly の Grove コネクタから 5 V をもらって動きます。信号線はつなぎません。XIAO と StampFly の間のやりとりは無く、XIAO の映像は Wi-Fi で PC へ直接送ります。
+English | [日本語](hardware.ja.md)
 
-## 用意するもの
+The XIAO ESP32-S3 Sense runs on 5 V from the StampFly's Grove connector. No signal wires are connected. The XIAO and the StampFly do not talk to each other: the XIAO sends its video straight to the computer over Wi-Fi.
 
-- XIAO ESP32-S3 Sense (ピンヘッダーがはんだ付けされているもの)
-- [Grove to デュポン メス ケーブル](https://docs.m5stack.com/ja/accessory/cable/Grove_to_Dupont)
-- ポリイミドテープなどの絶縁テープ
+## What you need
 
-## 配線
+- XIAO ESP32-S3 Sense with pin headers soldered on
+- [Grove to Dupont female cable](https://docs.m5stack.com/en/accessory/cable/Grove_to_Dupont)
+- Polyimide tape or other insulating tape
 
-Grove to デュポン メス ケーブルのデュポン側を、XIAO ESP32-S3 Sense のピンに次のようにつなぎます。
+## Wiring
 
-| ケーブルの色 | つなぐ先 |
+Connect the Dupont side of the cable to the XIAO like this:
+
+| Wire | Goes to |
 |---|---|
-| 赤 | XIAO ESP32-S3 Sense の 5V |
-| 黒 | XIAO ESP32-S3 Sense の GND |
-| 黄 | どこにもつながない |
-| 白 | どこにもつながない |
+| Red | 5V on the XIAO ESP32-S3 Sense |
+| Black | GND on the XIAO ESP32-S3 Sense |
+| Yellow | Nothing |
+| White | Nothing |
 
-黄と白は、どこにもつないではいけません。
+Leave yellow and white unconnected, and insulate their ends.
 
-Grove 側は、StampFly の黒い Grove コネクタに挿します。ケーブルは絶縁テープでまとめます。
+Plug the Grove side into the StampFly's black Grove connector, and tidy the cable up with insulating tape.
 
-## 写真
+**Put polyimide tape between the XIAO's base board and the Sense camera board.** We taped the XIAO to the vehicle, the pressure pushed the two boards together, and something in between made a short. The camera then failed to start, or stopped during a flight (see below).
 
-![カメラの側から](images/hardware/xiao-on-stampfly-camera-side.png)
+## Photos
 
-![斜めから](images/hardware/xiao-on-stampfly-oblique.png)
+![From the camera side](images/hardware/xiao-on-stampfly-camera-side.png)
 
-![ケーブルの側から](images/hardware/xiao-on-stampfly-cable-side.png)
+![At an angle](images/hardware/xiao-on-stampfly-oblique.png)
 
-## 給電についての注意
+![From the cable side](images/hardware/xiao-on-stampfly-cable-side.png)
 
-- StampFly の電池を抜くと XIAO の電源も切れます。XIAO は電源が入るたびに起動し直すので、送り先を XIAO に保存しておきます ([camera.md](camera.md))。
-- 電池をつないだ瞬間に、XIAO のカメラの電源が立たない回があります。作者の機体では 2026-12-06 に、電池での起動 4 回のうち 3 回で起きました (電池 4.1〜4.3 V)。XIAO 本体と Wi-Fi は動き、カメラの制御線 (SCCB) が 2 本とも低い電圧のままになります。XIAO ESP32-S3 Sense にはカメラのリセット線が無いので、ファームウェアの再試行でも再起動でも戻りません。電池を挿し直すと立ちました。XIAO の USB から給電した起動では起きていません。原因 (Grove から来る電圧の立ち上がり方など) は測っていません。
-- 映像が出たあとで、動作中にカメラが止まる回もあります。作者の機体では 2026-12-08 に、電池で動かして手で持って歩いている間に 2 回起きました (映像が 25〜80 秒続いた後)。止まった後は、上と同じく制御線が 2 本とも低いままで、XIAO の再試行では戻りませんでした (97 回中 94 回失敗)。XIAO 本体は動き続け、再起動はしていません (`cam_stalls` と `cam_restarts` が増え、`reset` は変わらない)。前日の同じ歩き方の記録 (約 150 秒) では起きていません。同じ日の午後には、満充電の電池 (4.26 V) でも USB の給電でも、起動から 1 分以上カメラが立ち上がりませんでした。カメラのケーブルと Sense の拡張基板のコネクターに触れた直後に制御線が高い電圧に戻り、カメラが立ち上がりました。押し込み直した後は、USB の給電で 1 分、電池だけで 3 分 (15,000 枚、届かなかったフレーム 3 枚、カメラの停止 0 回) 正常に動きました。原因は短絡でした。作者は XIAO を機体にテープで固定していて、その圧力で XIAO のベース基板と Sense のカメラ基板が強く押し付けられ、どこかが触れていました。2 枚の基板の間をポリイミドテープで絶縁すると、電池だけでの起動でもカメラはすぐに立ち上がりました。制御線が 2 本とも低いまま (`sda=0 scl=0`) なら、まず基板どうしの短絡を疑ってください。電池を挿した瞬間に XIAO が 1 回起動し直すことがありますが、その後のカメラの立ち上がりは正常でした。
-- この状態は `xc.py <XIAO の IP> diag` が `stage=sccb_bus sda=0 scl=0` と返し、`record.py` も映像が来ない理由として表示します ([camera.md](camera.md#カメラの状態を-xiao-に聞く))。飛ばす前に `record.py` で映像が来ていることを確かめてください。
-- 電池が減ると、XIAO は飛行中に電源電圧の低下 (ブラウンアウト) で再起動します。作者の機体では、置いた状態で 4.09 V の電池は飛行中も 3.71 V 以上を保ち、XIAO は再起動しませんでした。3.84〜3.98 V から飛ばした 3 回は飛行中に 3.50〜3.57 V まで下がり、3 回とも離陸か着陸の瞬間に XIAO が再起動しました (XIAO の報告するリセット理由 9)。最後の回は機体も 0.26 m まで沈みました。離陸する道具は、置いた状態で 4.0 V 未満なら離陸を断ります (`--min-start-bat`)。
-- XIAO が再起動しても、設定は保存してあるので 5 秒ほどで映像は戻ります。`record.py` は再起動を検出して表示します。
-- XIAO のカメラは上下が逆さまに付く向きなので、ファームウェアで上下を反転しています (`firmware/xiao/main/main.c` の `vflip`)。
+## Notes on power
 
-## 機体への影響
+- Taking out the StampFly's battery also turns the XIAO off. It boots again every time, so save the video destination on the XIAO ([camera.md](camera.md)).
+- When the battery runs low, the XIAO can reset in flight (brownout). On our vehicle a battery that showed 4.09 V at rest stayed above 3.71 V in flight and the XIAO kept running. Three flights started from 3.84 to 3.98 V, sagged to 3.50 to 3.57 V, and the XIAO reset at take-off or landing in all three. In the last one the vehicle also sank to 0.26 m. The take-off tools refuse to start below 4.0 V at rest (`--min-start-bat`).
+- After a reset the video comes back in about 5 seconds, because the settings are saved. `record.py` notices a reset and says so.
+- The camera sits upside down on the XIAO, so the firmware flips the image (`vflip` in `firmware/xiao/main/main.c`).
 
-XIAO とケーブルの分だけ機体が重くなり、重心も動きます。作者の機体では、上流の設定のままだと高さが安定しなかったので、加速度計の範囲と高度の速度ループの設定を変えました ([flying.md](flying.md#xiao-を載せた機体で作者が変えた設定))。XIAO を載せた機体の質量、重心、慣性は測っていません。
+## If the camera does not start
+
+Ask the XIAO itself first: `xc.py <XIAO's IP> diag` ([camera.md](camera.md#ask-the-xiao-about-its-camera)). Before every flight, check with `record.py` that video arrives.
+
+If it answers `stage=sccb_bus sda=0 scl=0`, both control lines of the camera are held low. **Suspect a short between the two boards first.** What we saw:
+
+- On 2026-12-06 the camera did not come up in 3 of 4 starts on battery. The XIAO and its Wi-Fi worked. Retrying in firmware or rebooting did not help, since the XIAO ESP32-S3 Sense has no reset line to the camera. Plugging the battery in again did.
+- On 2026-12-08 the camera stopped twice while running, 25 to 80 seconds after the start.
+- Both ended when we insulated the two boards from each other with polyimide tape. After that the camera ran for 3 minutes on battery (15,000 frames, 3 lost, no stops) and started at once every time.
+
+## What it does to the vehicle
+
+The XIAO and its cable add weight and move the centre of mass. Measure yours:
+
+- Our vehicle weighs 46.7 g ready to fly, with the 320 mAh battery (kitchen scale).
+- Its centre of mass is 0.4 to 1.0 mm ahead of the centre, worked out from the motor commands of 13 flights ([how to measure it](sim/gate-state.md#measure-the-balance-of-your-vehicle)).
+- The moments of inertia have not been measured.
+
+With the upstream settings the height was unstable, so we changed the accelerometer's range and the height loop ([flying.md](flying.md#settings-we-changed-for-the-vehicle-with-the-xiao)).

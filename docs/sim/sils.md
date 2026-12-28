@@ -1,81 +1,83 @@
-# SILS での再評価
+# Evaluation on the real firmware in simulation (SILS)
 
-SILS (エコシステムの `emu_vehicle`、37 g の素の機体、シード 1) を基準にしました。以下はすべてシミュレーション同士の比較で、実機の値ではありません。比べ方は 2 つあります。
+English | [日本語](sils.ja.md)
 
-- 開ループ: 同じスティック列を SILS と JAX に与えたときの応答 (下の 2 節)。エコシステムの SILS をそのまま使います。どちらも、SILS で離陸してホバーに入った同じ状態 (高さ 1.44 m、端子電圧 3.86〜3.88 V) から始めます。
-- 閉ループ: このリポジトリの機体アプリ (`firmware/app`) を組み込んだ SILS を、Python から 1 ステップずつ進め、本物の電文で生徒に飛ばさせる (最後の節、`stampfly_fpv/sils_link.py`)。
+SILS is the ecosystem's `emu_vehicle`: the vehicle's firmware running on a simulated 37 g vehicle (seed 1). Everything here compares one simulation with another. None of it is a measurement on the real vehicle. There are two ways to compare:
 
-## スティックのステップ応答 (`scripts/sils_steps.py`、`results/sils/`)
+- Open loop: the same sticks go into SILS and into our JAX environment (the first two sections), with the ecosystem's SILS as it is. Both start from the same hover after take-off in SILS (1.44 m high, 3.86 to 3.88 V).
+- Closed loop: SILS with this repository's app (`firmware/app`) is stepped from Python, and the student flies it through the real messages (last section, `stampfly_fpv/sils_link.py`).
 
-| 入力 (2 s) | 姿勢の差 (RMS) | 最大傾き SILS / JAX | 沈み (z の変化) SILS / JAX |
+SILS is also where we test changes to the firmware before flashing them: `scripts/sils_guide.py` for GUIDE messages and `scripts/sils_stool.py` for flying over a stool and a treadmill.
+
+## Step responses (`scripts/sils_steps.py`, `results/sils/`)
+
+| Input (2 s) | Difference in attitude (RMS) | Largest tilt, SILS / JAX | Loss of height, SILS / JAX |
 |---|---|---|---|
-| roll +0.5 (目標 14.2°) | 0.80° | 16.9° / 15.3° | 0.49 m / 0.34 m |
+| roll +0.5 (target 14.2°) | 0.80° | 16.9° / 15.3° | 0.49 m / 0.34 m |
 | pitch −0.5 | 0.85° | 17.1° / 15.3° | 0.49 m / 0.34 m |
-| roll と pitch の往復 | 0.49° | 10.7° / 9.8° (roll) | 0.21 m / 0.12 m |
-| yaw +0.5 (1 s) | − | 方位 133.5° / 133.4° | − |
-| throttle +0.06 | − | − | 上昇 0.758 m / 0.780 m |
+| roll and pitch back and forth | 0.49° | 10.7° / 9.8° (roll) | 0.21 m / 0.12 m |
+| yaw +0.5 (1 s) | − | heading 133.5° / 133.4° | − |
+| throttle +0.06 | − | − | climbs 0.758 m / 0.780 m |
 
-SILS のほうが 1.5〜1.8° 大きく傾きます。SILS のログで確かめると、傾けている間、ESKF の推定姿勢が真の姿勢より 1.3〜1.8° 小さく出ていました (例: 真値 16.07°、推定 14.23°、目標 14.21°)。ファームウェアは推定値を目標に合わせるので、真の傾きは目標を超えます。JAX の環境は真の姿勢に固定のバイアスを足したものをファームウェアに渡しているので、この過大な傾きは再現しません。傾きが大きいぶん SILS のほうが沈みも大きくなります。
+SILS tilts 1.5 to 1.8° further. Its logs show why: while tilted, the ESKF's attitude reads 1.3 to 1.8° less than the true one (for example 16.07° true, 14.23° estimated, 14.21° commanded). The firmware brings the estimate to the target, so the true tilt goes beyond it. Our environment gives the firmware the true attitude plus a constant bias, so it does not show this. More tilt also costs SILS more height.
 
-## 方策のスティック列の再生 (`scripts/sils_policy.py`、`results/sils/`)
+## Replaying a policy's sticks (`scripts/sils_policy.py`, `results/sils/`)
 
-1 ゲート、公称条件の固定シード 8 エピソードで、JAX で教師と生徒が飛んだ 50 Hz のスティック列を SILS のシナリオにして再生しました。ゲートは再生開始時の機体の位置と向きを基準に SILS の座標へ移しています。
+We took the 50 Hz sticks of the teacher and the student from 8 JAX episodes with fixed seeds (one gate, nominal) and replayed them in SILS as a scenario. The gate is placed relative to the vehicle's position and heading at the start.
 
-| 方策 | JAX (閉ループ) | SILS (開ループ) | JAX (SILS の状態から開ループ) | SILS の中心誤差 | SILS と JAX 開ループの終点の差 |
+| Policy | JAX (closed loop) | SILS (open loop) | JAX (open loop, from the state in SILS) | Distance from the centre in SILS | End points, SILS and open-loop JAX apart by |
 |---|---|---|---|---|---|
-| 教師 | 8/8 成功 | 8/8 通過 | 8/8 通過 | 0.011〜0.102 m | 0.04〜0.14 m |
-| 生徒 (120 反復) | 7/8 成功 | 7/8 通過 | 7/8 通過 | 0.033〜0.172 m | 0.02〜0.07 m |
+| Teacher | 8/8 | 8/8 | 8/8 | 0.011 to 0.102 m | 0.04 to 0.14 m |
+| Student (120 iterations) | 7/8 | 7/8 | 7/8 | 0.033 to 0.172 m | 0.02 to 0.07 m |
 
-開ループでもくぐれたのは、エピソードが 1〜1.2 s と短く、その間に溜まるずれがゲートの余裕 (内のり 0.6 m) より小さいからです。長いコースや、閉ループで修正を前提とした飛び方では、この比較は成り立ちません。生徒の 2 エピソードは JAX と SILS で結果が入れ替わりました。エピソード 0 は JAX の閉ループでは成功、SILS では枠に接触。エピソード 6 は JAX の閉ループでは衝突、SILS ではゲートの面を通過 (SILS の判定はゲートの面を越えた時点で止まり、その後の衝突は見ていません)。どちらも生徒がゲートの枠の近くを通る回で、数 cm の差で結果が変わる境目にいます。8 エピソードしかないので、この比較から言えるのは、短い 1 ゲートの飛行では JAX と SILS の差が中心誤差の大きさ (0.1 m 程度) を超えない、ということまでです。
+It works in open loop because the episodes are short, 1 to 1.2 s, and the drift in that time is smaller than the room in the gate (0.6 m opening). On longer courses this comparison would not hold. Two of the student's episodes swapped results: they pass so close to the frame that a few centimetres decide. With 8 episodes, all we can say is that on a short flight through one gate the two simulators differ by no more than about 0.1 m.
 
-## 生徒の閉ループ (`scripts/sils_closed_loop.py`、`results/sils_closed_loop/`)
+## The student in closed loop (`scripts/sils_closed_loop.py`, `results/sils_closed_loop/`)
 
-無改変の機体ファームウェアとこのリポジトリの機体アプリを SILS の上で動かし、離陸、スティックモードでのゲート通過、位置保持への復帰までを、実機と同じ電文 (TAKEOFF、VEL、STICK、HOVER) で通します。画像は SILS の真の姿勢から本来の劣化経路 (VGA、露光のぶれ、JPEG q75、64×48 に縮小) で描き、41 fps、遅延 27 ms で生徒 (`stampfly_fpv/deploy.py`、実機用の `fly_policy.py` と同じもの) に渡します。成否は SILS の真値に環境と同じ判定 (ゲートの面の通過、枠と部屋への接触) を当てて決めます。SILS 自体にゲートと壁はありません。1 ゲート、公称条件の固定シード 16 エピソードずつです。
+The vehicle's firmware and our app run on SILS from take-off through stick mode and the gate back to position hold, with the same messages as in a real flight (TAKEOFF, VEL, STICK, HOVER). The images are drawn from the true pose in SILS on the real image path and reach the student (`stampfly_fpv/deploy.py`, as in `fly_policy.py`) at 41 fps with 27 ms delay. The true positions decide about success by the environment's rules. SILS itself has no gate and no walls. One gate, nominal, 16 episodes with fixed seeds each.
 
-| 生徒 | SILS の条件 | 通過 | 衝突 | その他 | 中心誤差 [m] | 通過速度 平均 / 最大 [m/s] | 機体の見張りが打ち切った回 | ゲートの先へ進んだ距離 平均 / 最大 [m] |
+| Student | SILS condition | Passed | Collision | Other | Distance from the centre [m] | Speed through the gate, mean / max [m/s] | Ended by the vehicle's guard | Distance flown behind the gate, mean / max [m] |
 |---|---|---|---|---|---|---|---|---|
-| 速度を抑えた生徒 | センサーノイズなし | 13 | 3 | 0 | 0.125 | 1.35 / 1.67 | 10 | 0.64 / 1.27 |
-| 速度を抑えた生徒 | センサーノイズ n2 | 9 | 6 | 時間切れ 1 | 0.15 | 1.54 / 1.92 | 11 | 0.74 / 1.05 |
-| 元の生徒 (120 反復) | センサーノイズなし | 4 | 12 | 0 | 0.27 | 3.06 / 3.29 | 16 | 1.91 / 2.24 |
-| 元の生徒 (120 反復) | センサーノイズ n2 | 0 | 14 | ゲート外し 2 | − | − | 16 | − |
-| どちらも | 推力効率 0.86 | 0 | 0 | 離陸できず 16 | − | − | − | − |
+| Slower student | no sensor noise | 13 | 3 | 0 | 0.125 | 1.35 / 1.67 | 10 | 0.64 / 1.27 |
+| Slower student | sensor noise n2 | 9 | 6 | 1 timeout | 0.15 | 1.54 / 1.92 | 11 | 0.74 / 1.05 |
+| First student (120 iterations) | no sensor noise | 4 | 12 | 0 | 0.27 | 3.06 / 3.29 | 16 | 1.91 / 2.24 |
+| First student (120 iterations) | sensor noise n2 | 0 | 14 | 2 missed | − | − | 16 | − |
+| Both | thrust efficiency 0.86 | 0 | 0 | 16 did not take off | − | − | − | − |
 
-「通過」の数は、方策が最後まで操縦してくぐった数ではありません。機体アプリはスティックモードの間、推定速度が 2 m/s を超えるか高さが 0.2〜1.6 m を外れると、スティックを打ち切って位置保持へ戻します (HOVER を受けるまでスティックを受け付けません)。打ち切られた回は、そのあと機体が位置保持で減速しながら惰性でゲートの面を越えたかどうかを数えています。
+"Passed" does not mean that the policy had control all the way. In stick mode the vehicle's app takes the sticks away when the estimated speed exceeds 2 m/s or the height leaves 0.2 to 1.6 m, and brakes in position hold. For those episodes we count whether the vehicle coasted through.
 
-| 生徒、条件 | 打ち切りなし | 打ち切りあり |
+| Student, condition | Not ended by the guard | Ended by the guard |
 |---|---|---|
-| 速度を抑えた生徒、ノイズなし | 6 回、すべて通過 | 10 回、通過 7、衝突 3 |
-| 速度を抑えた生徒、n2 | 5 回、すべて通過 | 11 回、通過 4、衝突 6、時間切れ 1 |
-| 元の生徒、ノイズなし | 0 回 | 16 回、通過 4、衝突 12 |
-| 元の生徒、n2 | 0 回 | 16 回、衝突 14、ゲート外し 2 |
+| Slower student, no noise | 6, all passed | 10: 7 passed, 3 collisions |
+| Slower student, n2 | 5, all passed | 11: 4 passed, 6 collisions, 1 timeout |
+| First student, no noise | 0 | 16: 4 passed, 12 collisions |
+| First student, n2 | 0 | 16: 14 collisions, 2 missed |
 
-- 方策が最後まで操縦した回 (ノイズなし 6 回、n2 5 回) は、すべてくぐりました。衝突はすべて、機体の見張りが打ち切った回です。
-- 速度を抑えた生徒のノイズなしの 10 回では、打ち切りの理由は速度でした (ほかの条件では理由を記録していません)。開始から 1.04〜1.34 s で真の速度が 2.01〜2.13 m/s に達したところで打ち切られ、そのときの機体の推定速度は真値と 0.1 m/s 以内で合っていました (高さは 1.04〜1.31 m で範囲の中)。速度を抑えた生徒は、ゲートの手前でいったん 2 m/s 前後まで加速してから減速します。JAX の環境の評価でも、エピソード中の最高速度は 2.3 m/s でした ([結果](results.md))。
-- つまり、生徒の出すスティックをそのまま送ると、16 回のうち 10 回前後で、ゲートの手前で機体が方策からスティックを取り上げます。これは下の「前進スティックの抑え」で減らしました。上の 2 つの表は、抑えを切った状態 (`--no-speed-limit`) の結果です。
-- 通過したあと HOVER を送ってから 0.2 m/s 未満になるまでに、ゲートの面から進んだ距離は、速度を抑えた生徒で最大 1.27 m (通過速度 1.67 m/s の回)、元の生徒で最大 2.24 m でした。止まるまでの時間は、速度を抑えた生徒で平均 2.5 s、最大 4.4 s です。
-- 推力効率を 0.86 に下げた SILS (重い機体の代わり) は、離陸できませんでした。重い機体の条件は SILS では試せていません。
-- 16 エピソードでは、成功率の 95% 信頼区間は ±0.2 程度です。ゲートは 1 枚だけで、SILS のプラントは XIAO の載っていない 37 g の機体です。
+- Whenever the policy had control to the end, it passed. Every collision was an episode ended by the guard.
+- In the 10 episodes of the slower student without noise the reason was speed: 2.01 to 2.13 m/s after 1.04 to 1.34 s, with an estimate within 0.1 m/s of the truth. This student speeds up to about 2 m/s before the gate and then slows down.
+- After the pass and a HOVER command, the vehicle went on for up to 1.27 m (slower student) and 2.24 m (first student) before it was below 0.2 m/s. That took the slower student 2.5 s on average, 4.4 s at most.
+- With the thrust efficiency reduced to 0.86, as a stand-in for a heavier vehicle, SILS could not take off. So heavy vehicles are not tested here.
+- With 16 episodes the 95 % confidence interval is about ±0.2.
 
-### 前進スティックの抑え (`stampfly_fpv/deploy.py` の `pitch_floor`)
+### Limit on forward sticks (`pitch_floor` in `stampfly_fpv/deploy.py`)
 
-地上 PC の側で、機体のテレメトリの推定速度 (水平) を見て、生徒のピッチのスティックに下限を掛けます。推定速度が SOFT [m/s] までは何もせず、SOFT から HARD にかけて下限を −1 (全力で前進) から BRAKE (機首上げ) まで直線で上げます。ロール、ヨー、スロットルは生徒のままです。生徒に渡すスティックの履歴には、実際に送った値を入れます。SILS の閉ループ (`sils_closed_loop.py`) と実機用の `fly_policy.py` が同じ関数を使い、どちらも既定で有効です (`--speed-limit SOFT HARD BRAKE`、切るのは `--no-speed-limit`)。
+The computer watches the estimated horizontal speed in the telemetry and puts a lower limit on the student's pitch stick. Up to SOFT [m/s] it does nothing. From SOFT to HARD the limit rises in a straight line from −1 (full speed ahead) to BRAKE (nose up). Roll, yaw and throttle stay as they are, and the student's history gets the sticks that were really sent. `sils_closed_loop.py` and `fly_policy.py` share this function and use it by default (`--speed-limit SOFT HARD BRAKE`, off with `--no-speed-limit`). The two tables above are without it.
 
-速度を抑えた生徒、センサーノイズなし、同じ 16 エピソードです。
+Slower student, no sensor noise, the same 16 episodes:
 
-| 抑え (SOFT, HARD, BRAKE) | 通過 | 衝突 | 機体の見張りが打ち切った回 | 方策が最後まで操縦して通過 | 中心誤差 [m] | 通過速度 平均 / 最大 [m/s] | ゲートの先へ進んだ距離 平均 / 最大 [m] |
+| Limit (SOFT, HARD, BRAKE) | Passed | Collision | Ended by the guard | Passed with control to the end | Distance from the centre [m] | Speed, mean / max [m/s] | Distance behind the gate, mean / max [m] |
 |---|---|---|---|---|---|---|---|
-| なし | 13 | 3 | 10 | 6 | 0.125 | 1.35 / 1.67 | 0.64 / 1.27 |
+| none | 13 | 3 | 10 | 6 | 0.125 | 1.35 / 1.67 | 0.64 / 1.27 |
 | 1.3, 1.7, 0.3 | 15 | 1 | 4 | 12 | 0.131 | 1.23 / 1.77 | 0.67 / 1.53 |
-| 1.1, 1.6, 0.5 (既定) | 15 | 1 | 1 | 15 | 0.110 | 1.38 / 1.74 | 0.90 / 1.78 |
+| 1.1, 1.6, 0.5 (default) | 15 | 1 | 1 | 15 | 0.110 | 1.38 / 1.74 | 0.90 / 1.78 |
 
-センサーノイズ n2 の条件でも、既定の抑えで同じ 16 エピソードを回しました。
+With sensor noise n2:
 
-| 抑え | 通過 | 衝突 | 時間切れ | 機体の見張りが打ち切った回 | 方策が最後まで操縦して通過 | 中心誤差 [m] | 通過速度 平均 / 最大 [m/s] | ゲートの先へ進んだ距離 平均 / 最大 [m] |
+| Limit | Passed | Collision | Timeout | Ended by the guard | Passed with control to the end | Distance from the centre [m] | Speed, mean / max [m/s] | Distance behind the gate, mean / max [m] |
 |---|---|---|---|---|---|---|---|---|
-| なし | 9 | 6 | 1 | 11 | 5 | 0.15 | 1.54 / 1.92 | 0.74 / 1.05 |
-| 1.1, 1.6, 0.5 (既定) | 11 | 4 | 1 | 4 | 11 | 0.103 | 1.36 / 1.66 | 0.81 / 1.27 |
+| none | 9 | 6 | 1 | 11 | 5 | 0.15 | 1.54 / 1.92 | 0.74 / 1.05 |
+| 1.1, 1.6, 0.5 (default) | 11 | 4 | 1 | 4 | 11 | 0.103 | 1.36 / 1.66 | 0.81 / 1.27 |
 
-- ノイズなしの既定の設定では、打ち切られたのは 1 回 (その回は衝突) で、残りの 15 回は方策が最後まで操縦してくぐりました。エピソード中の推定速度の最大は 1.66〜2.13 m/s で、抑えても 2 m/s を超える回が残ります。
-- ゲートの先へ進んだ距離は最大 1.78 m に伸びました。打ち切られた回は位置保持がゲートの手前から減速していたのに対し、方策は 1.4 m/s 前後のままゲートを抜けるためです。ゲートの先には 2 m ほどの空きが要ります。
-- n2 では、打ち切られた 4 回は衝突 3 と時間切れ 1 で、打ち切られなかった 12 回のうち 11 回が通過、1 回が衝突でした。推定速度の最大は 2.11 m/s です。
-- 抑えの 3 つの値は、この 2 通りを試して選んだだけです。生徒は抑えの掛かったスティックの履歴を学習では見ていません。
+- Even with the limit, the estimated speed reached up to 2.13 m/s.
+- The vehicle now goes up to 1.78 m past the gate, because the policy keeps about 1.4 m/s where the guard used to brake. Leave about 2 m free behind the gate.
+- We chose the values after trying only these two sets. The student never saw limited sticks in its training.

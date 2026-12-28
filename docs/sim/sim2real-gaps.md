@@ -1,59 +1,46 @@
-# sim と実機の差、実飛行の前に必要なこと
+# What the simulator still gets wrong
 
-## 未解決の sim と実機の差
+English | [日本語](sim2real-gaps.ja.md)
 
-どれも、この環境の中では埋まっていません。上から順に、ゲートの成否への影響が大きいと考えるものです (推定)。
+What has gone wrong on the real vehicle so far, with causes, is in the [flight log](flight-log.md). This page lists the differences we know of and what to do before you fly.
 
-1. XIAO 付き機体の重心、慣性、カメラの取り付け位置は未計測です。`stampfly_xiao.yaml` の値は推定と仮置きで、ランダム化の範囲 (重心 ±4 mm) が実物を含む保証はありません。質量は 2026-12-25 に測り、46.7 g でした ([記録](first-flights.md#2026-12-25-重さの計測とホバリング))。カメラの俯角は飛行ごとに 8〜17° と変わっており、[状態推定](gate-state.md) が飛びながら求めます。
-2. モーターごとの推力の個体差をランダム化していません (対角の組の差にあたるヨー方向の一定のトルクは、2026-12-08 に加えました)。作者の XIAO 付き機体を ESP-NOW の位置保持で飛ばした 4 回の記録 (同じ日、電池 2 本) では、ホバー中のモーターのデューティーが対角ごとに分かれ、例えば 0.88、0.59、0.88、0.66 でした。環境では 4 つのモーターに同じ推力効率を掛けています。
-3. ホバーの余裕 (2026-12-08 に一部を環境へ反映、[記録](first-flights.md#環境の直し方))。同じ 4 回の記録で、位置保持中のスロットル (推力の指令 / 0.672 N) の平均は 0.65〜0.68、範囲は 0.60〜0.73 でした (実測。環境の公称は 0.605)。デューティーの高い 2 つのモーターは 0.87〜0.90 で、100% に張り付いた行もあります。評価の衝突は、ほぼすべてホバーのデューティーが 0.84 以上のドメイン (重い、効率が低い、電池が低い) で起きているので ([結果](results.md))、この機体は環境の厳しい側の端にいます。
-4. 姿勢推定の誤差。SILS では、傾けている間 ESKF の推定が真値より 1.3〜1.8° 小さく出ます。環境は真の姿勢に固定のバイアスを足すだけです。
-5. 制御の遅延は 10 ms と仮定しています。実測したのは PC から機体までの PING の往復で、中央値 4.0〜5.2 ms、95 パーセンタイル 7.9 ms でした (片道はその半分ほどと推定)。機体がスティックを受けてからモーターに出るまでの時間は測っていません。映像の 41 fps と、撮影から地上 PC に届くまでの遅延 (中央値 27 ms、95 パーセンタイル 37〜39 ms) は飛行記録から取った値ですが、スティックの送信から画像に反映されるまでの全体の遅延は測っていません。
-6. 推力の絶対値。SILS のプラントの推力はファームウェアの推力曲線の 0.742 倍、飛行記録から推定した比は約 0.89 です。2026-12-08 に、XIAO 付き機体の公称を 0.85、ランダム化を 0.72〜1.10 にしました ([記録](first-flights.md#環境の直し方))。
-7. 画像の見た目。床、壁、ゲートは合成のテクスチャで、実際の部屋とは違います。自動露出、ホワイトバランス、レンズの周辺減光、JPEG の圧縮の内容の差 (合成画像は 22〜26 kB、実機の中央値 21 kB) は模していないか、粗くしか模していません。
-8. ファームウェアのトリム学習 (ホバー中にスティックが中央のとき姿勢のトリムを学習する処理) を模していません。
-9. 地面効果、ゲートの近くの気流、機体の空気抵抗は同定していません。抵抗は仮の係数です。
-10. ゲートは剛体の箱 4 本と支柱で、実物の形や柔らかさとは違います。SILS には壁が無く、床とゲートの枠だけで判定しました。
-11. SILS の閉ループは、センサーノイズなしと n2 の 2 条件、1 ゲート、16 エピソードずつしか回していません ([SILS](sils.md))。生徒のスティックをそのまま送ると、そのうち 10〜11 回は 2 m/s を超えたところで機体の見張りがスティックを打ち切ります。地上 PC の側で前進スティックを抑えると、ノイズなしで 1 回、n2 で 4 回に減りました。SILS は推力効率を下げると離陸できなくなるので、重い機体の条件は試せていません。
-12. 高さのセンサー (ToF) の誤読は模していません。方策は高さを画像だけから読むので、直接は効きませんが、ファームウェア側の高度保持を使う場合は効きます。
+## Open differences
 
-## 実機で方策を動かす道具と、いまの到達点
+1. **What stands under the vehicle.** The simulator only knows the surfaces you put in. The motor hood of a treadmill that was missing there cost us a flight, and stray readings of the range sensor another. `closed_loop_gate.py --box` adds flat surfaces. Readings from nowhere are only simulated in the tests of `firmware/app/floor_step.hpp`, not in the training or in the test of the whole chain.
+2. **Moments of inertia and the camera's position** are not measured. Mass (46.7 g) and centre of mass are ([hardware.md](../hardware.md#what-it-does-to-the-vehicle)). The camera's downward angle changes from flight to flight, 8 to 17° so far, and the [state estimate](gate-state.md) works it out in flight.
+3. **Differences between the motors** are not randomised, apart from a constant yaw torque. In hover the diagonal pairs of our vehicle are often far apart, for example 0.88, 0.59, 0.88 and 0.66 duty, and this changes within seconds. We do not know why.
+4. **Little thrust to spare.** Our vehicle needs about 80 % motor duty to hover, close to the hard end of the simulator, where the vehicles that crash need 0.84 or more ([results](results.md#the-teachers-crashes-are-vehicles-without-thrust-to-spare)).
+5. **Errors of the attitude estimate.** In SILS the firmware's estimate reads 1.3 to 1.8° too little while tilted. The environment only adds a constant bias.
+6. **Delay of the commands.** Assumed to be 10 ms and randomised. We measured the ping from the computer to the vehicle and back (4.0 to 5.2 ms median, 7.9 ms at the 95th percentile on a quiet channel), but not the time from a received command to the motors, nor the whole loop from a stick to its effect in the image.
+7. **Looks.** Walls, floor and gate are synthetic textures. Automatic exposure, white balance, vignetting and the details of the JPEG compression are missing or rough.
+8. **The firmware's trim learning**, which adjusts the attitude's trim in hover with the sticks centred, is not modelled.
+9. **Air.** Ground effect, flow around the gate and the vehicle's drag have not been identified. The drag is a placeholder.
+10. **The gate** is a rigid frame of four boxes. A real one is softer and not quite square. SILS has no walls, so there we only judge the floor and the frame.
+11. **Laps**: the estimate's drift while the gate is out of view has the same form as the filter assumes, so results for laps are probably optimistic ([gate-state.md](gate-state.md#laps-through-one-gate)).
 
-`sim/scripts/fly_policy.py` が、XIAO の映像とテレメトリを受けて方策を動かし、スティックを機体へ送ります。映像は `host/tools/record.py --forward` から受け取ります。
+## Before you fly a policy
 
-```sh
-.venv/bin/python host/tools/record.py rec/ --passive --forward 127.0.0.1:5611        # リポジトリの直下で、別の端末
-sim/.venv/bin/python sim/scripts/fly_policy.py --port <中継機> --shadow --seconds 10  # シャドー実行: 機体には何も送らない
-sim/.venv/bin/python sim/scripts/fly_policy.py --port <中継機> --duration 1.5 --max-distance 2.5 --i-have-approval
-```
+Measure:
 
-- シャドー実行は、映像の受け取り、方策の計算、記録 (`flights/<時刻>-shadow.csv`) までを通します。機体は床に置いたままでも、手で持って動かしても構いません。作者の機体では、床に置いた状態で 10 秒、49.8 Hz で動きました (実測)。
-- 飛行のほうは、離陸して位置保持、方策にスティックを渡す (長くて `--duration` 秒、推定で `--max-distance` m 進むまで)、位置保持へ戻して着陸、の順です。映像が 0.15 秒 (`--max-frame-age`) より古くなる、機体がスティックモードを打ち切る (高さ 0.2〜1.6 m、推定速度 2 m/s)、ToF や電池の見張り、Ctrl-C で、すぐ位置保持へ戻します。偽のリンクでの試験 (`sim/tests/test_runner.py`) があります。2026-12-08 に実機で 3 回飛ばしました ([実機で方策を飛ばした記録](first-flights.md))。
-- ゲートの映っていない部屋の映像を入れると、方策はピッチのスティックをほぼ −1 (全力で前進) に張り付かせました (シャドー実行での実測、平均 −0.99)。ゲートが見えない場面を方策は学習していません。ゲートの無い場所で方策にスティックを渡すと、機体は前へ飛び出します。
-- ゲートの先には止まるための場所が要ります。SILS では、ゲートを 1.4 m/s 前後で通過したあと、位置保持へ戻してから止まるまでにゲートの面から最大 1.8 m 進みました ([SILS](sils.md))。
-- `fly_policy.py` は、機体の推定速度が 1.1 m/s を超えると前進のスティックを抑え始め、1.6 m/s で機首上げにします (`--speed-limit`、[SILS](sils.md#前進スティックの抑え-stampfly_fpvdeploypy-の-pitch_floor))。抑えが無いと、SILS では 16 回のうち 10 回、ゲートの手前で推定速度が 2 m/s を超えて機体がスティックを打ち切りました。抑えを入れると 1 回でした。
+- The mass with the battery in. A kitchen scale will do. Write it into `configs/vehicle/`.
+- The centre of mass and the yaw torque, from the logs of a few hovers ([`balance.py`](gate-state.md#measure-the-balance-of-your-vehicle)).
+- Your gate and its stand, everything flat under the way, and the free space around it (`configs/setups/`, `--keep`).
+- The links where you want to fly: video without broken frames, and the round trip of the commands ([flying.md](../flying.md#the-radio-channel)).
 
-## 実飛行の前に必要な計測と安全条件
+Then:
 
-方策のスティックを実機に送る飛行を、2026-12-08 から 12-25 までに 6 回行いました ([記録](first-flights.md))。以下は、その前に挙げていた計測と条件です。済んでいないものも残っています。
+- Hold the vehicle in your hand in front of the gate and watch the estimated position with `watch_gate.py`.
+- Run the policy without sending anything: `fly_policy.py --shadow`. It receives video, computes, and writes `flights/<time>-shadow.csv`. The vehicle may stand on the floor or be moved by hand.
+- Start with one gate at low speed, a soft gate, and nothing fragile nearby.
+- Have a person watch who can stop it. Ctrl-C lands, a second Ctrl-C cuts the motors.
+- Unplug the USB cable.
+- Do not fly when hovering needs more than 0.8 duty. In the simulator crashes increase from there on, and above 0.9 almost every vehicle falls.
+- Leave room behind the gate. The image-to-sticks student went on for up to 1.8 m in SILS after passing at about 1.4 m/s.
 
-計測:
-- XIAO 付き機体の質量 (電池込み)、重心の位置 (吊り下げ法など)、カメラの俯角と取り付け位置。慣性は振り子法で測れれば理想ですが、まずは質量と重心です。測った値で `stampfly_xiao.yaml` を更新し、評価をやり直します。
-- スティックを送ってから機体が動き出すまでの遅延。PING の往復 (中央値 4〜5 ms) とカメラの遅延 (中央値 27 ms) は測ってあります。
-- モーターごとの推力。ホバーのスロットルとデューティーは飛行記録から分かっています (上の 2 と 3)。
-- 実際の部屋とゲートの画像を数百枚撮り、合成画像との見た目の差 (明るさ、色、ぼけ、JPEG の大きさ) を比べます。
+If a policy sees no gate, it is outside of what it has learned. The first student held the pitch stick at almost −1, full speed ahead, on images of a room without a gate (mean −0.99, measured in shadow mode).
 
-飛ばしてよい条件 (提案):
-- 操縦者がその回の飛行を確認して承認していること (方策を自動で飛ばし始めない)。
-- 機体の USB ケーブルを抜いてあること (ケーブルが絡むのを防ぎ、電池だけで動く状態で飛ばすため)。
-- ホバーのデューティーが 0.8 以下に収まる電池電圧のうちだけ飛ばすこと。環境では、ホバーのデューティーが 0.8 を超えると衝突が増え、0.9 を超えるとほぼ落ちます。
-- ネットか柔らかいゲートで囲った空間で、最初はゲート 1 枚、低速から始めること。
-- 送信が途切れたら降下するフェイルセーフと、人間がすぐ押せる停止の手段を用意し、飛ばす前に地上で動作を確かめること。
-- トリム学習の設定を決め、記録しておくこと。
-- 最初は方策の出力を機体に送らず、ゲートの前で機体を手で持つか位置保持で浮かせて、方策の出力だけを記録すること (`fly_policy.py --shadow`)。出力がゲートの方向と合っているかを先に見ます。
+## What counts as a pass
 
-## 実機での成否の判定 (予定)
+We do not take the policy's output or the vehicle's estimate as proof of a pass. For the flights so far, the recorded video decides. For a measurement, the XIAO's frames can be registered in a COLMAP model of the room, to see whether the vehicle crossed the gate's plane inside the opening ([real-room.md](real-room.md)). No external camera is needed.
 
-実機でゲートを通れたかは、方策の出力や機体の推定値では判定しません。飛行中の XIAO の映像を、部屋を写真から復元した COLMAP のモデルに登録し、その位置でゲートの面を開口の内側で横切ったかを判定します ([実際の部屋をシミュレーターの背景にする](real-room.md))。外部のカメラは使いません。作者の部屋では、手で持って歩いた XIAO のフレームの 342 枚中 335 枚が登録できました (平均の再投影誤差 0.82 px)。飛行中のフレームはぶれるので、登録の割合は下がると考えています (推定)。
-
-1 回の成功では完了としません。回数を先に決めて飛ばし、成功の割合で報告します。
+One success does not finish anything. Once the software stops changing between flights, the number of flights will be fixed in advance and the share of passes reported.

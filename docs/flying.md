@@ -1,106 +1,123 @@
-# ESP-NOW で飛ばす
+# Flying over ESP-NOW
 
+English | [日本語](flying.ja.md)
+
+```mermaid
+flowchart LR
+    PC["Computer<br/>host/sfa"] <-- "USB serial" --> B["Bridge<br/>firmware/bridge"] <-- "ESP-NOW" --> SF["StampFly<br/>Ecosystem + firmware/app"]
 ```
-PC (host/sfa)  --USB シリアル-->  中継機 (firmware/bridge)  --ESP-NOW-->  StampFly (Ecosystem + firmware/app)
-```
 
-PC は中継機を通して、StampFly のテレメトリ (50 Hz) を受け取り、指令を送ります。PC が送れるのは次の 3 種類です。
+Through the bridge the computer receives the StampFly's telemetry (50 Hz) and sends commands. There are four kinds:
 
-- 離陸、着陸、ホバリング、緊急停止。
-- 機体座標の速度の目標 (前、右、上 [m/s]、ヨーの角速度)。姿勢、高度、光学フローによる速度の制御は、機体の中 (Ecosystem のファームウェア) で閉じています。
-- Angle モードのスティック (スロットル、ロール、ピッチ、ヨー)。送信機 (プロポ) で操縦するのと同じ経路に入ります。高さも位置も機体は保たないので、PC が保ちます。学習した方策の出力はこの形です ([スティックモード](#スティックモード))。
+| Command | What the computer decides | What the vehicle does by itself |
+|---|---|---|
+| ACTION | Take off, land, hover, emergency stop | Everything else |
+| VEL | Velocity forward, right and up [m/s], yaw rate | Attitude, height, and velocity from optical flow |
+| GUIDE | Tilt, yaw and climb rate | Holds the climb rate and the attitude (ALT_HOLD). The policies that fly through the gate use this |
+| STICK | Angle-mode sticks: throttle, roll, pitch, yaw, as from a transmitter | Attitude only. The computer has to keep height and position |
 
-## 安全のための約束
+## Safety rules
 
-- 飛ばすのは、操縦者がその回の飛行を確認して承認したときだけです。離陸する道具は `--i-have-approval` を付けないと動きません。
-- StampFly の USB ケーブルは抜いてから飛ばします。
-- PC からの電文が 0.3 秒途絶えると、機体はその場でホバリングし、2 秒で自動着陸します。モーターを止めるのは、緊急停止の指令、衝突、転倒のときだけです (空中でモーターを止めると機体が落ちるため)。
-- 速度の指令では、高度の上限は 1.2 m です。上限では上昇の指令を 0 にします。
-- スティックモードは、推定の高さが 1.6 m を超えたか 0.2 m 未満が 1.5 秒続いたとき、推定の水平速度が 2 m/s を超えたとき、スティックの電文が 0.1 秒途絶えたときに、機体が自分で位置保持へ戻します。
-- `fly_hover.py` は、ToF の高さが上限か下限を外れたとき、推定位置が動きすぎたとき、電池が下がったときに着陸します。Ctrl-C で着陸、2 回目の Ctrl-C で緊急停止です。
+- Fly only when the pilot has checked and approved that one flight. The take-off tools do nothing without `--i-have-approval`.
+- Unplug the StampFly's USB cable before flying.
+- When no message arrives for 0.3 s the vehicle hovers where it is, and after 2 s it lands. The motors stop only on an emergency command, a crash or a flip, because stopping them in the air drops the vehicle.
+- With velocity commands the ceiling is 1.2 m. There, climb commands become 0.
+- With sticks or guidance the vehicle goes back to position hold by itself when its estimated height is above 1.6 m, or below 0.2 m for 1.5 s, when its estimated horizontal speed exceeds 2 m/s, or when no such message arrives for 0.1 s.
+- `fly_hover.py` lands when the range to the floor leaves its limits, when the estimated position moves too far, or when the battery gets low. Ctrl-C lands, a second Ctrl-C is an emergency stop.
 
-## 状態を見る
+These safeguards rely on the vehicle's own estimate. They did not help when that estimate was wrong ([flight log](sim/flight-log.md#flight-2)).
+
+## Look at the state
 
 ```sh
-B=/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_<中継機の MAC>-if00
-.venv/bin/python host/tools/sfa.py --port $B status    # 中継機とテレメトリ 1 行
-.venv/bin/python host/tools/sfa.py --port $B watch     # テレメトリを 5 Hz で
+B=/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_<bridge's MAC>-if00
+.venv/bin/python host/tools/sfa.py --port $B status    # the bridge, and one line of telemetry
+.venv/bin/python host/tools/sfa.py --port $B watch     # telemetry at 5 Hz
 .venv/bin/python host/tools/sfa.py --port $B ping -n 200
 .venv/bin/python host/tools/sfa.py --port $B loss -s 60
-.venv/bin/python host/tools/sfa.py --port $B benchlink --props-off --duty 30 60 -s 20   # プロペラを外して、モーターを回したときの無線
+.venv/bin/python host/tools/sfa.py --port $B benchlink --props-off --duty 30 60 -s 20   # radio with the motors running. Take the propellers off
 ```
 
-中継機は 1〜13 チャンネルを巡り、機体が最も強く聞こえるチャンネルに固定します。機体も最初に話しかけてきた中継機に固定します。この仕組みが ESP-NOW の受信を引き取るので、純正の送信機 (プロポ) とは同時に使えません。
+The bridge searches channels 1 to 13 and stays on the one where it hears the vehicle best. The vehicle, too, stays with the first bridge that talks to it. This takes over ESP-NOW reception, so the original transmitter cannot be used at the same time.
 
-## 飛ばす
+## Fly
 
 ```sh
-.venv/bin/python host/tools/fly_hover.py --port $B --dry-run                     # 点検と秒読みだけ
-.venv/bin/python host/tools/fly_hover.py --port $B --hold 10 --i-have-approval   # 離陸、10 秒ホバリング、着陸
+.venv/bin/python host/tools/fly_hover.py --port $B --dry-run                     # checks and countdown only
+.venv/bin/python host/tools/fly_hover.py --port $B --hold 10 --i-have-approval   # take off, hover for 10 s, land
 .venv/bin/python host/tools/fly_hover.py --port $B --scenario uturn --distance 0.5 --i-have-approval
 .venv/bin/python host/tools/fly_hover.py --port $B --scenario path --plan plan.json --i-have-approval
 ```
 
-- `uturn`: 前へ `--distance` 進み、時計回りに 180° 回って戻ります。
-- `path`: `{"legs": [{"go": 0.9}, {"turn": 88}, {"down": 0.2}], "end_hold": 3}` のような JSON の区間を順に飛びます。
-- テレメトリはすべて `flights/<時刻>-hover.csv` (Git の管理外) に残ります。
+- `uturn`: goes forward by `--distance`, turns 180° clockwise and comes back.
+- `path`: flies the legs of a JSON file such as `{"legs": [{"go": 0.9}, {"turn": 88}, {"down": 0.2}], "end_hold": 3}` in order.
+- `guide`: holds position and height with GUIDE messages. Try this before you let a policy fly.
+- `stick`: holds position with STICK messages for `--stick-s` seconds.
+- All telemetry goes into `flights/<time>-hover.csv` (ignored by Git).
 
-プログラムからは `host/sfa/link.py` の `Link` を使います。`set_velocity()` で決めた速度、または `set_sticks()` で決めたスティックは 50 Hz で送り続け、何も送っていない間は 10 Hz で PING を送ります。このプロセスが落ちれば、機体は上の約束どおりホバリングし、着陸します。
+From your own program, use `Link` in `host/sfa/link.py`. It repeats whatever you set with `set_velocity()` or `set_sticks()` at 50 Hz, and sends a PING at 10 Hz when there is nothing else to send. If your process dies, the vehicle hovers and lands as described above.
 
-## スティックモード
+To fly a learned policy, see [sim/gate-state.md](sim/gate-state.md#fly).
+
+## Stick mode
 
 ```sh
 .venv/bin/python host/tools/fly_hover.py --port $B --scenario stick --stick-s 2 --i-have-approval
-.venv/bin/python host/tools/fly_hover.py --port $B --scenario stick --stick-s 3.5 --stick-move 0.3 --i-have-approval   # 1 秒後に目標を前へ 0.3 m
-.venv/bin/python host/tools/fly_hover.py --port $B --scenario stick --stick-s 6 --stick-move 0.3 --stick-return 2.5 --i-have-approval   # さらに 2.5 秒後に元へ戻す
+.venv/bin/python host/tools/fly_hover.py --port $B --scenario stick --stick-s 3.5 --stick-move 0.3 --i-have-approval   # after 1 s, move the target 0.3 m forward
+.venv/bin/python host/tools/fly_hover.py --port $B --scenario stick --stick-s 6 --stick-move 0.3 --stick-return 2.5 --i-have-approval   # and 2.5 s later back again
 ```
 
-離陸して位置保持でホバリングしたあと、`--stick-s` 秒だけ PC がスティックで機体を定点に保ち (`host/sfa/sticks.py` の `StickHold`。テレメトリの推定位置と速度から、スロットル、ロール、ピッチを決めます)、ホバリングの指令で位置保持へ戻して着陸します。スティックモードを使う最小の例で、学習した方策を走らせる `sim/scripts/fly_policy.py` も同じ電文を使います。
+The vehicle takes off and hovers in position hold. Then for `--stick-s` seconds the computer holds it in place with sticks (`StickHold` in `host/sfa/sticks.py`, working on the position and velocity in the telemetry), and after a hover command it lands. It is the smallest example of stick mode.
 
-- スティックの電文 (STICK) を FLYING の間に送ると、機体は純正の制御器を STABILIZE に切り替え、スティックを `sf::command_setpoint` (送信機のスティックが入る場所) に流します。最初の 60 ms は切り替えの準備で、スティックはまだ効きません。
-- スティックの向きは純正のファームウェアと同じです。スロットルは 0〜1 で推力そのもの (1 で 0.672 N)、ロールは +1 で右へ 30° 傾き、ピッチは +1 で機首上げ 30° (後ろへ進む)、ヨーは +1 で時計回りに 5 rad/s。ロール、ピッチ、ヨーには 0.05 の不感帯があります。
-- 位置保持へ戻るのは、STICK が 0.1 秒来ないとき、ホバリング、着陸、緊急停止の指令か速度の電文が来たとき、推定の高さが 1.6 m を超えたか 0.2 m 未満が 1.5 秒続いたとき、推定の水平速度が 2 m/s を超えたときです。高さと速度で戻ったあとは、ホバリングの指令を受けるまでスティックを受け付けません (テレメトリの flags の 0x80)。
-- 位置保持へ戻っても、機体はすぐには止まりません。SILS では、ゲートを 1.1〜1.7 m/s で通過した回は位置保持へ戻してから 0.3〜1.8 m、3 m/s 前後で通過した回は 1.6〜2.2 m 進みました ([SILS の結果](sim/sils.md))。速度の上限 2 m/s は、止まれる距離を部屋に収めるためのものです。
-- 作者の XIAO 付き機体では、この例を 1 回飛ばしました (`--hold 10 --stick-s 2 --stick-tilt 6`、満充電の電池)。スティックの 2 秒間、機体は STABILIZE で飛び、ToF の高さは 0.50〜0.58 m (標準偏差 0.026 m)、推定位置の動きは 0.07 m 以内、傾きは 2° 以内でした。ホバーのスロットルは 0.667 で、位置保持へ戻る瞬間の沈みは見えませんでした (戻ったあと 3 秒の ToF は 0.52〜0.57 m)。続けて、スティックのまま目標を前へ 0.3 m ずらす飛行 (`--stick-s 3.5 --stick-move 0.3 --stick-tilt 6`) と、ずらして 2.5 秒後に戻す飛行 (`--stick-s 6 --stick-move 0.3 --stick-return 2.5`) を 1 回ずつ飛ばしました。ピッチのスティックを負にすると機首が 3〜4° 下がり、推定位置が前へ進みます。向きは SILS と同じでした。1 回目は 2.5 秒で 0.17 m (最高 0.22 m/s) と SILS (同じ時間で 0.3 m) より遅く、2 回目は 2.7 秒で 0.32 m (最高 0.59 m/s) まで進み、戻す指示のあと 0.11 m まで戻りました (横に 0.15 m ずれました)。2 回目は電池が減っていて (飛行中 3.57〜3.68 V)、モーターの 1 つが 100% に達しています。学習した方策にスティックを渡す飛行は、実機ではまだ行っていません。
+- On a STICK message while FLYING, the vehicle switches the stock controller to STABILIZE and puts the sticks where a transmitter's would go (`sf::command_setpoint`). For the first 60 ms the sticks have no effect yet.
+- Directions are those of the stock firmware. Throttle is 0 to 1 and is thrust itself (1 = 0.672 N). Roll +1 tilts 30° to the right. Pitch +1 is 30° nose up, so it flies backwards. Yaw +1 turns clockwise at 5 rad/s. Roll, pitch and yaw have a dead zone of 0.05.
+- It returns to position hold when no STICK arrives for 0.1 s, on a hover, land, emergency or velocity message, or at the height and speed limits above. After such a limit it ignores sticks until it gets a hover command (0x80 in the telemetry's flags).
+- Back in position hold it does not stop at once. In the simulated firmware (SILS), vehicles that passed the gate at 1.1 to 1.7 m/s went on for another 0.3 to 1.8 m, and at about 3 m/s for 1.6 to 2.2 m ([results](sim/sils.md)). The limit of 2 m/s is there to keep that distance within a room.
 
-## XIAO を載せた機体で作者が変えた設定
+On our vehicle with a full battery, 2 seconds of sticks kept the range to the floor between 0.50 and 0.58 m (standard deviation 0.026 m), moved the estimated position by less than 0.07 m and tilted less than 2°. The hover throttle was 0.667.
 
-XIAO を載せた作者の機体では、次の設定で 10 秒のホバリングと U ターンを飛びました。機体のパラメーターは、USB でつないだ機体のコンソール (`host/tools/param_cli.py`) で変えます。
+## Settings we changed for the vehicle with the XIAO
 
-| 設定 | 値 | 理由 |
+Change parameters over USB on the vehicle's console with `host/tools/param_cli.py`.
+
+| Setting | Value | Why |
 |---|---|---|
-| 加速度計の範囲 | ±16 g (`scripts/build.sh vehicle` の既定) | ±8 g では振動で上下の加速度の平均がずれ、ホバリング中に沈んだ |
-| `altitude.vel.kp` | 0.24 (上流 0.12) | 高さの揺れ (標準偏差) が 0.11 m から 0.02 m に減った |
-| `eskf.gate.tof_innov` | 0.7 (上流 0.5) | 高さ 0.44 m の台を通り過ぎた後に、推定の高さが床に戻りやすくする。0.2 では戻らず、機体が約 1 m まで上がった |
+| Accelerometer range | ±16 g (default of `scripts/build.sh vehicle`) | At ±8 g vibration shifted the mean vertical acceleration and the vehicle sank while hovering |
+| `altitude.vel.kp` | 0.24 (upstream 0.12) | The height's standard deviation fell from 0.11 m to 0.02 m |
+| `eskf.gate.tof_innov` | 0.7 (upstream 0.5) | Helps the estimated height to return to the floor after a 0.44 m stand. With 0.2 it did not, and the vehicle rose to about 1 m |
 
 ```sh
-.venv/bin/python host/tools/param_cli.py <機体のシリアルポート> "" "param set altitude.vel.kp 0.24" "param save"
+.venv/bin/python host/tools/param_cli.py <vehicle's serial port> "" "param set altitude.vel.kp 0.24" "param save"
 ```
 
-## 機体と中継機のチャンネル
+## The radio channel
 
-出先の部屋では、チャンネル 1 に強い Wi-Fi (−50 dBm) があり、ルーター自身が知らせる使用率は 42〜93 % の間で動いていました。同じ場所に置いたまま、チャンネルだけを 1、13、1、13 と替えて 100 秒ずつ測りました (2026-12-27、`host/tools/link_probe.py`、毎秒 50 回の PING、機体は USB 給電)。
+One room we flew in had a strong Wi-Fi network (−50 dBm) on channel 1, whose router reported 42 to 93 % utilisation. We left everything in place and changed only the channel, 1, 13, 1, 13, for 100 seconds each (2026-12-27, `host/tools/link_probe.py`, 50 pings a second, vehicle on USB power).
 
-| チャンネル | 返事 | テレメトリ | 最長の途切れ | 帰りの遅れ 中央値 / 95 % / 最長 |
+| Channel | Answered | Telemetry | Longest gap | Way back: median / 95 % / longest |
 |---|---|---|---|---|
-| 1 | 86.9 % | 毎秒 43.9 回 | 265 ms | 33 / 485 / 885 ms |
-| 13 | 100 % | 毎秒 50.0 回 | 41 ms | 3 / 9 / 24 ms |
-| 1 | 98.6 % | 毎秒 49.6 回 | 148 ms | 16 / 170 / 490 ms |
-| 13 | 100 % | 毎秒 50.0 回 | 43 ms | 5 / 10 / 22 ms |
+| 1 | 86.9 % | 43.9 per s | 265 ms | 33 / 485 / 885 ms |
+| 13 | 100 % | 50.0 per s | 41 ms | 3 / 9 / 24 ms |
+| 1 | 98.6 % | 49.6 per s | 148 ms | 16 / 170 / 490 ms |
+| 13 | 100 % | 50.0 per s | 43 ms | 5 / 10 / 22 ms |
 
-どの回も電波としての送信の失敗は 0 回で、受信強度も −33〜−35 dBm と同じでした。回数や強度だけでは分からず、往復の時間を測って初めて見えます。飛ばす場所では `sudo iw dev <Wi-Fi> scan` で使用率 (`channel utilisation`) と空いたチャンネルを調べ、機体と中継機を同じチャンネルにします。
+The radio reported no failed transmissions in any run, and the signal strength was the same (−33 to −35 dBm). Only the round-trip time shows the problem. Where you want to fly, look for a free channel with `sudo iw dev <Wi-Fi> scan` (`channel utilisation`), and put the vehicle and the bridge on it. Check first that your country allows the channel: 12 to 14 are restricted in some.
 
 ```sh
-.venv/bin/python host/tools/param_cli.py <機体のシリアルポート> "" "param set wifi.channel 13" "param save"     # 機体。再起動で有効
-SFA_CHANNEL=13 scripts/build.sh bridge && scripts/flash.sh bridge                                               # 中継機
-.venv/bin/python host/tools/link_probe.py --port <中継機のシリアルポート> --seconds 60                          # 確かめる
+.venv/bin/python host/tools/param_cli.py <vehicle's serial port> "" "param set wifi.channel 13" "param save"     # vehicle, after a restart
+SFA_CHANNEL=13 scripts/build.sh bridge && scripts/flash.sh bridge                                                 # bridge
+.venv/bin/python host/tools/link_probe.py --port <bridge's serial port> --seconds 60                              # check
 ```
 
-## 分かっている限界
+## Known limits
 
-- 光学フローは、前進の距離を短く見積もります。作者の U ターンでは、機体の推定 0.5 m に対して、外から測った前進は最大 0.84 m でした。
-- 機体のヨーは絶対方位ではありません (上流の推定器は磁気を使いません)。
+- Optical flow underestimates the distance flown forward. In our U-turn the vehicle estimated 0.5 m and had flown up to 0.84 m, measured from outside.
+- The vehicle's yaw is not an absolute heading, because the upstream estimator does not use the magnetometer.
 
-## 電文
+## Messages
 
-すべて `'S' 'A' 版 種類` の 4 バイトで始まり、CRC-16/CCITT-FALSE で終わります。定義は `protocol/sfa_link.h` で、機体、中継機、PC の試験が同じヘッダーを使います。PC から機体へは、速度 (VEL)、スティック (STICK)、指令 (ACTION)、PING、文字列の指令 (TEXT)、地上でのモーター試験 (BENCH) があります。中継機は電文の長さを種類ごとに確かめるので、電文の種類を足したら機体と中継機の両方を書き込み直してください。テレメトリは 164 バイトで、推定位置、速度、姿勢、角速度、加速度、ToF、モーター出力、電池、状態、最後に受けた指令の番号と経過時間、受信強度、制御器の中身、生の光学フローと加速度の集計を含みます。テレメトリの形を変えたら、機体と中継機の両方を書き込み直してください。
+Every message starts with 4 bytes, `'S' 'A' version type`, and ends with a CRC-16/CCITT-FALSE. The definitions are in `protocol/sfa_link.h`, and the tests of the vehicle, the bridge and the computer all use that header.
+
+From the computer to the vehicle there are VEL, STICK, GUIDE, ACTION, PING, TEXT (a text command) and BENCH (a motor test on the ground). Telemetry is 164 bytes: estimated position, velocity, attitude, rates, acceleration, range, motor outputs, battery, state, the number and age of the last command, signal strength, internals of the controllers, and summaries of the raw flow and acceleration.
+
+The bridge checks the length of every type. If you add a type or change the telemetry, flash both the vehicle and the bridge.

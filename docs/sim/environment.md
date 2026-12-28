@@ -1,94 +1,108 @@
-# 環境の設計
+# The environment
 
-## 座標と単位
+English | [日本語](environment.ja.md)
 
-世界座標は NED (原点は部屋の中央の床、z は下向き)、機体座標は FRD で、ファームウェアと同じです。モーターの順もファームウェアと同じ M1 FR、M2 RR、M3 RL、M4 FL です。
+## Coordinates and units
 
-## 機体モデル (`stampfly_fpv/vehicle.py`)
+World coordinates are NED (origin on the floor in the middle of the room, z down), body coordinates are FRD, as in the firmware. The motors are in the firmware's order: M1 front right, M2 rear right, M3 rear left, M4 front left.
 
-| 部分 | 中身 | 出典 |
+## Vehicle model (`stampfly_fpv/vehicle.py`)
+
+| Part | What it does | Source |
 |---|---|---|
-| スティックの解釈 | throttle は [0, 1]、roll/pitch/yaw は [-1, 1] で不感帯 0.05 (外側は 1 に届くように伸ばす) | `sf_command/command.cpp` |
-| 角度指令 | roll/pitch = スティック × 30°。pitch を正にすると機首上げ (後退) | `pid_controller.cpp` |
-| ヨー | スティック × 5 rad/s。スティック中立かつ throttle > 0.25 で、離した瞬間の方位を保持 (P 3、最大 2 rad/s) | `pid_controller.cpp`, `.hpp` |
-| PID | 姿勢 (kp 5、Ti 2、Td 0.04、出力 3 rad/s) → 角速度 (トルク出力)。D は測定値に掛け、Tustin の不完全微分 (eta 0.125)、台形積分、条件付き積分のアンチワインドアップ | `pid.hpp`, `params.cpp` |
-| 推力 | throttle × 0.672 N | `pid_controller.cpp` |
-| ミキサー | B⁻¹ (腕 0.023 m、κ 4.1e-3 m) | `actuator.cpp` |
-| 推力からデューティー | ω = √(T / 1e-8)、V = Am ω² + Bm ω + Cm、duty = V / Vbat。Vbat は 10 Hz で読んだ電池電圧 | `actuator.cpp`, `config.hpp` |
-| モーター | I = (V − Ke ω) / R_out(D)、J dω/dt = Kt I − Cq ω² − Kt (I0a + I0b ω²)、T = η Ct ω² | `plant.cpp`, `generated_params.hpp` |
-| ヨーの反トルク | Cq ω² + J dω/dt | `plant.cpp` |
-| 電池 | 端子電圧 = 開放電圧 − R_int (モーター電流の和 + 0.1 A)、R_int 0.1 Ω | `plant.hpp` |
-| 剛体 | 推力は各ローターの位置に、重心からの腕で掛ける。800 Hz の半陰的 Euler | |
+| Sticks | Throttle in [0, 1]. Roll, pitch and yaw in [-1, 1] with a dead zone of 0.05, stretched outside it so that 1 is reached | `sf_command/command.cpp` |
+| Angle command | Roll and pitch = stick × 30°. Positive pitch is nose up (backwards) | `pid_controller.cpp` |
+| Yaw | Stick × 5 rad/s. With the stick centred and throttle > 0.25 it holds the heading at release (P 3, at most 2 rad/s) | `pid_controller.cpp`, `.hpp` |
+| PID | Attitude (kp 5, Ti 2, Td 0.04, output 3 rad/s) → rates (torque). D on the measurement, Tustin's filtered derivative (eta 0.125), trapezoidal integral, conditional anti-windup | `pid.hpp`, `params.cpp` |
+| Thrust | Throttle × 0.672 N | `pid_controller.cpp` |
+| Mixer | B⁻¹ (arm 0.023 m, κ 4.1e-3 m) | `actuator.cpp` |
+| Thrust to duty | ω = √(T / 1e-8), V = Am ω² + Bm ω + Cm, duty = V / Vbat, with the battery voltage read at 10 Hz | `actuator.cpp`, `config.hpp` |
+| Motors | I = (V − Ke ω) / R_out(D), J dω/dt = Kt I − Cq ω² − Kt (I0a + I0b ω²), T = η Ct ω² | `plant.cpp`, `generated_params.hpp` |
+| Yaw reaction torque | Cq ω² + J dω/dt | `plant.cpp` |
+| Battery | Terminal voltage = open-circuit voltage − R_int (sum of motor currents + 0.1 A), R_int 0.1 Ω | `plant.hpp` |
+| Rigid body | Thrust acts at each rotor, with its lever arm from the centre of mass. Semi-implicit Euler at 800 Hz | |
 
-テスト (`tests/test_vehicle.py`) では次を確かめています。
+For guidance (`action.guide=true`), the climb-rate loop of the firmware's ALT_HOLD is modelled too.
 
-- PID をファームウェアの `PID::compute` の行単位の移植と比べ、相対誤差 2e-4 以内。
-- 37 g の機体のホバー時スロットルが、SILS のシナリオ `alt_flight.scn` にある値 0.508 と ±0.01 で一致 (実測 0.506)。
-- ミキサーが指令したトルクを再現すること、ヨーの符号、モーターの遅れが J に比例すること。
-- 閉ループで角度指令に追従し、ヨーレートが指令どおりであること。
+The tests (`tests/test_vehicle.py`) check that:
 
-## XIAO を載せた機体 (`configs/vehicle/stampfly_xiao.yaml`)
+- The PID matches a line-by-line port of the firmware's `PID::compute` to within a relative error of 2e-4.
+- The hover throttle of the 37 g vehicle matches 0.508 from the SILS scenario `alt_flight.scn` to ±0.01 (0.506).
+- The mixer produces the commanded torque, yaw has the right sign, and the motor lag is proportional to J.
+- In closed loop the vehicle follows angle and yaw rate commands.
 
-XIAO を載せた後の質量、重心、慣性は測っていません。以下で「飛行記録」と書くのは、作者がこの XIAO 付き機体を手で飛ばした過去の記録 (非公開、このリポジトリには含まれていません)です。値はどれも推定か仮置きで、ドメインランダム化の範囲で包んでいます。37 g のモデルを実機と同一視はしていません。
+## With the XIAO on board (`configs/vehicle/stampfly_xiao.yaml`)
 
-- 質量 40 g: 推定。飛行記録で、ファームウェアが学習したホバー補正 `hover.thrust_corr` が 1.21 (素の機体の想定は 1.12) なので、全部が質量のせいなら 37 × 1.21 / 1.12 ≈ 40 g。ランダム化は 38〜46 g。
-- 重心 [+2, 0, −1] mm: 仮置き (約 3 g が 27 mm 前、10 mm 上)。ランダム化は前後左右 ±4 mm、上下 ±4 mm。角速度ループのトルク上限 5.2e-3 N m で釣り合うのは 40 g で約 13 mm までなので、それよりずっと内側に置きました。
-- 慣性: 素の値に 3 g の点質量を足した仮置き。各軸 0.8〜1.3 倍でランダム化。
-- カメラの位置 [25, 0, −12] mm、下向き 5°: 仮置き。飛行記録ではホバー中の光軸は 2〜12° 下向きだったので、−12〜+3° でランダム化。
+| Value | How we got it |
+|---|---|
+| Mass 46.7 g | Measured with a kitchen scale. Randomised from 40 to 50 g |
+| Centre of mass 0.6 mm ahead, 0.1 mm left | Measured from the motor commands of 13 flights. Its height (1 mm above) is a guess. Randomised by ±1.5 mm |
+| Thrust efficiency 0.94 | Inferred from the hover throttle at the measured mass |
+| Inertia | Guess: the stock values plus a point mass of 3 g. Randomised by 0.8 to 1.3 on each axis |
+| Camera at [25, 0, −12] mm | Guess. Its downward tilt is `camera.pitch_deg` in `configs/default.yaml`, randomised |
 
-## 時間の構造 (`stampfly_fpv/env.py`、`tests/test_timing.py`)
+Measure your own vehicle and write a file like this one.
 
-どれも明示的なパラメーターで、単体テストがあります。
+## Timing (`stampfly_fpv/env.py`, `tests/test_timing.py`)
 
-| 要素 | 既定値 | 実装 | ランダム化 |
+All of these are explicit parameters with unit tests.
+
+| Element | Default | How | Randomised |
 |---|---|---|---|
-| 行動周期 | 20 ms (50 Hz) = 制御 8 tick | 1 回の `step` で 400 Hz の制御を 8 回 | 固定 |
-| 制御周期 | 2.5 ms (400 Hz)、物理は 2 分割 | ファームウェアの ControlTask と同じ | 固定 |
-| 制御遅延 | 10 ms (未計測) | 送ったスティックのリングバッファ。tick k のファームウェアは k − 遅延 tick に送られたものを使う | 4〜30 ms |
-| モーターの伝達遅延 | 0 | デューティーのリングバッファ (SILS と同じ作り) | 0〜6 ms |
-| モーターの遅れ | SILS のモーター式そのもの | 時定数は数十 ms | J を 0.8〜1.3 倍 |
-| 撮影間隔 | 1/41 s | フレーム k は phase + k/41 に撮影 | phase |
-| 観測遅延 | 27 ms + 半正規分布 (σ 4 ms) | フレーム k は撮影から遅延の後に届く | 22〜45 ms |
-| フレームの欠落 | 0.002 | 欠落したフレームは届かない | 0〜0.05 |
-| 引き渡し | 最新 | 方策が見るのは、届いたうちで最も新しく撮影されたフレーム | |
-| 露光 | 10 ms | 撮影時刻と露光開始時刻の姿勢を記録してブレを作る | 4〜25 ms |
+| Policy step | 20 ms (50 Hz), 8 control ticks | One `step` runs the 400 Hz control 8 times | No |
+| Control step | 2.5 ms (400 Hz), physics in 2 parts | Like the firmware's ControlTask | No |
+| Control delay | 10 ms (not measured) | Ring buffer of sent sticks. At tick k the firmware uses what was sent at k minus the delay | 4 to 30 ms |
+| Transport delay of the motors | 0 | Ring buffer of duties, as in SILS | 0 to 6 ms |
+| Motor lag | From the SILS motor equations | Time constants of some tens of ms | J by 0.8 to 1.3 |
+| Frame interval | 1/41 s | Frame k is taken at phase + k/41 | phase |
+| Delay of the images | 27 ms + half-normal (σ 4 ms) | Frame k arrives that long after it was taken | 22 to 45 ms |
+| Missing frames | 0.002 | A missing frame never arrives | 0 to 0.05 |
+| Handing over | Newest | The policy sees the most recently taken of the frames that have arrived | |
+| Exposure | 10 ms | Poses at the start of the exposure and at capture make the blur | 4 to 25 ms |
 
-## 画像 (`stampfly_fpv/render.py`)
+## Images (`stampfly_fpv/render.py`)
 
-JAX のレイキャスターで、模様のある部屋 (床は 0.5 m の市松、壁は 4 色と縦の桟、天井に照明パネル) と、柱の上に立つ正方形のゲート (内のり 0.6 m、枠 6 cm、オレンジ) を描きます。カメラは XIAO の VGA の内部パラメーター (fx 367.6、cx 311.3、cy 247.7) と半径方向の歪み (k1 −0.088、k2 0.055) をそのまま使います。
+A ray caster in JAX draws a room with textures (floor with 0.5 m squares, walls in 4 colours with vertical bars, light panels on the ceiling) and a square gate. The camera uses the XIAO's calibration at VGA (fx 367.6, cx 311.3, cy 247.7) with its radial distortion (k1 −0.088, k2 0.055).
 
-劣化の経路は 2 つあります。
+There are two paths that degrade the image:
 
-- 学習用 (代理): 方策の解像度 64×48 で、撮影時と露光開始時の 2 枚の平均 (ブレ)、明るさ、コントラスト、ノイズ、8 bit 量子化。vmap の中で回せる速さです。
-- 評価用 (本物): VGA で露光中の 3 姿勢を描いて平均し、明るさ、コントラスト、ノイズを加え、OpenCV で JPEG 品質 75 に符号化して戻し、面積平均で 64×48 に縮めます。品質 75 は XIAO の q8 に相当します (実フレームの量子化テーブルが標準表の 50%)。合成画像の JPEG は 1 枚 約 22〜26 kB で、飛行記録の中央値 21 kB と同じ桁です。
+- For training (a stand-in): drawn at the policy's 64×48, the mean of the images at the start of the exposure and at capture (blur), brightness, contrast, noise, 8 bits. Fast enough to run inside vmap.
+- For evaluation (the real path): three poses during the exposure drawn at VGA and averaged, brightness, contrast, noise, encoded as JPEG quality 75 with OpenCV and decoded, then scaled down by area. Quality 75 corresponds to the XIAO's q8 (the quantisation tables of real frames are 50 % of the standard table). A synthetic JPEG has 22 to 26 kB, a real one 21 kB (median).
 
-両者の差は、64×48 にした後の画素で平均 約 0.011 (0〜1 の値) でした (`tests/test_render.py` で 0.03 未満を確認)。
+At 64×48 the two differ by about 0.011 on average on a scale from 0 to 1 (`tests/test_render.py` requires less than 0.03).
 
-## コース、報酬、終了条件
+## Course, rewards and end of an episode
 
-- コース: 部屋 (6×5×2.4 m、複数ゲートのときは 9×7×2.4 m) に、1〜4 個のゲートを順に置きます。2 個目以降は 1.8〜2.6 m 先で、向きは ±35° 曲がります。スタートは最初のゲートの 1.8〜2.8 m 手前、横 ±0.4 m、高さ 0.6〜1.1 m、向き ±20° です。ランダム化するとゲートの位置が ±0.3 m、向きが ±15°、高さが ±0.15 m ずれます。
-- 周回コース (`course.circuit=true`、`stampfly_fpv/course.py` の `sample_circuit`): `course.num_gates` 個のゲートを輪の上に等間隔に置き、`course.laps` 周 (既定 2) します。最後のゲートの次は最初のゲートに戻ります。輪の半径は、隣のゲートまでの距離が `gate_spacing` になるように決め、部屋に収まらないときは小さくします。各ゲートは、前のゲートから次のゲートへの向きを向きます。回る向き (右回り、左回り) はエピソードごとに無作為です。`course.circuit_oval` を正にすると、輪をその割合まで楕円につぶします (曲がる角度と間隔がゲートごとに変わります)。スタートは、最初のゲートの `course.circuit_start` (既定 0.55) 間隔ぶん手前の輪の上です。成功は `num_gates × laps` 回くぐること、時間切れもその回数ぶんです。ゲートの数は 4 個までという制限を受けません。
-- 1 つのゲートの周回 (`course.loop=true`、`configs/setups/loop_one_gate.yaml`): 1 つのゲートを `course.laps` 回くぐります。くぐった後の目標までの距離は、ゲートの中心から横へ `loop_radius` (0.75 m) 離れた点を通って戻る道のりです (`Env.loop_dist`)。回る側は `loop_side` で決めます。手前へは、決めた側の横を通って戻ります。逆の側、枠の上、開口の逆向きを通ると失敗です。この決まりが無かったときの方策は、指定と逆の側ばかりを回っていました。通過の回数だけでは分かりません。最後の通過で成功として終わります。ゲートの中心が光軸から `estimator.see_deg` より離れている間は、状態方策が見る位置の誤差が速度の誤差で増え続けます。訓練した方策 (モーターの偏りがほぼ無い機体、1024 回) は、3 周を 0.64、10 周を 0.12 の割合で飛び切りました。位置の誤差を 0 にすると 10 周でも 0.97 なので、失敗の主因は位置の誤差です。シミュレーションの結果で、実機では飛ばしていません。
-- コースのファイル (`course.track=<パス>`、`stampfly_fpv/course.py` の `load_track`): [FPVTracksideCore](https://github.com/uewepuep/FPVTracksideCore) (MIT) のトラックの JSON (`DB/JSON/Track.cs` の形) を読みます。決まった並びのゲートを飛ぶコースを、FPVTrackside の形式で書けます。読むのは装飾でない Gate の要素だけで、ファイルの順に並べた輪として周回します (`course.laps`)。Flag、Dive、Up、Wall の要素は読み飛ばします。座標は XNA (Y が上) から NED (x = X、y = Z、z = −Y) に直します。ゲートの中心は要素の飛行点 (0, 1, 0) に高さの倍率を掛けた位置で、向きは要素の局所 Z 軸を Rotation だけ回したものです。向きの符号は、前のゲートから次のゲートへ向かう向きに合わせます。`course.track_scale` (既定 1) で距離をまとめて縮められます。ゲートの大きさは `course.gate_inner` のままです。スタートは 1 番目のゲートの `start_distance` 手前です。ランダム化すると、ゲートの位置と向きが `gate_offset`、`gate_yaw_deg` だけずれます。
-- 段ボールのゲートとサイドテーブル (`setup=cardboard_table`、`configs/setups/cardboard_table.yaml`): 作者が実機で使う予定の配置です。内のり 0.40 m、枠 5 cm の段ボールのゲートを、天板 0.30 m 四方、高さ 0.52 m の C 字形のサイドテーブルに立てます。開口の中心は床から 0.77 m (±1 cm) です。柱の代わりにテーブルの天板と脚が描かれ、衝突も判定されます (`course.gate_stand: table`)。ゲート、テーブル、床、壁、天井の色は、XIAO で撮った実物の段ボールとテーブルから測った値です。ランダム化すると、面ごとの明るさ ±25%、色み ±6%、画像全体のホワイトバランス ±8% を変え、床は 75% の確率でフローリングの板目、残りは市松になります。`setup=<名前>` は `configs/setups/<名前>.yaml` を先に読み込み、後ろの `--override` が勝ちます。作者が作った実物のゲートを写真から測った寸法 (内のり 0.41 m、枠 5.3 cm、奥行き 4.8 cm、天板の高さ 0.522 m) は `setup=cardboard_table_short_measured` にあります ([実際の部屋](real-room.md))。
-- 狭い部屋 (`setup=cardboard_table_short`): 作者の部屋で空いている床はゲートの手前 1.2 m と奥 1.2 m だけなので、部屋を 2.4 × 3.0 m にしてゲートを中央に置きます。スタートはゲートの 0.8〜1.1 m 手前、横 ±0.2 m、高さ 0.45〜0.9 m です。最後のゲートを抜けた後も 1.5 秒エピソードを続け (`course.stop_time`)、その間に壁にぶつからず、転倒しなければ成功です。その間は速度の二乗に罰を与えます (`reward.stop`)。前進の速さの報酬は 0.6 m/s までです。
-- 台を選ばないゲート (`setup=gate_on_stand`): 実測した段ボールのゲートを、エピソードごとに違う台に載せます。丸椅子 (直径 28〜40 cm) と、約 30 cm 四方のテーブル (前後と左右の張り出しを変える。7 割は片側だけに脚のあるコの字形、3 割は 4 本脚) が半分ずつで、高さは 40〜60 cm です (`randomize.stand`)。丸い天板は衝突も描画も円で扱います。別の場所で飛ばすときは、このファイルを写して `course.table` に測った寸法を書きます。
-- 散らかった部屋 (`setup=cardboard_table_short_clutter`): 狭い部屋に、床置きの箱 8 個 (ゲートの手前と奥の通り道 0.4 m には置かない) と壁の色板 3 枚を毎回ランダムに足します。`course.wall_images` で壁に画像を貼れます。画像はリポジトリに含めず、`sim/local_textures/` (git の対象外) に置きます。
-- 成功: すべてのゲートを順に、開口の内側でくぐること。くぐった判定は、前後 2 ステップの位置を結ぶ線分がゲートの面を前向きに横切り、交点が開口 (±0.3 m) の内側にあることです。
-- 衝突: 半径 6 cm の球が、壁、床、天井、ゲートの枠、柱に触れること。
-- 失敗 (ゲートを外した): ゲートの面を開口の外側で前向きに横切ること (±1.5 m 以内)、または開口を後ろ向きに抜けること。
-- 転倒: roll か pitch の絶対値が 80° を超えること。
-- 時間切れ: ゲート 1 個あたり 6 秒。
-- 報酬 (1 ステップ): 進捗 4 × (今のゲートへの距離の減少 [m]) + 通過 10 × (1 − 中心からのずれ / 0.3) − 衝突・失敗・転倒 10 + 知覚 0.05 × cos (光軸とゲート方向の角度) − 0.01 |スティック − ホバーのスティック|² − 0.05 |スティックの変化|² − 0.002 |角速度|²。
+`setup=<name>` loads `configs/setups/<name>.yaml` first, and later `--override`s win over it.
 
-## 評価の指標
+- **Default course.** 1 to 4 gates one after the other in a room (6×5×2.4 m, or 9×7×2.4 m for several gates). The next gate is 1.8 to 2.6 m ahead and turned by up to 35°. The start is 1.8 to 2.8 m before the first gate, up to 0.4 m to the side, 0.6 to 1.1 m high, turned by up to 20°. Randomisation moves the gates by ±0.3 m, ±15° and ±0.15 m in height.
+- **Circuit** (`course.circuit=true`). `course.num_gates` gates evenly in a ring, flown for `course.laps` laps (2 by default). The radius follows from `gate_spacing` and shrinks if the room is too small. Each gate faces from the one before it to the one after. The direction is random per episode. `course.circuit_oval` squeezes the ring into an oval. The limit of 4 gates does not apply.
+- **Laps through one gate** (`course.loop=true`, `setup=loop_one_gate`). One gate, passed `course.laps` times. After a pass, the distance to the goal is the length of the way back round a point `loop_radius` (0.75 m) beside the gate (`Env.loop_dist`), on the side given by `loop_side`. Coming back on the other side, over the top or backwards through the opening is a failure. Without this rule policies always went round the wrong side, which the number of passes alone does not show. While the gate is further than `estimator.see_deg` from the camera's axis, the error of the position the policy sees keeps growing. With that error set to 0 a policy did 10 laps in 0.97 of the episodes, with it in 0.12, so the error of the position is what limits laps. `reward.wrong_turn` makes it cost something to look away from the side it goes round.
+- **Course from a file** (`course.track=<path>`). Reads the track JSON of [FPVTracksideCore](https://github.com/uewepuep/FPVTracksideCore) (MIT), so a fixed layout can be written in FPVTrackside's format. Only gates that are not decoration are used, in the order of the file, as a ring. Flag, Dive, Up and Wall elements are skipped. Coordinates are converted from XNA (Y up) to NED. `course.track_scale` scales all distances.
+- **Cardboard gate on a side table** (`setup=cardboard_table`). Opening 0.40 m, border 5 cm, on a C-shaped table of 0.30 m × 0.30 m, 0.52 m high. Table top and leg are drawn and can be hit (`course.gate_stand: table`). Colours are measured from the XIAO's images of the real things. Randomisation changes the brightness of each surface by ±25 %, its tint by ±6 % and the white balance by ±8 %. The version with the measured gate is `setup=cardboard_table_short_measured`.
+- **Small room** (`setup=cardboard_table_short`). Only 1.2 m are free in front of and behind the gate, so the room is 2.4 × 3.0 m with the gate in the middle. The start is 0.8 to 1.1 m before the gate. After the last gate the episode goes on for 1.5 s (`course.stop_time`), and only counts as a success if the vehicle hits nothing in that time.
+- **Any stand** (`setup=gate_on_stand`). The measured cardboard gate on a different stand in each episode, 40 to 60 cm high: half round stools of 28 to 40 cm, half tables of about 30 cm (`randomize.stand`).
+- **Milk carton gate** (`setup=milk_carton_gate`, `milk_carton_gate_treadmill`, `loop_milk_carton_treadmill`). The gate we fly now, on a stool, on a stool on a treadmill, and for laps.
+- **Cluttered room** (`setup=cardboard_table_short_clutter`). The small room with 8 random boxes on the floor (not in the 0.4 m wide way through the gate) and 3 coloured panels on the walls. `course.wall_images` puts pictures on the walls, from `sim/local_textures/` (ignored by Git).
 
-`stampfly_fpv/evaluate.py` にある定義です。
+How an episode ends:
 
-- success / collision / missed_gate / flip / timeout の率
-- gate_err: くぐったゲートの交点と中心の距離 [m] の平均
-- pass_time: 成功したエピソードで最後のゲートを抜けた時刻 [s]
-- stick_mag: (throttle − ホバーの throttle、roll、pitch、yaw) の二乗平均平方根
-- stick_change: 20 ms ごとのスティックの変化の二乗平均平方根
+- Success: all gates passed in order inside their opening. A pass means that the line between the positions of two steps crosses the gate's plane forwards, inside the opening.
+- Collision: a sphere of 6 cm radius touches a wall, the floor, the ceiling, the gate or its stand.
+- Missed gate: crossing the gate's plane forwards outside the opening (within 1.5 m), or going back through it.
+- Flip: roll or pitch above 80°.
+- Time out: 6 s per gate.
 
-評価は条件ごとにシードを固定し (同じコース、同じドメインをすべての方策に使う)、公称条件とランダム化した条件を分けて出します。
+Default reward per step: progress 4 × (metres closer to the current gate) + pass 10 × (1 − distance from the centre / half the opening) − 10 for a collision, a missed gate or a flip + perception 0.05 × cos(angle between the camera's axis and the gate) − 0.01 |sticks − hover|² − 0.05 |change of the sticks|² − 0.002 |body rates|².
+
+## Figures used in evaluations
+
+Defined in `stampfly_fpv/evaluate.py`:
+
+- Rates of success, collision, missed gate, flip and timeout
+- gate_err: mean distance [m] between the crossing and the centre of the gates passed
+- pass_time: time [s] of the last gate in successful episodes
+- stick_mag: root mean square of (throttle − hover throttle, roll, pitch, yaw)
+- stick_change: root mean square of the change of the sticks every 20 ms
+
+Seeds are fixed for each condition, so every policy gets the same courses and the same vehicles. Nominal and randomised conditions are reported separately.

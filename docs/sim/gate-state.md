@@ -1,72 +1,96 @@
-# ゲートの角から位置を求めて飛ぶ方式
+# Flying on the position worked out from the gate's corners
 
-映像から直接スティックを出す生徒 ([実機で飛ばした記録](first-flights.md)) は、2026-12-25 の 7 回目までゲートを通れませんでした。外れたときに、見間違えたのか操縦を誤ったのかも分けられません。そこで 3 つに分けました。[tAInyPilot の解説動画](https://www.youtube.com/watch?v=Xip9WiQ0mCw)の構成を参考にしています。
+English | [日本語](gate-state.ja.md)
 
-| 段 | 中身 | ファイル |
+The first approach, a network that turns images straight into sticks, never passed the real gate ([flight log](flight-log.md)). When it failed, we could not tell whether it had misread the image or flown badly. So we split the job into three. The structure follows [this video about tAInyPilot](https://www.youtube.com/watch?v=Xip9WiQ0mCw).
+
+```mermaid
+flowchart LR
+    I["Camera image"] --> C["Corners<br/>U-Net"] -- "8 corners" --> F["State<br/>Kalman filter"]
+    F -- "position, velocity, heading" --> P["Policy<br/>small network"] -- "tilt, heading" --> V["ALT_HOLD on the vehicle<br/>400 Hz"]
+    F --> H["Formula<br/>height_stick"] -- "climb rate" --> V
+    V -- "attitude, flow, height" --> F
+```
+
+| Step | What it does | Files |
 |---|---|---|
-| 1. 角の検出 | 640×480 を 320×240 に縮めた映像から、ゲートの手前の面の角 8 点 (開口 4、外枠 4) を見つける小さな U-Net | `gate_corners.py`、`scripts/train_corners.py` |
-| 2. 状態推定 | 角、機体の姿勢、光学フロー、高さから、ゲートに対する位置、速度、向きを求めるカルマンフィルタ。学習しない | `gate_filter.py`、`gate_tracker.py` |
-| 3. 方策 | 推定した状態だけを見る小さなネットワーク。PPO で訓練 | `Env.state_obs`、`train_teacher.py --state-policy` |
+| 1. Corners | A small U-Net finds 8 corners of the gate's front face (4 of the opening, 4 of the outer frame) in the 640×480 image, scaled to 320×240 | `gate_corners.py`, `scripts/train_corners.py` |
+| 2. State | A Kalman filter works out position, velocity and heading relative to the gate from the corners, attitude, optical flow and height. Not learned | `gate_filter.py`, `gate_tracker.py` |
+| 3. Policy | A small network that sees only the estimated state. Trained with PPO | `Env.state_obs`, `train_teacher.py --state-policy` |
 
-使う側に要るのは、ゲートの寸法を測った設定 (`configs/setups/`) です。部屋の復元は要りません。
+All you need for your own gate is a file with its dimensions (`configs/setups/`). You do not need a reconstruction of your room.
 
-## 1. 角の検出
+## 1. Corners
 
-- 訓練は描画した画像だけで、手作業のラベルは使いません。ゲートと台を、ゲートの写っていない写真 (`--photos`) か環境の部屋の上に描き、明るさ、逆光、ぶれ、雑音を加えます。
-- 1 枚の計算時間は、デスクトップの CPU 4 コアで 6.6 ms、Apple M4 Max で 3.2 ms、Raspberry Pi 5 で 22〜25 ms です (実測)。
-- GroupNorm は先頭の軸をバッチとみなします。1 枚だけ渡すと別の計算になり、合成画像での検出率が 0.83 から 0.18 に落ちていました。いまは内部でバッチの軸を足します。
+- It is trained on rendered images only, without any labels made by hand. The gate and its stand are drawn over photos without a gate (`--photos`) or over synthetic rooms, with changes of brightness, backlight, blur and noise.
+- One image takes 6.6 ms on 4 cores of a desktop CPU, 3.2 ms on an Apple M4 Max and 22 to 25 ms on a Raspberry Pi 5 (measured).
+- A trap: GroupNorm takes the first axis as the batch. Given a single image without a batch axis it computes something else, and the detection rate on synthetic images fell from 0.83 to 0.18. The code now adds the axis itself.
 
-## 2. 状態推定
+## 2. State
 
-- カメラの取り付け角と、光学フローの速度の縮みも、飛びながら求めます。カメラの下向きの角度は、作者の機体で 2026-12-08 に約 16°、12-25 に約 8° と変わっていました。
-- 角が視野から外れるゲートの間近では、姿勢と光学フローでつなぎます。2 回の実飛行の記録で角の補正を切ると、誤差の増え方は 0.4 秒で中央値 4.2 cm、1.0 秒で 7.4 cm (90 パーセンタイル 17 cm) でした。光学フローも使わないと 1.0 秒で 24 cm です。
-- 台の上では、下向きの ToF が天板を測ります。ゲートの面の近くでは、高さと上下の速度を使いません。
-- 床の段差 (ルームランナー、マットレスなど): 床までの距離が 0.1 秒以内に 7 cm 以上変わったら、機体ではなく床の高さが変わったとみなします。機体自身の高さと上下の速度は、段差を自分の動きと取り違えるからです。10〜20 cm の段差を必ず通り道に置いた通しの試験 (80 回) で、通過は 9 回から 52 回になりました。平らな床では 62 回と 63 回で変わりません。実機では試していません。離陸前後と着陸は機体の位置保持が担うので、平らな床が要ります。
-- ゲートの間近では角が視野の外に出ます。写っているはずのない角は、見つかっても使いません。開口の向こうの物を角と取り違えて、中央にいるのに 16 cm 以上ずれたと判断していました。
-- 実飛行 2 回の記録を写真測量と比べた位置の誤差は、ゲートまで 0.3〜0.6 m で中央値 3.5〜4.6 cm でした。どちらの映像も訓練に使っていません。位置保持を始めて約 2 秒は、30 cm 以上ずれることがあります。
+- The camera's mounting angles and the scale of the optical flow's velocity are estimated in flight. On our vehicle the camera looked down by about 16° on one day and 8° on another.
+- Close to the gate its corners leave the picture. The filter then goes on with attitude and optical flow. When we switched the corner corrections off in the records of two real flights, the error grew by 4.2 cm (median) in 0.4 s and 7.4 cm in 1.0 s (17 cm at the 90th percentile). Without optical flow it was 24 cm in 1.0 s.
+- Corners that should be out of view are ignored even if the network finds them. It had taken things behind the opening for corners and judged a centred vehicle to be 16 cm off.
+- The downward range sensor measures whatever is below: the floor, a stool, a treadmill. When the range changes by more than 7 cm within 0.1 s, the floor has changed, not the vehicle. Near the gate the filter picks the surface that fits the height so far, from those in the setup file and those it has found on the way.
+- With `estimator.steady_climb: true` the filter uses the vehicle's climb rate everywhere. Set it if your vehicle runs the `firmware/app/floor_step.hpp` of 2026-12-28 or later.
+- Compared with photogrammetry on two real flights, the position was off by 3.5 to 4.6 cm (median) at 0.3 to 0.6 m from the gate. Neither video had been used for training. For about 2 seconds after the start of position hold the error can exceed 30 cm.
 
-## 3. 方策
+### A pose from one image
 
-- 実機では分からない値 (質量、推力効率、遅延) は見せません。位置には、状態推定の実測に合わせた誤差を加えて訓練します (`configs/default.yaml` の `estimator`)。
-- 方策の仕事はゲートの 0.3 m 先まで (`course.hand_over`) です。そこから先は機体の位置保持に渡します。以前は通過後も開口の中心に近いほど得点が高く、推力に余裕のある機体の失敗 171 回のうち 124 回が、通過後に枠へ触れたものでした。
-- ホバーだけでモーターのデューティーが 0.88 を超える機体は、訓練から除きます (`randomize.max_hover_duty`)。
+The filter starts from, and checks itself against, a position worked out from a single image. At first we left the camera's direction free and threw the image away if the direction was impossible. But a few pixels of error in the corners turn that direction by 20 degrees, so more than half of the good real images were lost. Now the fit uses what the vehicle knows, its roll and pitch and the range of the camera's mounting angles. In the records of four real flights the number of images that give a position rose from 3 to 32, 39 to 78, 82 to 196, and 5 to 27.
 
-## 全部をつないだ試験 (`scripts/closed_loop_gate.py`)
+## 3. Policy
 
-描画した映像から、角の検出、状態推定、方策、機体までを、飛行の道具と同じコードで回します。角の検出の訓練にも使った部屋の背景なので、実機より易しい条件です。
+- It is not shown anything the real vehicle cannot know (mass, thrust, delays). Its position gets errors like those measured on the state estimate (`estimator` in `configs/default.yaml`).
+- Its job ends 0.3 m behind the gate (`course.hand_over`). When it was also rewarded for stopping there, 124 of 171 failures of vehicles with enough thrust were frames touched after the pass.
+- Vehicles that need more than 0.88 motor duty just to hover are left out of the training (`randomize.max_hover_duty`).
 
-| 方策 | 方策だけ、ランダム化 (256 回) | 全部をつないで (40 回) |
-|---|---|---|
-| `state_home1b` (通過後に止まる練習つき) | 0.629 | 30 回通過して抜けた |
-| `state_home1c` (0.3 m 先で終わり) | 0.914 | 33 回。残りは、ゲートに自信が持てず飛ばさなかった回が 4、衝突が 3 |
+### What the policy does not decide (GUIDE)
 
-### 台を替えたとき
+When the policy also set the thrust, it made the opposite decision in states it had not met in training: it was below the centre and sinking, and took thrust away. So the work is split:
 
-ゲートを丸椅子や別のテーブルに載せた条件 (`setup=gate_on_stand`、1 回ごとに違う台、作者の機体の重さとモーターの偏り) で、サイドテーブルだけで訓練したものをそのまま試しました。
+- The policy: tilt forward, back, left and right, and heading.
+- A formula (`deploy.height_stick`): the climb rate, from the height difference to the gate's centre.
+- The vehicle (ALT_HOLD, 400 Hz): climb rate and attitude. When the motors reach their limit, heading gives way first, then thrust (`firmware/app/mixer_priority.hpp`).
 
-| 試し方 | 結果 |
+## Testing the whole chain (`scripts/closed_loop_gate.py`)
+
+Rendered images go through the corner network, the filter, the policy and the vehicle model, with the same code as the flight tool. The rooms in the background are those the corner network was trained on, so it is easier than reality.
+
+A gate on a stand that changes with every episode (`setup=gate_on_stand`: a round stool or a small table, 40 to 60 cm high) gave the following. "Uneven motors" means a constant yaw torque like that of our vehicle.
+
+| Policy | Policy alone, uneven motors (4096 episodes) | Policy alone, even motors (4096) | Whole chain (40) |
+|---|---|---|---|
+| Trained in 5 stages, from a teacher that sees the true position | 0.840 | 0.964 | 27 |
+| Trained with the single command below | 0.843 | 0.965 | 29 |
+
+These are from 2026-12-26. With the changes since then, the milk carton gate on a treadmill was passed 40 times out of 40 (before the treadmill's motor hood was added to the simulation, see below).
+
+## Train your own
+
+We do not publish the trained weights. Run this in `sim/` (`$LIM` and the installation are in [setup.md](setup.md)). We used one RTX 3060 with 12 GB (on a GPU, replace `.venv` with `.venv-gpu`).
+
+First measure your gate and write it into `configs/setups/`. Copy the file that is closest:
+
+| Setup | Gate |
 |---|---|
-| `state_home1c`、方策だけ (4096 回) | 0.840。丸椅子もテーブルも 0.84 で、サイドテーブルのとき (0.841) と変わらない |
-| 同じ、モーターの偏りがほぼ無い機体 (4096 回) | 0.964 |
-| 全部をつないで (40 回) | 27 回通過して抜けた。衝突が 7 |
+| `milk_carton_gate` | Milk cartons on a round stool, opening 42.5 cm. The one we fly now |
+| `cardboard_table_short_measured` | Cardboard on a side table, opening 41 cm |
+| `gate_on_stand` | The cardboard gate on a different stand in every episode. Use this to train |
 
-## 自分で訓練する
+If the stool stands on something else, such as a treadmill, write that height into `course.table.stands_on`.
 
-学習済みの重みは配っていません。`sim/` で実行します (`$LIM` と準備は [setup.md](setup.md))。作者は RTX 3060 (12 GB) 1 枚で訓練しました (GPU では `.venv` を `.venv-gpu` に読み替えます)。
-
-まず、ゲートの寸法を測って `configs/setups/` に書きます。作者のゲートと同じ寸法で作ったなら `cardboard_table_short_measured`、台だけが違うなら `gate_on_stand` を写して直します。
-
-**角の検出。** 飛ばす部屋の、ゲートの写っていない写真を 100 枚ほど撮り、320×240 より大きくそろえて `.npz` の `rgb` (枚数、高さ、幅、3、uint8) に入れます。写真が無くても、`--photos` を外せば合成の部屋だけで訓練できます。20,000 ステップで約 20 分でした。
+**Corners.** Take about 100 photos of the room you will fly in, without the gate in them. Scale them to one size above 320×240 and put them into an `.npz` as `rgb` (count, height, width, 3, uint8). Without photos, leave out `--photos` and it trains on synthetic rooms alone. 20,000 steps took about 20 minutes.
 
 ```sh
 $LIM .venv/bin/python scripts/train_corners.py --out checkpoints/corners_mine --steps 20000 \
-    --photos <写真.npz> --photo-prob 0.8 --override setup=cardboard_table_short_measured \
+    --photos <photos.npz> --photo-prob 0.8 --override setup=cardboard_table_short_measured \
     --override course.wall_panels=3 --override course.clutter_boxes=5
 ```
 
-`--preview sheet.jpg` を付けると、訓練はせずに、訓練に使う画像と角の印を並べた絵を書き出します。訓練の前に目で確かめてください。
+With `--preview sheet.jpg` it writes a sheet of training images with their corners marked instead of training. Look at it before you train.
 
-**方策。** 何もない状態から 1 つのコマンドで育ちます。80,000,000 ステップで約 95 分でした。訓練中の成功率は 16,000,000 ステップ (約 20 分) で 0.87 に達し、その後はほとんど伸びていません。
+**Policy.** One command, from nothing. 80,000,000 steps took about 95 minutes. The success rate during training reached 0.87 after 16,000,000 steps (about 20 minutes) and hardly rose after that.
 
 ```sh
 ONE="--override setup=gate_on_stand --override course.num_gates=1 --override course.random_num_gates=false --override course.room=[3.6,3.0,2.4]"
@@ -75,160 +99,76 @@ $LIM .venv/bin/python scripts/train_teacher.py --state-policy --out checkpoints/
     --override reward.pass_speed=10.0 --override reward.time=0.05
 ```
 
-`reward.time` を外すと育ちません。ゲートを視野の中央に入れる報酬 (`reward.perception`、1 ステップに最大 0.05) が、くぐらずに浮いているだけで入り続けるからです。外して 46,000,000 ステップ訓練した方策は、成功率がほぼ 0、時間切れが 0.86 前後のままでした。この 1 項目だけを足すと育ちました。
+For a policy that leaves the climb rate to the vehicle, as we fly now, add `--override action.guide=true`.
 
-作者がそれまで使っていた `state_home1c` は、真の位置を見る教師から 5 段階訓練を継いだものです。同じ条件で比べた成績は変わりません。
+Do not leave out `reward.time`. Without it the reward for keeping the gate in the middle of the picture (`reward.perception`, up to 0.05 per step) pays for just hovering in front of the gate. A policy trained for 46,000,000 steps without it had a success rate of about 0 and ran out of time in 0.86 of the episodes.
 
-| 方策 | 作者の機体のモーターの偏り (4096 回) | 偏りがほぼ無い機体 (4096 回) | 全部をつないで (40 回) |
-|---|---|---|---|
-| `state_home1c` (5 段階) | 0.840 | 0.964 | 27 回 |
-| 上のコマンド | 0.843 | 0.965 | 29 回 |
-
-どれもシミュレーションの結果で、上のコマンドの方策はまだ実機で飛ばしていません。
-
-**通しで試す。**
+**Try the whole chain.**
 
 ```sh
 $LIM .venv/bin/python scripts/closed_loop_gate.py --policy checkpoints/state_mine/teacher.pkl \
     --corners checkpoints/corners_mine/corners.pkl --episodes 40 --override setup=gate_on_stand $FLY
 ```
 
-`--frames-dir <場所>` を付けると、機体のカメラの映像に見つけた角の印を付けて書き出します。
+`--frames-dir <directory>` writes the vehicle's images with the corners it found. With a policy trained with `action.guide=true`, give that override here too.
 
-## 飛ばす
+## Fly
 
 ```sh
-sim/.venv/bin/python sim/scripts/watch_gate.py --port <中継機> --net <角の検出>     # 手で持って、位置が出るかを見る
-sim/.venv/bin/python sim/scripts/fly_policy.py --port <中継機> --gate-policy <方策> --corners <角の検出> \
-    --setup cardboard_table_short_measured --duration 8 --i-have-approval
+sim/.venv/bin/python sim/scripts/watch_gate.py --port <bridge> --net <corner network>     # in your hand: is the position right?
+sim/.venv/bin/python sim/scripts/fly_policy.py --port <bridge> --gate-policy <policy> --corners <corner network> \
+    --setup milk_carton_gate --duration 8 --i-have-approval
 ```
 
-離陸し、ゲートの中心の高さへ上がりながらゲートを探し、位置に自信が持てたら方策に渡します。`--find-timeout` 秒待っても持てなければ、そのまま着陸します。電池が 3.75 V を下回っているか (`--min-hover-bat`)、浮くだけでモーターの 83% を使っていれば (`--max-hover-duty`)、ゲートへ向かわずに着陸します。
+The vehicle takes off and climbs to the height of the gate's centre while it looks for the gate and checks the battery, all at once. As soon as it is within 15 cm of that height and sure of its position, the policy takes over. There is no need to hover first, because the position is worked out in flight.
 
-`--wait-for <ファイル>` を付けると、読み込みを済ませて待ち、そのファイルができたら 2 秒で通信と映像を確かめ、3 秒数えて離陸します。映像や通信がまだ整っていなければ、整うまで `--link-wait` 秒 (既定 25) 待ちます。人が離れてから離陸までの時間を短くするためです。
+It lands without going to the gate if it is not sure of its position within `--find-timeout` seconds, if the battery is below 3.75 V in hover (`--min-hover-bat`), or if the motors need more than 83 % just to hover (`--max-hover-duty`).
 
-### 実機の結果 (2026-12-26)
+With `--wait-for <file>` it loads everything and waits. When that file appears, it checks the links and the video for 2 seconds, counts down from 3 and takes off. If they are not good yet it waits up to `--link-wait` seconds (25 by default). This keeps the time short between a person stepping away and the take-off.
 
-牛乳パックのゲート (内のり 42.5 cm、`setup=milk_carton_gate`) を丸椅子に載せ、1.1 m 手前から飛びました。外のカメラは使っていません。**7 回のうち 3 回通過し、向こう側に着陸しました。** 1 回ごとにプログラムや設定を変えているので、成功率ではありません。
+Results are in the [flight log](flight-log.md).
 
-| 回 | 結果 |
+## Laps through one gate
+
+Through the gate, round its side back to the front, and through again (`configs/setups/loop_one_gate.yaml`). **This has not worked on the real vehicle yet: three flights, none finished the first lap ([flight log](flight-log.md#2026-12-28-three-laps-through-one-gate)). All numbers here are from the simulator.**
+
+- **Left and right.** The policy is trained to go round the left side. `--mirror` flies the same policy mirrored, round the right side.
+- **Which way to turn about.** Behind the gate the policy turns to see it again. Ours had learned to turn away from the side it goes round, because that takes less turning. In our room that is towards a wall 25 cm away. `reward.wrong_turn` makes looking to that side cost something. Policies trained with it have not been flown yet.
+- **Seen from behind.** The frame looks the same from behind, and the filter knows which side the vehicle is on. From 0.35 m behind the gate on, it uses the corners seen from there.
+- **Drift out of view.** In one real flight the vehicle turned all the way round without seeing the gate for 8.4 s, and its estimate drifted by about 0.7 m sideways. `closed_loop_gate.py --flow-drift 0.10` adds a similar drift (0.5 m standard deviation in 8 s). Without it the results look better than they are. The filter estimates the slow error of the flow velocity while it sees the gate, and takes it off while it does not. The simulated drift has the same form as the filter's assumption, so the gain on the real vehicle may be smaller.
+- **Seen from the side.** On a lap the gate is seen at angles of 60 to 70 degrees, but the corner network had learned mostly frontal views. `train_corners.py --loop-prob 0.6` draws 60 % of the training images from positions on a lap. On rendered images the detection rate rose from 37 % to 83 % at 55 to 65 degrees and from 10 % to 78 % at 65 to 75 degrees. Frontal views stayed the same.
+- **Training.** `estimator.edge_deg=75` tells the training that a gate seen almost edge-on gives no position. Rewards: `reward.perception=0.30`, `reward.time=0.15`, `reward.gate_pass=25`, `reward.crash=20`.
+- **Space.** With `course.keep`, the distances from the gate's centre to what stands in front, behind, left and right, the policy learns to stay inside. In flight, `--keep` lands the vehicle when the estimated position leaves it.
+
+### Results in the simulator
+
+The whole chain from images to policy, with the drift above and the gate on a treadmill. The number of episodes with three laps:
+
+| Change | Three laps |
 |---|---|
-| 1 | 開口の中央で、機体が椅子を床と取り違えて操縦を打ち切り、椅子に当たって落ちた |
-| 2 | 同じ理由で中央で打ち切られたが、惰性で抜けて着陸 |
-| 3 | 触れずに通過。その後、機体が高さを取り違えて約 1 m まで上がった |
-| 4 | 方策の操縦で 0.3 m 先まで抜け、着陸。抜けながら約 1.1 m まで上がった |
-| 5 | ゲートへ向かう前に、位置保持のまま姿勢を崩して落ちた |
-| 6 | 1 m 手前でゲートを見失い、着陸 |
-| 7 | 18 cm 手前で中心より 17 cm 低いと判断し、止まって着陸 |
+| As of the evening of 2026-12-27 | 15 / 30 |
+| Corner network for side views, estimate of the flow's error (same policy) | 25 / 30 |
+| Rules for being lost, counting of passes, pose from one image (same policy) | 27 / 30 |
+| Policy trained with the measured centre of mass, every second image, new random seeds | 72 / 80 |
+| The same with the treadmill's motor hood added (`--box`) | 3 / 40 |
+| Filter that accepts surfaces it finds on the way, new random seeds | 105 / 120 |
 
-- **電池。** この日の 8 飛行では、離陸前から位置保持までの電圧の下がり方が 0.32〜0.40 V の 5 回はよく飛び、0.49〜0.52 V の 3 回 (5 と 6、別のホバリング 1 回) は落ちるか見失いました。離陸前の電圧では見分けられません。
-- **ヨー。** 位置保持の間、対角のモーターの組どうしの差が数秒ごとに大きく変わり、片方の組が 100% に達することがあります。ゆっくりした変動の 94% がヨーの成分でした。原因は分かっていません。
-- **速さ。** ゲートの直前の速さは 0.5〜0.7 m/s でした。通過の速さへの報酬が 0.4 m/s で頭打ちだったためです (`reward.pass_speed_cap`)。
+The first three rows use the same 30 episodes, which we looked at while fixing things, so they are optimistic. In the last row the first pass succeeded in all 120.
 
-### 実機の結果 (2026-12-27)
+Most of what we fixed was not the policy but a rule around it: landing because "the gate is lost" with a position that was almost right, counting a wobble of a few centimetres beside the gate as a pass outside it, and believing two points that fit by chance after a time without seeing the gate.
 
-計算はすべて Raspberry Pi 5 で行いました (テレメトリの受信、角の検出、方策、司令の送信)。画像 1 枚の処理は約 29 ms です。ゲートは同じ牛乳パックで、丸椅子に載せています。1 回ごとにプログラムを変えているので、成功率ではありません。
-
-| 時刻 | 結果 |
-|---|---|
-| 08:34 | 通過して着陸。ゲートの直前で止まりかけた |
-| 08:45 | 速く抜けたあと、床まで速く下りた |
-| 09:54 | 手前で下がり、椅子に着陸 |
-| 12:44 | 通過後 18 cm で止まり、位置保持に引き戻されて枠に触れた。ここから GUIDE |
-| 14:30 | 触れずに通過。通過後に 1.1 m まで上がった |
-| 16:12 | 触れずに通過。通過時に上がった |
-| 18:52 | ゲートへ向かう前に左へ 1 周以上回り、着陸 |
-| 18:58 | 通過。通過時に約 30 cm 上がった |
-| 19:45 | 触れずに通過。急な上昇は無くなった |
-| 20:18 | 離陸の 2.4 秒後に触れずに通過 |
-
-このほかに、電池の余裕や通信の判定で、ゲートへ向かわずに着陸した飛行と、離陸しなかった回があります。
-
-**分けた役割 (GUIDE)。** 方策に推力まで任せると、訓練で経験していない状態で逆の判断をしました (中心より低く、下がっているのに推力を減らす)。いまは次のように分けています。
-
-- 方策: 前後左右の傾きと、機首の向き
-- 計算式 (`deploy.height_stick`): ゲートの中心との高さの差から、上下の速さ
-- 機体 (ALT_HOLD、400 Hz): 上下の速さと姿勢。モーターが上限に達したら、向き、推力の順に譲ります (`firmware/app/mixer_priority.hpp`)
-
-**椅子の上での上昇。** 椅子の縁は、下向きの距離センサーの視野を 0.1〜0.2 秒かけて通ります。距離は 1 回に 3〜11 cm ずつ縮むので、機体の推定は「落ちている」と受け取り、推力を上げていました。`firmware/app/floor_step.hpp` は、加速度計を主にした高さを別に持ち、距離と食い違ったら床の高さが変わったと判断します。1 回の変化の大きさだけを見る最初の版は、実機では一度も働きませんでした。SILS の椅子の縁を鋭く作っていたためです。
-
-**離陸してすぐ向かう。** 位置は飛びながら求めるので、ホバリングは要りません。上昇、ゲート探し、電池の確認を同時に進め、中心の高さまで 15 cm 以内でゲートが見えていれば、すぐ方策に渡します。
-
-**ヨー。** 前日と同じ力が残っています。モーターの指示から計算すると、機体を回す力は最大で約 9e-4 N m でした (上限は 1.2e-3 N m)。数秒かけて変わります。電池の電圧があまり下がらなかった飛行でも起きています。原因は分かっていません。
-
-## 一つのゲートを周回する
-
-ゲートをくぐり、横を回って手前へ戻り、またくぐります (`configs/setups/loop_one_gate.yaml`)。**実機での周回はまだ成功していません。3 回とも 1 周目で終わりました (下の「周回の実機の結果」)。成績の数字はすべてシミュレーションの結果です。**
-
-- **左右。** 訓練は左回りです。`--mirror` を付けると、同じ方策を左右反転して右回りで飛ばします。
-- **裏から見る。** 枠は裏から見ても同じ形です。どちら側にいるかはフィルターが知っているので、ゲートの 0.35 m 奥から先では、裏から見た角も位置の補正に使います。実物のゲートを裏から見た画像では、まだ試していません。
-- **見えない間のずれ。** 18:52 の飛行は、ゲートが 8.4 秒見えないまま 1 周回ったので、推定のずれを測れました。横に約 0.7 m です。`closed_loop_gate.py --flow-drift 0.10` が、これに近いずれ (8 秒で標準偏差 0.5 m) を入れます。**入れないと成績が甘く出ます。** フィルターは、ゲートが見えている間に流速のゆっくりした誤差も推定し、見えない間はそれを差し引きます。シミュレーションのずれはフィルターの仮定と同じ形なので、実機での効果はこれより小さいかもしれません。
-- **斜めから見る。** 周回では、ゲートを 60〜70 度の斜めからも見ます。角のネットワークは、正面に近い画像だけで学習していました。`train_corners.py --loop-prob 0.6` は、学習画像の 6 割を周回で通る位置から描きます。描いた画像での検出率は、55〜65 度で 37 % から 83 %、65〜75 度で 10 % から 78 % に上がり、正面は変わりません。
-- **方策の訓練。** `estimator.edge_deg=75` は、ほぼ真横から見たゲートでは位置が決まらないことを、訓練に入れます。報酬は `reward.perception=0.30`、`reward.time=0.15`、`reward.gate_pass=25`、`reward.crash=20` です。
-- **台の下。** 椅子をルームランナーなどに載せたら、`course.table.stands_on` にその高さを書きます。書かないと、椅子の縁で高さを取り違えます (3 周できたのは 30 回中 11 回、書くと 29 回)。
-- **広さ。** `course.keep` に、ゲートの中心から手前、奥、左、右の障害物までの距離を書くと、その内側で回るように訓練します。飛行の `--keep` は、推定した位置がそこを出たら着陸します。
-
-### 周回の成績 (シミュレーション)
-
-カメラの画像から、角の検出、フィルター、方策まで、全部をつないだ試験です。上の「見えない間のずれ」を入れ、ゲートはルームランナーの上に置き、3 周できた回数を数えました。
-
-| 変えたもの | 3 周できた回数 |
-|---|---|
-| 2026-12-27 の夜までのもの | 15 / 30 |
-| 角のネットワーク、流速の誤差の推定 (方策は同じ) | 25 / 30 |
-| 位置を失ったとみなす規則、通過の数え方、1 枚の画像からの位置 (方策は同じ) | 27 / 30 |
-| 測った重心で訓練した方策。画像は 2 枚に 1 枚、調整に使っていない乱数 | 72 / 80 |
-
-上の 3 行は同じ 30 回で比べ、その 30 回を見ながら直したので、甘めの数字です。最後の行だけが、直した後に初めて使った条件です。同じ条件で、1 回だけの通過は 40 / 40 でした。
-
-直したものの多くは、方策ではなく規則の誤りでした。位置がほぼ合っているのに「見失った」と着陸する、ゲートの横を戻る途中の数 cm のゆれを「外を通り抜けた」と数える、見えない時間の直後に偶然合った 2 点を信じる、の 3 つです。
-
-### 周回の実機の結果 (2026-12-28、1 回目、失敗)
-
-3 周を狙った最初の飛行は、1 周目の開口部の中で打ち切りになった。機体はゲートと台のすぐ上で位置保持に入り、約 0.8 秒後に姿勢を崩して落ちた。
-
-- 原因はフィルタの高さの誤り。ルームランナーの手前側に高さ約 28 cm のモーターカバーがあり、下向きの距離センサはその上面を測っていた。フィルタはゲートの近くでは「床、13 cm の板、丸椅子の座面」の 3 つしか面を認めなかったので、カバーを 13 cm の板とみなし、機体を約 16 cm 低いと推定した。画像では、機体は開口部の下の縁より十分に上にいた。
-- シミュレーションにもカバーが無く、直前の 72/80 では見つけられなかった。`--box` を重ねて指定できるようにしてカバーを置くと、同じ打ち切りが再現した (3 周の成功 3/40)。
-- 直した点は 2 つ。途中で段差として測った面の高さも候補に入れる。遅れて届く画像と一緒に過去の距離を処理するとき、面の高さもその時点のものを使う。
-- 直した後の成功は 105/120 (カバーの高さ 28 cm で 70/80、22 cm で 35/40、いずれも調整に使っていない乱数)。120 回すべてが 1 周目のゲートを通過した。残る失敗は 2 周目以降。
-
-直した後のフィルタは、この時点では実機で確かめていない (この飛行の記録を通し直すと、打ち切り直前の高さのずれは約 1 cm)。
-
-### 周回の実機の結果 (2026-12-28、2 回目、失敗)
-
-上のフィルタで飛ばし、1 周目のゲートは通過した。そのあとゲートの奥で上昇しながら左の壁にぶつかった。
-
-- ゲートを抜けながら左回りに振り向くところまでは、模擬の範囲内だった。
-- その直後、下向きの距離センサが 56 cm の次に 14 cm と 6 cm を返した。機体はそれを秒速 2.5 m の落下と受け取り、全推力で上がった。`firmware/app/floor_step.hpp` の前の版は、段差が続いて自分の高さに自信がなくなると、距離センサの値をそのまま信じる作りだった。
-- 同じころ機体は 180 度を超えて回り、方策は左へ動く指令を出した。模擬では同じくらい回りすぎた 51 回のうち 48 回が右へ抜けているので、回りすぎだけでは説明できない。推力が上限に張り付いていたことが重なったと考えているが、確かめてはいない。
-
-`floor_step.hpp` を作り直した。前の版は「知っている面の高さと合うか」で見ていた。新しい版は「前の測定からの変化を、機体の動きで説明できるか」で見る。段差、すき間、異常な値を乱数で並べた試験で、上昇速度の誤差が 1 m/s を超えたのは、前の版が 1200 回中 367 回、新しい版が 2 回。実機の 13 回の飛行記録では、床が変わっていないのに変わったと判定した割合は 2 %。
-
-### 周回の実機の結果 (2026-12-28、3 回目、失敗)
-
-作り直した `floor_step.hpp` で飛ばした。開口部の中で下枠に接触して落ちた。
-
-- 機体の高さの推定は合っていた。下枠の 8 cm 上を通ったとき、距離センサの値と枠の高さから求めた 0.73 m に対し、機体は 0.75 m としていた。
-- 誤っていたのは地上側のフィルタ。台の近くでは機体の上昇速度を使わず、知っている高さに合わない距離は捨てていたので、下がっていることに気づかず、約 0.8 秒のあいだ全力の下降を指令した。
-- 直した点。`estimator.steady_climb: true` で、段差に惑わされなくなった機体の上昇速度をどこでも使う。下枠の上面も知っている高さに加える。この飛行の記録を通し直すと、最大 55 cm ずれていた高さが機体の値と 3 cm 以内で一致した。
-- 振り向く向きも誤りだった。方策は回転量が少なくて済む壁側 (左) へ振り向くように学習していた。左の壁までは 25 cm しかなく、3 回とも振り向きの前後で崩れた。`reward.wrong_turn` で、ゲートの奥で壁側を向くことに罰を与え、周回する側へ振り向く方策を学習し直す。
-
-### 1 枚の画像からの位置
-
-最初は、カメラの向きを自由にして位置を解き、向きがありえなければ捨てていました。角が数 px ずれるだけで向きは 20 度も変わるので、実機の良い画像の半分以上を捨てていました。いまは、機体が知っているロールとピッチ、カメラの取り付け角の範囲を使って解きます。実機の 4 飛行の記録では、位置が決まる画像が 3 → 32 枚、39 → 78 枚、82 → 196 枚、5 → 27 枚に増えました。
-
-## 機体の釣り合いを測る
+## Measure the balance of your vehicle
 
 ```sh
 sim/.venv/bin/python sim/scripts/balance.py flights/*.csv
 ```
 
-ホバリング中のモーターの指示から、重心のずれと、機体を回す力を求めます。結果は `configs/vehicle/` の `com_offset` と、`randomize` の `com_xy`、`yaw_torque_bias` に書きます。作者の機体の重心は、13 飛行で前へ 0.4〜1.0 mm でした。測る前は前へ 2 mm、誤差 4 mm と仮定していたので、方策は実在しない機体の飛ばし方まで学んでいました。
+It works out the offset of the centre of mass and the torque that turns the vehicle from the motor commands in hover. Write the results into `com_offset` in `configs/vehicle/`, and `com_xy` and `yaw_torque_bias` under `randomize`. Ours is 0.4 to 1.0 mm ahead over 13 flights. Before we measured, we assumed 2 mm with an error of 4 mm, so the policy also learned to fly vehicles that do not exist.
 
-## 飛行の記録を並べる
+## Compare flights
 
 ```sh
 python3 host/tools/flight_table.py flights/*.csv --last 5
 ```
 
-全飛行を同じ指標で並べ、ほかの飛行の範囲を大きく外れた値に `*` を付けます。うまくいかなかった 1 回の記録には、原因らしく見えるものが必ず見つかります。原因と呼ぶ前に、うまくいった飛行にも同じものが無いかを、この表で確かめてください。
+It lists all flights with the same figures and marks values far outside those of the other flights with `*`. In the record of a single bad flight you will always find something that looks like the cause. Before you call it one, check in this table whether the good flights had it too.
