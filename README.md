@@ -72,12 +72,19 @@ Only interested in the camera? The XIAO works on its own as a small digital FPV 
 
 ### Building the gate
 
-Ours is made of eight 1-litre milk cartons, on a round stool:
+Ours is made of eight 1-liter milk cartons, on a round stool.
 
-1. Open the cartons flat without cutting them, and fold each back into a square tube 7 cm wide and 24 cm long, with the gable straightened.
-2. Join two tubes bottom to bottom into a bar of 48 cm. Make four bars.
-3. Join the bars into a square, each end against the side of the next bar. The opening is 42.5 cm square.
-4. Put it on a stool or a small table 40 to 60 cm high.
+| From the front | From above |
+|---|---|
+| <img src="docs/images/gate/milk-carton-gate-front.jpg" width="430" alt="A square gate made of eight milk cartons on a round wooden stool, seen from the front"> | <img src="docs/images/gate/milk-carton-gate-above.jpg" width="430" alt="The same gate seen from above, with a ninth milk carton and a tape measure beside it"> |
+
+1. Drink the 8 liters of milk that come in the milk cartons.
+2. Open the milk cartons flat without cutting them, and fold each back into a square tube 7 cm wide and 24 cm long, with the gable straightened.
+3. Join two tubes bottom to bottom into a bar of 48 cm. Make four bars.
+4. Join the bars into a square, each end against the side of the next bar. The opening is 42.5 cm square.
+5. Put it on a stool or a small table 40 to 60 cm high.
+
+A second gate takes another 8 liters.
 
 No colours or markers are needed. A plain cardboard frame of about the same size worked for the corner network too. Measure what you built and write the numbers into a file like [`milk_carton_gate.yaml`](sim/configs/setups/milk_carton_gate.yaml).
 
