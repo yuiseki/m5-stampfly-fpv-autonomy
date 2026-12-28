@@ -260,3 +260,35 @@ def test_the_ban_on_braking_in_the_opening_ends_although_the_estimate_stands_sti
     phase.tracker.u = 0.18
     brake = [phase.step(0.02 * i, telem)[1][2] for i in range(1, 100)]
     assert brake[0] == 0.0 and brake[40] == 0.0 and brake[60] == 1.0 and brake[-1] == 1.0
+
+
+def test_in_the_opening_the_roll_keeps_the_middle_whatever_the_policy_wants():
+    pilot = SimpleNamespace(reset=lambda h: None, act=lambda *a: np.array([0.5, 1.0, 0.0, 0.0]), act_hist=np.zeros((4, 4)), mirror=True)
+    phase = GatePhase(pilot, Still(-0.1), 0.5, 18.0, 0.2125, laps=3, send=False)
+    telem = SimpleNamespace(att=(0.0, 0.0, 0.0), gyro=(0.0, 0.0, 0.0))
+    see = lambda u, v: State(np.array([u, v, 0.0]), np.array([0.5, 0.0, 0.0]), 0.0, np.zeros(12), 0.1)         # noqa: E731
+    for u, v, want in ((-0.6, 0.0, 1.0), (-0.1, 0.0, 0.0), (0.2, 0.08, -0.11), (0.2, -0.08, 0.11), (0.35, 0.0, 1.0)):
+        phase.tracker.state = lambda now, s=see(u, v): s
+        assert phase.step(0.1, telem)[1][1] == pytest.approx(want, abs=0.01), u
+        if u == 0.2:
+            assert pilot.act_hist[0][1] == pytest.approx(-want, abs=0.01)              # the policy's history is mirrored
+
+
+def test_the_simulated_lane_is_the_one_flown():
+    from stampfly_fpv.runner import lane_roll
+    env = Env(config.load(overrides=["setup=loop_one_gate", "action.lane=[-0.35,0.30]"]), randomize=False)
+    s0 = env.reset(jax.random.PRNGKey(0))
+    a = env.sticks_to_action(jnp.array([s0.domain.hover_thr, 1.0, 0.0, 0.0]))
+    roll = lambda rel, vel: float(env.step(put(env, s0, rel, vel), a)[0].act_hist[0][1])                 # noqa: E731
+    assert roll((-0.1, 0.05, 0.0), (0.5, 0.1, 0.0)) == pytest.approx(lane_roll(0.05, 0.1), abs=1e-3)
+    assert roll((-0.6, 0.05, 0.0), (0.5, 0.1, 0.0)) == 1.0 and roll((0.2, 0.0, 0.0), (-0.3, 0.0, 0.0)) == 1.0
+
+
+def test_the_estimate_gets_ahead_in_the_last_stretch_before_the_gate():
+    env = Env(config.load(overrides=["setup=loop_one_gate", "estimator.ahead=[0.1,0.1,0.0]", "estimator.velocity=0.0", "estimator.wander=0.0",
+                                         "estimator.coast_from=0.35", "estimator.coast_velocity=0.0"]), randomize=True)
+    s = put(env, env.reset(jax.random.PRNGKey(1)), (-0.25, 0.0, 0.0), (0.5, 0.0, 0.0))
+    s = s.replace(est=jnp.zeros(10))
+    for _ in range(25):
+        s = s.replace(est=env.next_estimate_error(s))
+    assert float(s.est[3]) == pytest.approx(0.1, abs=0.005) and abs(float(s.est[4])) < 1e-6

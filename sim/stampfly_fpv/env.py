@@ -177,6 +177,7 @@ class Env:
         self.keep = None if not k or not self.loop else jnp.array([[-k[0], -k[2]], [k[1], k[3]]], jnp.float32)
         # height_law (kz, kvz): the climb-rate stick comes from the estimated height as in flight (deploy.height_stick)
         self.height_law = cfg["action"].get("height_law") if self.guide else None
+        self.lane = cfg["action"].get("lane") if self.loop else None       # as runner.GatePhase flies: the roll keeps the middle in the opening
         # stop_time > 0: after the last gate the episode goes on for this long; the vehicle has to stop (reward.stop
         # on |v|^2) without hitting anything, and only then is it a success (not on circuits)
         self.stop_time = 0.0 if self.circuit else float(self.cc.get("stop_time", 0.0))
@@ -413,7 +414,8 @@ class Env:
         dt = self.n_ctrl * self.ctrl_dt
         k = jax.random.split(jax.random.fold_in(jax.random.fold_in(s.key, 889 + salt), s.tick), 3)
         g = self._gate_index(s.gate, s.course)
-        x = (C.gate_rot(s.course.yaw[g]).T @ (s.body.pos - s.course.pos[g]))[0]
+        Rg = C.gate_rot(s.course.yaw[g])
+        x = (Rg.T @ (s.body.pos - s.course.pos[g]))[0]
         coast = x > -ec["coast_from"]
         if self.loop:                                 # nor is there a position while the camera looks elsewhere
             to = s.course.pos[g] - s.body.pos
@@ -428,6 +430,13 @@ class Env:
         q = jnp.sqrt(1 - f * f)
         e = s.est
         wander = jnp.where(coast, e[3:6] + e[6:9] * dt, f * e[3:6] + q * ec["wander"] * jax.random.normal(k[0], (3,)))
+        if self.loop and ec.get("ahead"):             # close to the gate the few corners left are found badly, and it thinks itself through early
+            r = Rg.T @ (s.body.pos - s.course.pos[g])
+            way = jax.random.uniform(jax.random.fold_in(jax.random.fold_in(s.key, 977), s.gate), (2,), minval=-1.0, maxval=1.0)
+            lo, hi, side = ec["ahead"]
+            rate = jnp.array([lo + (hi - lo) * 0.5 * (way[0] + 1.0), side * way[1], 0.0]) / 0.5
+            there = (r[0] > -ec["coast_from"]) & (r[0] < 0.1) & (jnp.abs(r[1]) < 0.35) & ((Rg.T @ s.body.vel)[0] > 0)
+            wander = wander + jnp.where(there, rate * dt, 0.0)
         # without the corners the velocity is the optical flow's alone, whose errors last: the position runs away
         fv = jnp.where(coast, jnp.exp(-dt / ec.get("coast_time", ec["wander_time"])), f)
         vel = fv * e[6:9] + jnp.sqrt(1 - fv * fv) * jnp.where(coast, ec.get("coast_velocity", 1.5 * ec["velocity"]), ec["velocity"]) * jax.random.normal(k[1], (3,))
@@ -562,6 +571,12 @@ class Env:
             g = self._gate_index(s.gate, s.course)
             w, vw = s.body.pos[2] - s.course.pos[g][2] + s.est[2] + s.est[5], s.body.vel[2] + s.est[8]
             sticks = sticks.at[0].set(jnp.clip(0.5 + self.height_law[0] * w + self.height_law[1] * vw, 0.0, 1.0))
+        if self.lane:
+            Rg = C.gate_rot(s.course.yaw[self._gate_index(s.gate, s.course)])
+            p = Rg.T @ (s.body.pos - s.course.pos[self._gate_index(s.gate, s.course)]) + s.est[:3] + s.est[3:6]
+            v = Rg.T @ s.body.vel + s.est[6:9]
+            inside = (p[0] > self.lane[0]) & (p[0] < self.lane[1]) & (v[0] > 0) & (jnp.max(jnp.abs(p[1:3])) < 0.35)
+            sticks = sticks.at[1].set(jnp.where(inside, jnp.clip(jnp.arctan2(-7.0 * p[1] - 5.0 * v[1], 9.81), -0.30, 0.30) / jnp.radians(30.0), sticks[1]))
         if self.push_rate > 0:
             k = jax.random.split(jax.random.fold_in(jax.random.fold_in(s.key, 779), s.tick), 2)
             now = jax.random.uniform(k[0], ()) < self.push_rate * self.n_ctrl * self.ctrl_dt

@@ -69,6 +69,9 @@ def main():
                          "May be given again: its motor hood is -0.62 -0.2 -0.4 0.3 0.28")
     ap.add_argument("--stray", type=float, nargs=3, metavar=("FRONT", "BACK", "RANGE"),
                     help="[m] between these distances behind the gate (in front: negative) the downward sensor reads RANGE, whatever is below: 0.2 0.45 0.045")
+    ap.add_argument("--ahead", type=float, nargs=2, metavar=("DU", "DV"), help="[m] in the last stretch before the gate, without corners, the estimate "
+                    "gets this far ahead of the vehicle and to the right of it within 0.5 s (real, 2026-12-28: 0.15 -0.09)")
+    ap.add_argument("--no-lane", action="store_true", help="leave the roll in the opening to the policy (GatePhase lane=None)")
     ap.add_argument("--steady-height", type=float, metavar="SD", help="[m] the vehicle tells a floor that changes its height from a movement of "
                     "its own (firmware/app/floor_step.hpp), with this error of its height over the new floor. Default: the firmware before")
     ap.add_argument("--flow-drift", type=float, default=0.0, help="[m/s] std of a slow error (3 s) of the vehicle's horizontal velocity. 0.10 gives 0.5 m (std) "
@@ -102,6 +105,14 @@ def main():
             mine = copy.deepcopy(cfg)
             mine["course"]["table"].update(shape="round" if rnd > 0.5 else "square", front=front, back=back, side=side, height=height)
         tr = GateTracker(mine, find, fr, clock=lambda: now[0])
+        if a.ahead:
+            def state(t=None, own=tr.state):
+                e = own(t)
+                if e is None or not -0.5 < e.p[0] < 0.45 or abs(e.p[1]) > 0.35 or e.age < 0.05:
+                    return e
+                part = min(e.age / 0.5, 1.0) if e.age < 1.5 else 0.0
+                return e._replace(p=e.p + part * np.array([a.ahead[0], a.ahead[1], 0.0]))
+            tr.state = state
         drift = np.zeros(2)
         level, wrong = [0.0, 0.0], [0.0]     # with --steady-height: the floor it knows and its error over it, now
         pilot = StatePilot(a.policy, tr.filter.hgate, int(cfg["action"]["history"]), height_gains=a.height_gains, mirror=a.mirror)
@@ -193,7 +204,7 @@ def main():
             now[0] += 0.02
         found = now[0]
         if gate_ready(tr.state(), env.half):
-            phase = GatePhase(pilot, tr, float(dom.hover_thr) + a.hover_error, a.duration * a.laps, env.half, a.hand_over, laps=a.laps, back_lift=a.back_lift, no_brake_below=a.no_brake_below, **(dict(no_brake=None) if a.no_brake_ban else {}))
+            phase = GatePhase(pilot, tr, float(dom.hover_thr) + a.hover_error, a.duration * a.laps, env.half, a.hand_over, laps=a.laps, back_lift=a.back_lift, no_brake_below=a.no_brake_below, **(dict(no_brake=None) if a.no_brake_ban else {}), **(dict(lane=None) if a.no_lane else {}))
             kicked = not a.kick
             while True:
                 if not kicked and (Rg.T @ (np.asarray(s.body.pos) - gp))[0] > -a.kick[0]:

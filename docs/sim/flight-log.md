@@ -9,7 +9,7 @@ Every flight of a learned policy on the real vehicle, with the failures and what
 | 2026-12-08 to 25 | Student policy, straight from images to sticks | 6 flights, 0 passes |
 | 2026-12-26 | Position from the gate's corners | 3 of 7 passed |
 | 2026-12-27 | The same, computed on a Raspberry Pi 5 alone | 8 of 10 passed. The last two without touching the gate and without a sudden climb |
-| 2026-12-28 | Three laps through one gate | 3 flights, none did three laps. One passed the gate once |
+| 2026-12-28 | Three laps through one gate | 5 flights, none did three laps. Two passed the gate once |
 
 The program or its settings changed between flights, so none of these numbers is a success rate.
 
@@ -147,7 +147,7 @@ Some more flights landed before going to the gate because of the battery or the 
 
 ## 2026-12-28: three laps through one gate
 
-The gate stood on a treadmill, 25 cm from a wall on the left. Three flights with a policy for laps, and none did three.
+The gate stood on a treadmill, 25 cm from a wall on the left. Five flights with policies for laps, and none did three.
 
 ### Flight 1
 
@@ -173,5 +173,23 @@ Touched the lower bar of the gate inside the opening and fell.
 
 - The vehicle's new height estimate was right. When it passed 8 cm above the bar, the range and the bar's height gave 0.73 m, and the vehicle said 0.75 m.
 - The filter on the ground was wrong. Near the stand it did not use the vehicle's climb rate, and it threw away ranges that fitted no surface it knew. So it did not notice that the vehicle was sinking and kept asking for full descent for about 0.8 s.
-- Fix: the filter uses the climb rate everywhere (`estimator.steady_climb`) and knows the top of the lower bar. Replaying this flight, the largest error of the height fell from 55 cm to within 3 cm of the vehicle's own value. This has not been flown yet.
-- The policy also turned the wrong way. It had learned to turn about to the left, towards the wall 25 cm away, because that takes less turning. All three flights went wrong around that turn. We are training policies that turn to the free side (`reward.wrong_turn`).
+- Fix: the filter uses the climb rate everywhere (`estimator.steady_climb`) and knows the top of the lower bar. Replaying this flight, the largest error of the height fell from 55 cm to within 3 cm of the vehicle's own value. This was flown in flight 4.
+- The policy also turned the wrong way. It had learned to turn about to the left, towards the wall 25 cm away, because that takes less turning. All three flights went wrong around that turn. `reward.wrong_turn` makes looking to that side cost something.
+
+### Flight 4
+
+Passed the gate cleanly, then flew on and touched the clothes hanging behind it. It came down to the floor.
+
+- The new policy, trained with `reward.wrong_turn`, does not turn at all. It keeps looking ahead, slides to the right and flies backwards to the front. In this flight it did not get that far.
+- 0.3 s behind the gate the range sensor read 4.5 and 3.1 cm. The stock firmware takes readings below 5 cm for standing on the floor and pins position and velocity to zero, also in flight. Such readings came in the same place in flight 2. We suspect the dark, shiny treadmill, but have not checked.
+- Our own `floor_step.hpp` had a fault too: with such a reading it scaled the optical flow for a ground 6 cm away, and the velocity went to nothing.
+- On the ground, a rule against braking inside the opening went on for a second, because the estimate stood still in it.
+- All of this is fixed, and the pinning reproduced and cured on the real firmware in simulation (`SILS_STRAY` in `scripts/sils_stool.py`).
+
+### Flight 5
+
+Caught the right post inside the opening and fell. The faults of flight 4 did not come back.
+
+- The estimate was about 10 cm ahead of the vehicle and 9 cm to the left of it (drawn over the recorded images). It believed it was through and began to slide to the right.
+- In the last 40 cm the corners found in the images were off by tens of pixels. The filter, sure of itself to 1 cm, threw away what did not fit.
+- Fix: until it is well clear of the opening a formula, not the policy, keeps the vehicle in the middle (`GatePhase.lane`). With the same error in the simulator, posts were touched in 5 of 40 flights before and in none after. But policies that expect to move aside early then come back too close behind the gate, so we are training new ones with this rule and this error (`action.lane`, `estimator.ahead`).
