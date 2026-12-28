@@ -609,15 +609,19 @@ OVER_THE_STOOL = {"075541": [(1.90, 2.10)], "082124": [(2.00, 2.30)], "085134": 
 
 
 def replay(flight):
-    """A recorded flight through the filter as it is now. The filter, and the time of each of its looks at the stand's top."""
+    """A recorded flight through the filter as it is now, told to go on when the policy takes the sticks (t = 0) as the flight tool
+    does. The filter, and the time of each of its looks at the stand's top."""
     tel, pic = REAL["tel_" + flight], REAL["pic_" + flight]
     f, k = GateFilter(config.load(overrides=["setup=loop_milk_carton_treadmill"])), 0
-    f.go_on = True
+    f.lost_at = []
     for t, roll, pitch, yaw, vx, vy, vz, z, tof in tel.astype(float):
         while k < len(pic) and pic[k, 0] <= t:
             f.frame(float(pic[k, 0]) - 0.04, pic[k, 1:17].reshape(8, 2).astype(float), pic[k, 17:] > 0.4)
             k += 1
+        f.go_on = f.go_on or t >= 0.0
         f.telemetry(t, np.array([roll, pitch, yaw]), np.array([vx, vy, vz]), -z, tof=tof / 1000)
+        if t >= 0.0 and not f.ready:
+            f.lost_at.append(t)
     return f
 
 
@@ -628,6 +632,9 @@ def test_in_the_real_flights_the_stool_is_found_when_it_is_below_and_never_else(
     assert len(on) == len(OVER_THE_STOOL[flight]), on
     for t, (a, b) in zip(on, OVER_THE_STOOL[flight]):
         assert a - 0.06 <= t <= b + 0.02
+    # and it never knows nothing while the policy flies: with every picture looked at, three of these flights would have started again
+    # 0.6 to 1.0 s into the first approach (the flight tool then lands, at 0.9 m/s towards the gate)
+    assert not f.lost_at, f.lost_at[:3]
 
 
 def lap_filter(**course):

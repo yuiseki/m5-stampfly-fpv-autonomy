@@ -359,3 +359,14 @@ def test_a_speed_that_reads_high_over_the_stool_does_not_tighten_the_half_circle
     u, v = np.array(w.path).T[:2]
     beside = (v > 0.15) & (v < 0.36)
     assert r[1] == "half way round" and u[beside].min() > 0.3 and u.max() < 0.66, (u[beside].min(), u.max())
+
+
+def test_from_the_moment_the_policy_flies_the_filter_goes_on_rather_than_start_again():
+    """Three of the eleven real flights of 2026-12-28, replayed with every picture: the filter gave up 0.6 to 1.0 s into the first
+    approach and knew nothing for seconds. The flight tool lands then. Coasting on through the gate is better."""
+    from stampfly_fpv.runner import GatePhase
+    w = World((-1.05, 0.05))
+    pilot = SimpleNamespace(guide=True, reset=lambda h: None, act=straight, act_hist=np.zeros((4, 4)))
+    ph = GatePhase(pilot, w, 0.75, 8.0, 0.2125)
+    assert not w.filter.go_on
+    assert ph.step(0.0, w.telem())[0] == "sticks" and w.filter.go_on

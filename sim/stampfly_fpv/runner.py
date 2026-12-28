@@ -192,6 +192,9 @@ class GatePhase:
             self.t0 = now
         if s is None:
             return "end", "lost the gate", {}
+        # the policy flies now, at the gate: a filter in doubt goes on from what it has rather than know nothing for seconds. Three of
+        # the eleven real flights of 2026-12-28, replayed with every picture, gave up 0.6 to 1.0 s into the first approach
+        self.tracker.filter.go_on = True
         info = dict(frame_id=self.tracker.n, frame_age=s.age, est=s, used=self.tracker.filter.used)
         if self.laps > 1:
             # through it from well in front: on the way back beside it, a correction of 3 cm to the estimate is no crossing

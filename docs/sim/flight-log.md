@@ -253,3 +253,11 @@ Through the gate twice, then into the gate on the way out of the second pass. Th
 - Fixes: the stool's top is now known by the range itself, against the range last measured over the flat floor in front, once per pass and only where the filter expects the stool. All 15 real passes of the day are found at the right time and nothing else is (a test replays the recordings). Over the stool the vehicle's own velocity is not believed.
 - The camera pointed 20° down in this flight, 8° in flights 9 and 10: probably bent when the vehicle hit the ceiling. The mounting angles are estimated in flight, so this alone did not cause the failure.
 - This fix went out without the full test run. Seven tests were failing when the vehicle took off.
+
+### After the flights: the recordings, replayed
+
+All eleven recordings were put through the filter again, with every picture the camera sent (the flight tool had looked at 29 of 41 a second).
+
+- In three of them (flights 1, 7 and 10) the filter gave up 0.6 to 1.0 s into the first approach and knew nothing for seconds. Before its first pass it was set to start again when the pictures disagree with it for half a second. The flight tool lands when that happens, with the vehicle on its way to the gate at 0.9 m/s. In the flights themselves this did not happen. We think it depended on which pictures happened to be looked at, and have not checked that.
+- Fix: from the moment the policy takes the sticks the filter goes on from what it has. So set, it is never without a position in any of the eleven recordings and finds all 15 passes. A test replays them.
+- On the real firmware in the simulator the laps are the same with this: 41 of 60, after 43 of 60.
