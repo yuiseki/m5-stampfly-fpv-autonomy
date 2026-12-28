@@ -2,6 +2,8 @@
 
 English | [日本語](camera.ja.md)
 
+This page is about the camera on the StampFly. To use the XIAO on its own, and for all settings, see [firmware/xiao](../firmware/xiao/README.md).
+
 ```mermaid
 flowchart LR
     X["XIAO<br/>OV3660, VGA JPEG"] -- "Wi-Fi 2.4 GHz, UDP 5104" --> R["Computer<br/>host/tools/record.py"]

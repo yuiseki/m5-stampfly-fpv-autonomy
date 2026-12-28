@@ -9,6 +9,7 @@ frame. Close the window or press q / Esc to stop; the device is set back to mode
 import argparse
 import os
 import signal
+import socket
 import sys
 import threading
 import time
@@ -17,9 +18,10 @@ import cv2
 import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from xcam.health import RxReporter  # noqa: E402
 from xcam.net import iface_ip  # noqa: E402
 from xcam.control import Device  # noqa: E402
-from xcam.proto import STREAM_PORT  # noqa: E402
+from xcam.proto import CTRL_PORT, STREAM_PORT  # noqa: E402
 from xcam.receivers import LatestSlot, UdpXcReceiver  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(__file__))
@@ -29,6 +31,13 @@ PRESETS = {
     "qvga": "fs=320x240 q=8 xclk=20 pll=30,1,2,0,0,10 mode=udps agg=0",
     "wide": "fs=640x360 q=8 xclk=20 pll=30,1,2,0,0,10 mode=udps agg=8192",
 }
+
+
+def keep_awake(stop, send, last_id, period=1.0):
+    """Tell the XIAO once a second what has arrived. Without a word for 10 s it turns its camera off (firmware 0.7.0)."""
+    reporter = RxReporter(send, period)
+    while not stop.wait(period / 5):
+        reporter.tick(time.monotonic(), last_id())
 
 
 def main():
@@ -52,8 +61,21 @@ def main():
 
     slot, stop = LatestSlot(), threading.Event()
     rx = UdpXcReceiver(bind_ip, STREAM_PORT)
-    th = threading.Thread(target=rx.run, args=(stop, slot.put, lambda e: None), daemon=True)
+    last = [None]
+
+    def got(f):
+        last[0] = f.frame_id
+        slot.put(f)
+
+    def say(b):
+        try:
+            out.sendto(b, (a.dev, CTRL_PORT))
+        except OSError:                            # switched off, or out of reach for a moment
+            pass
+    out = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    th = threading.Thread(target=rx.run, args=(stop, got, lambda e: None), daemon=True)
     th.start()
+    threading.Thread(target=keep_awake, args=(stop, say, lambda: last[0]), daemon=True).start()
     dev.set(mode=mode)
 
     shown = [0]

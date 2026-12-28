@@ -2,6 +2,8 @@
 
 [English](camera.md) | 日本語
 
+このページは StampFly に載せたカメラの使い方です。XIAO だけで使う方法と、すべての設定は [firmware/xiao](../firmware/xiao/README.ja.md) にあります。
+
 ```mermaid
 flowchart LR
     X["XIAO<br/>OV3660、VGA の JPEG"] -- "Wi-Fi 2.4 GHz、UDP 5104" --> R["PC<br/>host/tools/record.py"]

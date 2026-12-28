@@ -60,6 +60,8 @@ When a flight fails, the three steps show which part was wrong. An earlier versi
 
 You can train and test in the simulator without owning a vehicle.
 
+Only interested in the camera? The XIAO works on its own as a small digital FPV camera: [firmware/xiao](firmware/xiao/README.md).
+
 ### Building the gate
 
 Ours is made of eight 1-litre milk cartons, on a round stool:
@@ -116,6 +118,7 @@ We do not publish the weights of the corner network and the policy that flew. We
 |---|---|
 | [docs/setup.md](docs/setup.md) | Parts, build, flash, tests |
 | [docs/hardware.md](docs/hardware.md) | Mounting and powering the XIAO |
+| [firmware/xiao](firmware/xiao/README.md) | The XIAO on its own as a digital FPV camera: build, settings, writing a receiver |
 | [docs/camera.md](docs/camera.md) | The video link, what to do when there is no video, lens calibration |
 | [docs/flying.md](docs/flying.md) | Flying over ESP-NOW, the control modes, the safeguards, the settings we changed |
 | [docs/field.md](docs/field.md) | Flying anywhere with a Raspberry Pi, flashing in the field, radio problems |

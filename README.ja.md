@@ -60,6 +60,8 @@ flowchart TB
 
 機体が無くても、シミュレーターでの訓練と試験はできます。
 
+カメラだけに興味がある方へ: XIAO は、単体でも小さなデジタル FPV カメラとして使えます ([firmware/xiao](firmware/xiao/README.ja.md))。
+
 ### ゲートの作り方
 
 作者のゲートは、1 リットルの牛乳パック 8 個で作り、丸椅子に載せています。
@@ -116,6 +118,7 @@ scripts/build.sh xiao    && scripts/flash.sh xiao
 |---|---|
 | [docs/setup.ja.md](docs/setup.ja.md) | 用意するもの、ビルド、書き込み、試験 |
 | [docs/hardware.ja.md](docs/hardware.ja.md) | XIAO の取り付けと給電 |
+| [firmware/xiao](firmware/xiao/README.ja.md) | XIAO だけをデジタル FPV カメラとして使う (ビルド、設定、受信プログラムの書き方) |
 | [docs/camera.ja.md](docs/camera.ja.md) | 映像の送り方と受け方、映像が来ないときの調べ方、レンズの校正 |
 | [docs/flying.ja.md](docs/flying.ja.md) | ESP-NOW での飛ばし方、操縦の方式、安全の仕組み、作者が変えた設定 |
 | [docs/field.ja.md](docs/field.ja.md) | Raspberry Pi で場所を選ばず飛ばす構成、出先での書き込み、無線の問題 |
