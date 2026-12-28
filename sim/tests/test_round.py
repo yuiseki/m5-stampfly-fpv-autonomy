@@ -12,6 +12,7 @@ class World:
     """A vehicle that tilts at once, seen by a tracker without error. In the gate frame, heading included."""
     def __init__(self, p, yaw=0.0, see=lambda p, yaw: True):
         self.p, self.v, self.yaw, self.t, self.see, self.seen = np.array([*p, 0.0]), np.zeros(3), yaw, 0.0, see, 0.0
+        self.sent, self.tilt, self.lag, self.dead, self.high, self.sinks = [], np.zeros(2), 0.0, 0.0, 0.86, False
         self.n, self.filter, self.path = 0, SimpleNamespace(used=8, go_on=False, attitude=lambda t: (0.0, 0.0, self.yaw)), []
 
     def state(self, now):
@@ -19,15 +20,20 @@ class World:
         return State(self.p.copy(), self.v.copy(), self.yaw, np.full(12, 0.01), now - self.seen)
 
     def telem(self):
-        return SimpleNamespace(state_name="FLYING", stick_inhibit=False, pos=(self.p[0], self.p[1], -0.86), vel=tuple(self.v),
-                               att=(0.0, 0.0, self.yaw), gyro=(0.0, 0.0, 0.0))
+        return SimpleNamespace(state_name="FLYING", stick_inhibit=False, pos=(self.p[0], self.p[1], -self.high), vel=tuple(self.v),
+                               att=(0.0, 0.0, self.yaw), gyro=(0.0, 0.0, 0.0), tof_bottom_mm=1000 * self.high)
 
     def fly(self, sticks):
-        up, right, pitch, turn = sticks
-        a, b = 9.81 * np.tan(np.radians(30) * -pitch), 9.81 * np.tan(np.radians(30) * right)
+        """lag [s]: its tilt follows the sticks with this time constant, after `dead` s (0, 0: at once)."""
+        self.sent.append(sticks)
+        _, right, pitch, turn = self.sent[-1 - int(round(self.dead / 0.02))] if len(self.sent) > self.dead / 0.02 else (0.5, 0.0, 0.0, 0.0)
+        f = 1.0 if not self.lag else 1.0 - np.exp(-0.02 / self.lag)
+        self.tilt += f * (np.radians(30) * np.array([-pitch, right]) - self.tilt)
+        a, b = 9.81 * np.tan(self.tilt)
         self.v[:2] += 0.02 * np.array([np.cos(self.yaw) * a - np.sin(self.yaw) * b, np.sin(self.yaw) * a + np.cos(self.yaw) * b])
         self.p += 0.02 * self.v
         self.yaw += 0.02 * 5.0 * turn
+        self.high += 0.02 * (sticks[0] * 2.0 - 1.0) * 0.5 if self.sinks else 0.0
         self.t += 0.02
         self.path.append((*self.p[:2], self.yaw))
 
@@ -47,7 +53,7 @@ def test_the_way_back_keeps_clear_of_the_gate_and_ends_in_front_of_it(side):
     assert (side * v[beside] > 0.55).all() and v[beside].size                    # round the asked side, 27 cm and more from the frame
     assert (side * v).min() > -0.15                                              # and never to the other side, where the wall is
     assert (side * yaw).min() > -1.1 and (side * yaw).max() < 0.1                 # it only ever turns towards the gate, by a glance
-    assert -1.3 < u[-1] < -0.7 and abs(v[-1]) < 0.15 and abs(yaw[-1]) < 0.2
+    assert -1.3 < u[-1] < -0.7 and 0.05 < side * v[-1] < 0.25 and abs(yaw[-1]) < 0.2    # on the side it came from: away from the wall
 
 
 def test_it_does_not_hand_over_without_seeing_the_gate():
@@ -211,21 +217,27 @@ def test_the_position_is_asked_for_by_the_trackers_own_clock():
 @pytest.mark.parametrize("side", [1, -1])
 @pytest.mark.parametrize("fast", [0.6, 0.9, 1.15])
 @pytest.mark.parametrize("aside", [-0.2, 0.0, 0.2])
-def test_half_a_circle_behind_the_gate_clears_the_post_and_the_chair(side, fast, aside):
-    """The post ends 0.035 m behind the gate's middle, 0.21 to 0.29 m beside it; the chair with the bag begins at 0.77 m."""
+@pytest.mark.parametrize("lag", [(0.0, 0.0), (0.07, 0.04), (0.10, 0.06)])
+def test_half_a_circle_behind_the_gate_clears_the_post_and_the_chair(side, fast, aside, lag):
+    """The post ends 0.035 m behind the gate's middle, 0.21 to 0.29 m beside it; the chair with the bag begins at 0.77 m. A vehicle that
+    follows its orders late must not come out of it faster or wider: on the real firmware in the simulator the first version went in at
+    0.9 m/s and came out at 1.6."""
     from stampfly_fpv.runner import TurnPhase
     w = World((0.05, 0.0))
     w.v[:2] = fast, aside
+    w.lag, w.dead = lag
     turn = TurnPhase(SimpleNamespace(guide=True), w, side, radius=0.35, speed=0.8)
+    top = 0.0
     while (r := turn.step(w.t, w.telem()))[0] != "end":
         w.fly(r[1])
+        top = max(top, float(np.hypot(*w.v[:2])))
     u, v = np.array(w.path).T[:2]
     v = side * v
-    assert r[1] == "half way round" and w.t < 2.0
-    assert u.max() < 0.60
+    assert r[1] == "half way round" and w.t < 2.8
+    assert u.max() < 0.62 and top < max(float(np.hypot(fast, aside)), 0.8) + 0.22         # the first version: + 0.7
     beside = (v > 0.15) & (v < 0.36)
     assert u[beside].min() > 0.16                               # the vehicle's half width, the post, and some
-    assert 0.55 < v[-1] < 0.85 and w.v[0] < -0.5                # on its way back, beside the gate
+    assert 0.5 < v[-1] < 0.9 and w.v[0] < -0.2                  # on its way back, beside the gate
 
 
 def test_laps_with_the_half_circle():
@@ -236,8 +248,9 @@ def test_laps_with_the_half_circle():
         kind, out, _ = ph.step(w.t, w.telem())
         if kind == "end":
             break
+        w.sinks = type(ph.part).__name__ == "DescendPhase"            # the policy's first stick is no climb rate in this toy world
         w.fly(out)
-    assert out == "3 laps, in front again" and w.t < 30 and abs(w.p[0] + 1.05) < 0.25 and abs(w.p[1]) < 0.15        # and home
+    assert out == "3 laps, down at home" and w.t < 34 and abs(w.p[0] + 1.05) < 0.15 and abs(w.p[1] - 0.05) < 0.12 and w.high < 0.19    # home
     u, v = np.array(w.path).T[:2]
     assert v[abs(u) < 0.15][abs(v[abs(u) < 0.15]) > 0.12].min() > 0.45                  # beside the gate: well clear of its frame
 
@@ -257,7 +270,7 @@ def test_it_is_not_through_before_the_stools_edge():
 
 def test_no_pass_begins_while_the_telemetry_is_late():
     from stampfly_fpv.runner import GatePhase
-    w = World((-1.05, 0.0))
+    w = World((-1.05, 0.15))
     late = lambda s: SimpleNamespace(**vars(w.telem()), late=s)                                    # noqa: E731
     back = BackPhase(SimpleNamespace(guide=True), w, 1)
     back.at = 3
@@ -283,3 +296,66 @@ def test_it_lands_when_it_does_not_know_its_height():
     assert all(w is None for w in said[:39]) and "no range" in said[41]
     fine = Limits()                                                                             # taking off, and a short silence over the stool
     assert all(fine(0.02 * i, heights(t, z)) is None for i, (t, z) in enumerate([(0, 0.0)] * 60 + [(300, 0.3), (700, 0.7)] + [(0, 0.8)] * 20 + [(820, 0.8)]))
+
+
+def test_it_does_not_climb_where_it_cannot_know_its_height():
+    from stampfly_fpv.runner import climb
+    low = State(np.array([0.4, 0.5, 0.2]), np.zeros(3), 0.0, np.full(12, 0.01), 0.05)             # 0.2 m below the gate's middle
+    flat = SimpleNamespace(filter=SimpleNamespace(_on_flat_floor=lambda: True))
+    behind = SimpleNamespace(filter=SimpleNamespace(_on_flat_floor=lambda: False))
+    assert climb(low, behind, (5.0, 0.5)) > 0.9                                    # corners just now: it knows
+    assert climb(low._replace(age=1.0), behind, (5.0, 0.5)) == 0.5 and climb(low._replace(age=1.0), flat, (5.0, 0.5)) > 0.9
+    high = low._replace(p=np.array([0.4, 0.5, -0.3]), age=1.0)                      # 0.3 m above it, as it thinks: nor down
+    assert climb(high, behind, (5.0, 0.5)) == 0.5
+    ranged = lambda down: SimpleNamespace(filter=SimpleNamespace(_on_flat_floor=lambda: False, hgate=0.86, tel=[(0, 0, 0, 0, 0, 0, down, 0)]))
+    blind = low._replace(age=1.0)
+    assert climb(blind, ranged(0.95), (5.0, 0.5)) == 0.5 and climb(blind, ranged(None), (5.0, 0.5)) == 0.5      # nothing says it is high
+    assert 0.25 <= climb(blind, ranged(1.25), (5.0, 0.5)) < 0.3                    # 1.25 m of range under it: it is high, whatever it thinks
+
+
+def test_down_at_home_it_holds_its_place_until_just_above_the_floor():
+    from stampfly_fpv.runner import DescendPhase
+    w = World((-1.0, 0.12))
+    w.sinks, w.v[:2] = True, (0.1, -0.2)
+    down = DescendPhase(SimpleNamespace(guide=True), w, (-1.05, 0.05))
+    while (r := down.step(w.t, w.telem()))[0] != "end":
+        w.fly(r[1])
+    assert r[1] == "down at home" and 0.12 < w.high < 0.19 and np.hypot(w.p[0] + 1.05, w.p[1] - 0.05) < 0.06 and w.t < 3.0
+
+
+def test_a_vehicle_pushed_sideways_on_the_way_back_does_not_swing_past_the_axis():
+    """A vehicle pushed to one side all the way back (a level that is off, a draught) still stops on the axis, not beyond it: a
+    curtain hangs 0.135 m beyond."""
+    w = World((0.35, 0.0))
+    back, least = BackPhase(SimpleNamespace(guide=True), w, 1), 1.0
+    w.lag, w.dead = 0.12, 0.06                                # as the firmware answers
+    for _ in range(900):
+        kind, out, _ = back.step(w.t, w.telem())
+        if kind == "end":
+            break
+        w.fly(out)
+        w.v[1] -= 0.02 * 0.9 * np.exp(-w.t / 6.0)              # [m/s2] to the left, fading slowly
+        least = min(least, w.p[1]) if back.at == 3 else least         # coming onto the axis
+    assert out == "in front again" and least > -0.03, least
+
+
+def test_a_speed_that_reads_high_over_the_stool_does_not_tighten_the_half_circle():
+    """Over the stool the filter's speed was 0.1 to 0.3 m/s high (the firmware in the simulator). The half circle took it at its word,
+    pushed inwards for that speed and braked: the true circle was half as wide, and came back into the post from behind."""
+    from stampfly_fpv.runner import TurnPhase
+    w = World((0.05, 0.0))
+    w.v[:2] = 0.85, 0.0
+    w.lag, w.dead = 0.10, 0.06
+    true = w.state
+
+    def reads_high(now):
+        s = true(now)
+        more = 0.3 * max(0.0, 1.0 - w.t / 0.5)                  # for half a second
+        return s._replace(v=s.v + np.r_[more * s.v[:2] / max(np.hypot(*s.v[:2]), 1e-6), 0.0])
+    w.state = reads_high
+    turn = TurnPhase(SimpleNamespace(guide=True), w, 1, radius=0.35, speed=0.8)
+    while (r := turn.step(w.t, w.telem()))[0] != "end":
+        w.fly(r[1])
+    u, v = np.array(w.path).T[:2]
+    beside = (v > 0.15) & (v < 0.36)
+    assert r[1] == "half way round" and u[beside].min() > 0.3 and u.max() < 0.66, (u[beside].min(), u.max())

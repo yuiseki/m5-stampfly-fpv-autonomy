@@ -61,3 +61,10 @@ def test_a_room_can_be_put_together_from_boxes():
     r = Room.from_boxes([((0.2, 0.8), (-0.4, 0.4), (0.0, 0.28)), ((-0.8, -0.4), (0.5, 0.9), (1.2, 1.6))], bounds=((-1, -1, 0), (1, 1, 2)))
     assert r.range_down((0.5, 0.0, 0.85)) == pytest.approx(0.57, abs=0.03) and r.range_down((-0.5, 0.0, 0.85)) == pytest.approx(0.85, abs=0.03)
     assert r.touches((-0.6, 0.7, 1.4)) and not r.touches((-0.6, 0.7, 1.0))
+
+
+def test_its_heights_from_above_leave_out_what_hangs_higher():
+    r = Room.from_boxes([((0.2, 0.8), (-0.4, 0.4), (0.0, 0.28)), ((-0.8, -0.4), (0.5, 0.9), (1.2, 1.6))], bounds=((-1, -1, 0), (1, 1, 2)))
+    top, origin, cell = r.heights()
+    at = lambda u, v: top[int((u - origin[0]) / cell), int((v - origin[1]) / cell)]                  # noqa: E731
+    assert at(0.5, 0.0) == pytest.approx(0.28, abs=0.021) and at(-0.6, 0.7) == 0.0 and at(-0.5, 0.0) == 0.0

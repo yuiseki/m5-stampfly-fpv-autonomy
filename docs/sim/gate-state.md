@@ -130,7 +130,7 @@ Results are in the [flight log](flight-log.md).
 
 ## Laps through one gate
 
-Through the gate, round its side back to the front, and through again (`configs/setups/loop_one_gate.yaml`). **On the real vehicle it has worked once in ten flights, the landing after it not ([flight log](flight-log.md#2026-12-28-three-laps-through-one-gate)). All numbers here are from the simulator.**
+Through the gate, round its side back to the front, and through again (`configs/setups/loop_one_gate.yaml`). **On the real vehicle it has worked once in eleven flights, the landing after it not ([flight log](flight-log.md#2026-12-28-three-laps-through-one-gate)). All numbers here are from the simulator.**
 
 - **Left and right.** The policy is trained to go round the left side. `--mirror` flies the same policy mirrored, round the right side.
 - **Which way to turn about.** Behind the gate the policy turns to see it again. Ours had learned to turn away from the side it goes round, because that takes less turning. In our room that is towards a wall 25 cm away. `reward.wrong_turn` makes looking to that side cost something. Policies trained with it have not been flown yet.

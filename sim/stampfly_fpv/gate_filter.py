@@ -64,6 +64,8 @@ REFUSED = 5                   # after so many images of which it could use next 
 AGAIN, AGAIN_N, AGAIN_SHARE, SHARE = 0.4, 3, 0.6, 0.35      # after this long [s] without a corner believe only an image of which so many, and this share, fit
 EDGE_ON = 0.22                # and none at all while the gate is seen this much from the side (distance to its plane over distance beside it):
                              # three corners "found" there after 3 s without any put the vehicle 0.8 m wrong
+JUMP = 0.25                  # [m] more than this from one picture to the next, with the gate in view: that picture is wrong
+K_RANGE = (0.75, 1.3)        # the flow's scale: a sensor that reads a third wrong is no sensor, and 1.7 was what one bad pass left behind
 MARGIN = 40.0                # [px] a corner expected farther than this outside the 640x480 picture is not looked for
 BLIND, DRIFT = 0.6, 0.15     # after so many seconds without a corner the position is worse by this much [m/sqrt(s)]: 0.7 m in the 8.4 s
                              # of a real flight that turned right round with the gate out of sight (2026-12-27 18:52)
@@ -78,8 +80,11 @@ TOP_UNDER, TOP_RANGE = 0.14, 0.15   # [m] over the stand's top: what lies below 
                              # range no longer than from the gate's middle to the top plus this
 TOP_LATE = 0.06              # [m] behind the top's front edge the range first says so (cone, tilt, one telemetry row)
 TOP_END = 0.02               # [m] and behind its back edge it stops saying so
+SURE = 0.06                  # [m] within this of the filter's place everything is of one height: it is on it
+TOP_END_SD = 0.10            # [m] ... how well its end tells it
 TOP_SD, TOP_DOUBT = 0.04, 0.30      # [m] how well that tells the place, and how wrong the filter may be there, whatever it thinks
-TOP_AFTER, TOP_LONGEST = 0.30, 1.2  # [s] over it and this long after, the vehicle's own velocity is not believed: it read 1.3 m/s at 0.6 m/s
+TOP_BELIEVE = 0.15           # [m/s] ... unless it is this near to what its tilt says: in a turn there the tilt alone was 0.2 m wrong in 0.5 s
+TOP_AFTER, TOP_LONGEST = 0.30, 1.2  # [s] over it and this long after, the vehicle's own velocity is not believed (its tilt is): it read 1.3 m/s at 0.6 m/s
                              # over the gate's lower bar 12 cm below, and too little over what the stand stands on. At most so long in all
 STRAY = 0.065                # [m] a range up to this, in flight, is no range
 FLAT_MORE = 0.10             # [m] farther in front of the gate than what the stand stands on, the floor is the floor it started from
@@ -118,6 +123,13 @@ class GateFilter:
         self.steady_climb = bool((cfg.get("estimator") or {}).get("steady_climb", False))
         self.same = SAME_STEADY if self.steady_climb else SAME
         self.edges = (t["front"], t["back"], t["side"]) if self.stand is not None and "shape" in t and self.steady_climb else None
+        # course.floor_boxes: what else lies on the floor, and where: [from, to (behind the gate's plane), from, to (to its right), height] each.
+        # Over a treadmill's end the range is 0.2 m short; taken for the floor's, the vehicle was 0.2 m too low as the filter thought,
+        # and was sent up into the gate's upper bar (the firmware in the simulator, 2026-12-28)
+        self.boxes = [tuple(float(x) for x in b) for b in cc.get("floor_boxes") or ()]
+        if not self.boxes and t.get("stands_on") and self.stand is not None:      # only its height is told: as far as the stand reaches
+            self.boxes = [(-self.stand[0], self.stand[1], -self.stand[2], self.stand[2], float(t["stands_on"]))]
+        self.bar = (cc["gate_depth"] / 2, cc["gate_inner"] / 2 + cc["gate_border"], self.hgate - cc["gate_inner"] / 2)      # the gate's lower one
         # in front of this the floor is flat and the one it started from: there the range is the height (stands_on_front: how far what the
         # stand stands on reaches in front of the gate)
         self.flat_from = None if self.stand is None else -(float(t.get("stands_on_front", self.stand[0])) + FLAT_MORE)
@@ -126,6 +138,21 @@ class GateFilter:
                                          # keep the position, but hold it for so uncertain that the next images decide
         self.use_velocity = True         # False while the vehicle does not estimate it (in the hand, on the floor)
         self.reset()
+
+    def top_at(self, u, v):
+        """[m] of what the filter knows to lie at (u, v): the highest of the stand's top, the gate's lower bar and the boxes there."""
+        top = max((h for u0, u1, v0, v1, h in self.boxes if u0 < u < u1 and v0 < v < v1), default=0.0)
+        if self.stand is not None:
+            on = np.hypot(u, v) < self.edges[0] if self.edges else self.over_stand(u, -0.12, v)
+            top = max(top, self.top_height if on else 0.0, self.bar[2] if abs(u) < self.bar[0] and abs(v) < self.bar[1] else 0.0)
+        return top
+
+    def known_at(self, u, v, more=0.12):
+        """The heights of what may be under a vehicle that the filter has at (u, v), give or take `more` m. Empty: nothing but the
+        floor, anywhere near."""
+        ring = [(0.0, 0.0)] + [(f * more * np.cos(a), f * more * np.sin(a)) for f in (0.5, 1.0) for a in np.arange(8) * np.pi / 4]
+        out = tuple(dict.fromkeys(self.top_at(u + a, v + b) for a, b in ring))
+        return () if out == (0.0,) else out
 
     def over_stand(self, u, more=0.0, v=0.0):
         """Is the vehicle, u [m] behind the gate's plane and v to its right, over the gate's stand (or within `more`)?"""
@@ -140,10 +167,11 @@ class GateFilter:
         self.floor = 0.0             # [m] height of what is under the vehicle above the floor it started from
         self.edge_t = -np.inf        # when the stand's front edge last told the position
         self.flat = None             # (when, height, climbed) last over the flat floor in front: there the range is the height
+        self.jumps = 0               # pictures in a row that would move it by a stride
         self.armed = True            # for the next pass: once in front of the stand, until its front edge has been seen
-        self.top = dict(since=None, last=None, first=None, misses=0)      # over the stand's top by the range
+        self.top = dict(since=None, last=None, first=None, misses=0, ahead=0.0)      # over the stand's top by the range
         self.events = deque(maxlen=50)   # ("on" | "off", when, by how much [m] the stand's top moved the position)
-        self.hold = None             # (from, to, velocity): the vehicle's own velocity is not believed, it flies on as it did
+        self.hold = None             # (from, to): the vehicle's own velocity is not believed; its tilt says how it flies on
         self.sharp, self.mounts = 0, []      # pictures with seven corners or more, and the mounting angles then
         self.locked = False          # the mounting angles
         self.stepped = -np.inf       # when the floor last changed its height
@@ -191,8 +219,9 @@ class GateFilter:
                     # vehicle, too low by that much as it thought, climbed to 1.1 m behind the gate
                     was = self.ranges[-1][2] if own is None else own
                     self.floor = max(was - down, 0.0)
-                    if self.x is not None and self.over_stand(self.x[PU], 0.15, self.x[PV]):       # known heights here
-                        self.floor = min((*self.known, self.floor), key=lambda f: abs(f - self.floor) + KNOWN * (f not in self.known))
+                    here = () if self.x is None else self.known_at(self.x[PU], self.x[PV], 0.15)      # known heights here
+                    if here:
+                        self.floor = min((*here, self.floor), key=lambda f: abs(f - self.floor) + KNOWN * (f not in here))
                     before = []
                 if before and abs(down - before[0][1] - (self.climbed - before[0][3])) > STEP and self.x is not None:
                     self.stepped, trust_h = t, False
@@ -227,34 +256,45 @@ class GateFilter:
         if s.p[0] < -front - 0.35:
             self.armed = True                                                # in front of it (again)
         top = self.top
-        # its height: as last measured over the flat floor in front, if that is not long ago, and what it has climbed since
+        # its height: as last measured over the flat floor in front, if that is not long ago. Not with what the vehicle says it has climbed
+        # since: 0.2 m/s wrong before the gate, that made the stool too low to be one (the firmware in the simulator)
         high = self.hgate - s.p[2]
         if self.flat is not None and t - self.flat[0] < 3.0:
-            high = self.flat[1] + float(np.clip(self.climbed - self.flat[2], -0.15, 0.15))
+            high = self.flat[1]
         over = down is not None and down < self.hgate - self.top_height + TOP_RANGE and high - down > self.top_height - TOP_UNDER
         if top["since"] is None:
-            coming = self.armed and -front - 0.45 < s.p[0] < back + 0.20 and abs(s.p[1]) < side + 0.14 and s.v[0] > 0.15
+            # (far behind by the filter's reckoning too: it is only armed in front, and then most wrong where it matters most)
+            coming = self.armed and -front - 0.45 < s.p[0] < back + 0.75 and abs(s.p[1]) < side + 0.14 and s.v[0] > 0.15
             if not (over and coming):
                 top["first"] = None
                 return
             if top["first"] is None:                                         # one such range can be anything
                 top["first"] = t
                 return
-            top.update(since=top["first"], last=t, first=None, misses=0)
+            top.update(since=top["first"], last=t, first=None, misses=0, ahead=self._looks_ahead(t, down))
             self.armed, self.edge_t = False, now
-            v = np.array(s.v[:2], float)
-            self.hold = (top["since"], top["since"] + TOP_LONGEST, v)
-            self._put(now, -(front - TOP_LATE) * self._chord(s.p[1], side) + s.v[0] * (now - top["since"]) - s.p[0], "on")
+            self.hold = (top["since"], top["since"] + TOP_LONGEST)
+            # (Putting back the speed it had 0.15 s before the top was seen, since its own velocity reads high coming onto it: no
+            # better, 44 of 60 against 43, and the turn's depth spread more.)
+            self._put(now, -(front - TOP_LATE) * self._chord(s.p[1], side) - top["ahead"] + s.v[0] * (now - top["since"]) - s.p[0], "on")
             return
         if over:
-            top.update(last=t, misses=0)
+            top.update(last=t, misses=0, ahead=self._looks_ahead(t, down))
         else:
             top["misses"] += 1
         if top["misses"] >= 2 or t - top["since"] > TOP_LONGEST - TOP_AFTER:
             if t - top["since"] <= TOP_LONGEST - TOP_AFTER and top["last"] - top["since"] >= 0.08:
-                self._put(now, (back + TOP_END) * self._chord(s.p[1], side) + s.v[0] * (now - top["last"]) - s.p[0], "off")
-            self.hold = (self.hold[0], min(self.hold[1], t + TOP_AFTER), self.hold[2])
+                self._put(now, (back + TOP_END) * self._chord(s.p[1], side) - top["ahead"] + s.v[0] * (now - top["last"]) - s.p[0], "off")
+            self.hold = (self.hold[0], min(self.hold[1], t + TOP_AFTER))
             top.update(since=None, last=None, first=None, misses=0)
+
+    def _looks_ahead(self, t, down):
+        """[m] towards the gate's far side of the vehicle the range sensor looks at the stand's top, `down` m below: tilted, it does not look
+        straight down. Banking into the half circle it saw the stool's far edge 0.1 m before it was there, and the filter was that much
+        ahead all the way round (the firmware in the simulator)."""
+        _, att, *_ = self._at(t)
+        R = body_rot(att[0], att[1], att[2] + self.x[PSI])
+        return float(down * R[0, 2] / max(R[2, 2], 0.5))
 
     @staticmethod
     def _chord(v, side):
@@ -265,8 +305,10 @@ class GateFilter:
         self.events.append((what, now, float(r)))
         H = np.zeros(N)
         H[PU], H[VU] = 1.0, max(now - self.t, 0.0)
-        self.C[PU, PU] += TOP_DOUBT ** 2
-        self.x, self.C = self._scalar(self.x, self.C, H, r, TOP_SD)
+        if what == "on":
+            self.C[PU, PU] += TOP_DOUBT ** 2
+        # where the top ends is told by ranges that fail, a little sooner or later: it says less, and only to a filter that is unsure
+        self.x, self.C = self._scalar(self.x, self.C, H, r, TOP_SD if what == "on" else TOP_END_SD)
 
     def order(self, t, roll, pitch, yaw_rate):
         """What the vehicle was told at t: attitude [rad] and yaw rate [rad/s]."""
@@ -348,16 +390,16 @@ class GateFilter:
             F[VU, PSI], F[VV, PSI] = -a[1] * dt, a[0] * dt
             tm = t0 + (i + 0.5) * dt
             held = self.hold is not None and self.hold[0] <= tm <= self.hold[1]
-            if held:                                                 # over the stand: on as it flew, whatever its velocity says
-                x[3:5] = self.hold[2]
-            x[:3] += x[3:6] * dt
-            x[3:5] += 0.0 if held else a * dt
+            x[:3] += x[3:6] * dt                                     # held (over the stand): by its tilt alone, whatever its velocity says
+            x[3:5] += a * dt
             q = np.zeros(N)
             q[VU] = q[VV] = 0.6 ** 2 * dt
             q[VW] = 1.0 ** 2 * dt
             if t0 + i * dt > self.last_fix + BLIND:              # the errors of the optical flow do not average out
                 q[PU] = q[PV] = DRIFT ** 2 * dt
-            q[PSI], q[MP], q[MR], q[K] = 0.004 ** 2 * dt, 0.002 ** 2 * dt, 0.002 ** 2 * dt, 0.05 ** 2 * dt
+            # the flow's scale is the vehicle's and its floor's: with 0.05 a second it wandered from 0.8 to 1.2 within one real flight, and
+            # the velocity with it (0.3 m/s slow at the gate on the firmware in the simulator)
+            q[PSI], q[MP], q[MR], q[K] = 0.004 ** 2 * dt, 0.002 ** 2 * dt, 0.002 ** 2 * dt, 0.01 ** 2 * dt
             if self.locked:
                 q[MP] = q[MR] = 0.0
             keep = np.exp(-dt / FLOW_TAU)
@@ -373,22 +415,29 @@ class GateFilter:
                 H[1, [VU, VV, PSI, K]] = -x[K] * s, x[K] * c, -x[K] * vt[0], vt[1]
                 H[0, BX] = H[1, BY] = 1.0
                 H[2, PW], H[3, VW] = -1.0, 1.0
-                near = self.over_stand(x[PU], v=x[PV])
+                here = self.known_at(x[PU], x[PV])
+                near = bool(here)
                 if near and down_range is not None:
                     own = self.hgate - x[PW]
                     # floor: what it found on the way, as it was then, is none of these (a treadmill's motor hood, 15 cm higher than its belt)
-                    h = min((down_range + f for f in (*self.known, floor)), key=lambda z: abs(z - own))
-                    trust_h = trust_h and abs(h - own) < self.same                # trust_h: not on the edge itself
+                    h = min((down_range + f for f in (*here, floor)), key=lambda z: abs(z - own))
+                    one = self.known_at(x[PU], x[PV], SURE)
+                    box = len(one) == 1 and any(one[0] == q[4] for q in self.boxes) and np.hypot(x[PU], x[PV]) > 0.45   # not the stand's
+                    if box and down_range > STRAY and abs(down_range + one[0] - own) < 2 * self.same:
+                        h = down_range + one[0]                                   # well on one thing: no choice to get wrong
+                    else:
+                        trust_h = trust_h and abs(h - own) < self.same            # trust_h: not on the edge itself
                 r = np.r_[vel[:2] - x[K] * vt - x[[BX, BY]], h - (self.hgate - x[PW]), vel[2] - x[VW]]
                 # rows come at 50 Hz and their errors last longer than one row, hence the wide noise
                 for j, sd in enumerate((0.15, 0.15, 0.08, 0.2)):
-                    if j < 2 and held:
+                    if j < 2 and held and abs(r[j]) > TOP_BELIEVE:           # over the stand: only if it fits how the tilt says it flies
                         continue
                     if j != 2 and not self.use_velocity or near and (j == 3 and not self.steady_climb or j == 2 and down_range is None):
                         continue
                     if j == 2 and not trust_h or j == 3 and not trust_climb:
                         continue
                     x, C = self._scalar(x, C, H[j], r[j], sd)
+                x[K] = np.clip(x[K], *K_RANGE)
         return x, C
 
     def _scalar(self, x, C, h, r, sd):
@@ -434,6 +483,15 @@ class GateFilter:
             H, res = J[ok].reshape(-1, N), r[ok].reshape(-1)
             Kg = np.linalg.solve(H @ self.C @ H.T + np.eye(len(res)) * px ** 2, H @ self.C).T
             x = self.x + Kg @ res
+        # one picture does not move a filter that has just been seeing the gate by a stride: two corners of one did, by a metre, in the
+        # last half metre before the gate (flight 9 of 2026-12-28, replayed)
+        # ... unless the next ones say the same: then it was the filter that was wrong
+        steady = t - self.last_fix < AGAIN and t > self.found_again + NEW_TIME          # not just found again: then the first may be the wrong one
+        self.jumps = self.jumps + 1 if steady and np.hypot(*(x - self.x)[:2]) > JUMP else 0
+        if 0 < self.jumps < 3:
+            return
+        self.jumps = 0
+        x[K] = np.clip(x[K], *K_RANGE)
         L = np.eye(N) - Kg @ H
         self.x, self.C = x, L @ self.C @ L.T + px ** 2 * Kg @ Kg.T
         self.used, self.last_fix = int(ok.sum()), t

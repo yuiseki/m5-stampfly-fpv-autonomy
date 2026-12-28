@@ -9,7 +9,7 @@ Every flight of a learned policy on the real vehicle, with the failures and what
 | 2026-12-08 to 25 | Student policy, straight from images to sticks | 6 flights, 0 passes |
 | 2026-12-26 | Position from the gate's corners | 3 of 7 passed |
 | 2026-12-27 | The same, computed on a Raspberry Pi 5 alone | 8 of 10 passed. The last two without touching the gate and without a sudden climb |
-| 2026-12-28 | Three laps through one gate | 10 flights. The tenth passed the gate three times in 15.6 s, then failed to land |
+| 2026-12-28 | Three laps through one gate | 11 flights. The tenth passed the gate three times in 15.6 s, then failed to land. The eleventh hit the gate after two passes |
 
 The program or its settings changed between flights, so none of these numbers is a success rate.
 
@@ -147,7 +147,7 @@ Some more flights landed before going to the gate because of the battery or the 
 
 ## 2026-12-28: three laps through one gate
 
-The gate stood on a treadmill, 25 cm from a wall on the left. Ten flights for laps. The last one flew through the gate three times.
+The gate stood on a treadmill, 25 cm from a wall on the left. Eleven flights for laps. The tenth flew through the gate three times.
 
 ### Flight 1
 
@@ -243,3 +243,13 @@ Through the gate three times, 15.6 s from the policy's start to the third pass, 
 - Why it rose: below it were the treadmill's end and a chair, and the range sensor gave nothing or 5 cm most of the time. Before that it had read 0.9 to 1.1 m while the vehicle's own height said 0.65 m. The vehicle held a height it was no longer at.
 - Fixes: after the last pass it flies home, half a circle and back to the front, and lands on the floor where it took off, without a hover. And it lands at once when it does not know its height: no believable range for 0.8 s, or a range 0.3 m longer than its own height, for no floor lies lower than the one it started from. Replayed, this would have landed the vehicle 1.7 s before it reached the ceiling. It does not act anywhere in flight 9.
 - The simulated flights had ended with the third pass, so they could not show it. Now the way home is part of them.
+
+### Flight 11
+
+Through the gate twice, then into the gate on the way out of the second pass. The way home and the landing were not reached.
+
+- Why: the filter knows where the vehicle is along its way by the stool the gate stands on, which the range sensor sees from above. It took the treadmill's motor hood, 0.4 m before the stool, for the stool, put the vehicle 0.4 m farther on than it was, and began the half circle in front of the gate.
+- Why it took the hood for the stool: it judged "this range is to the stool's top" by the vehicle's own height, and that was 0.3 m wrong. On the way back the vehicle had flown over the slope of a quilt, and its height hold follows a floor that rises slowly.
+- Fixes: the stool's top is now known by the range itself, against the range last measured over the flat floor in front, once per pass and only where the filter expects the stool. All 15 real passes of the day are found at the right time and nothing else is (a test replays the recordings). Over the stool the vehicle's own velocity is not believed.
+- The camera pointed 20° down in this flight, 8° in flights 9 and 10: probably bent when the vehicle hit the ceiling. The mounting angles are estimated in flight, so this alone did not cause the failure.
+- This fix went out without the full test run. Seven tests were failing when the vehicle took off.

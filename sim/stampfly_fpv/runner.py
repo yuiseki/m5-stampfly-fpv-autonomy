@@ -161,7 +161,8 @@ class GatePhase:
 
     def __init__(self, pilot, tracker, hover_thr, duration, half, hand_over=0.3, clearance=0.05, max_blind=1.2, send=True, max_blind_pass=2.0,
                  laps=1, max_blind_loop=5.0, no_brake=0.35, no_brake_below=1.1, back_lift=0.0,
-                 lane=(-0.35, 0.30), edge_until=None):
+                 lane=(-0.35, 0.30), edge_until=None, fastest=None):
+        self.fastest = fastest                # [m/s] towards the gate, or None: as fast as the policy likes
         # with a stand whose edge the range sensor sees: not through before that edge, or before the estimate is `edge_until` [m] behind the
         # gate. 0.27 m ahead of itself it took itself for through 0.2 m in front of the gate, and turned into the post
         self.edge_until = edge_until
@@ -240,6 +241,11 @@ class GatePhase:
         if there and in_time and sticks[2] > 0.0 and s.v[0] < self.no_brake_below:
             sticks[2] = 0.0                      # no nose up in the opening: it stopped 18 cm behind the gate and drifted back
             self.pilot.act_hist[0][2] = 0.0      # what was sent, not what the policy asked for
+        if self.fastest is not None and s.v[0] > self.fastest and -1.0 < s.p[0] < 0.3:
+            # no faster through the gate than the half circle behind it can take: at 1.26 m/s it went 0.7 m deep, into a chair
+            sticks[2] = max(sticks[2], float(np.clip(3.0 * (s.v[0] - self.fastest), 0.0, 0.6)))
+            if hasattr(self.pilot, "act_hist"):
+                self.pilot.act_hist[0][2] = sticks[2]
         if self.lane is not None and self.lane[0] < s.p[0] < self.lane[1] and s.v[0] > 0 and off < 0.35:
             sticks[1] = lane_roll(s.p[1], s.v[1])
             if hasattr(self.pilot, "act_hist"):
@@ -305,14 +311,18 @@ class BackPhase:
 
     SEEN = 0.3                    # [s] corners used no longer ago than this: the position is a measured one
     IN = 0.6                      # [m/s] at most, onto the gate's axis: with 1 m/s it went 14 cm past it, to where the curtain hangs
+    ASIDE = 0.15                  # [m] it comes to rest this far to the side it came from: 0.28 m from what hangs on the other
+    ACROSS = (6.0, 4.0)           # [1/s2], [1/s] back to the line beside the gate, and against moving across it
     LATE = 0.08                   # [s] it does not begin a pass while the telemetry comes later than this
     BLIND = 0.35                  # [m] farther to the front than `front` at most, looking for the gate
 
     def __init__(self, pilot, tracker, side=1, behind=0.50, beside=0.90, front=1.05, speed=0.8, timeout=14.0, height_gains=(5.0, 0.5), glance=0.7):
         self.pilot, self.tracker, self.speed, self.timeout, self.height_gains, self.glance = pilot, tracker, speed, timeout, height_gains, glance
-        self.way = [np.array(p) for p in ((behind, 0.0), (behind, side * beside), (-front, side * beside), (-front, 0.0))]
+        # the last one a little to the side it came from: it swings past by 0.1 to 0.15 m, and on the other side a curtain hangs 0.2 m away
+        self.way = [np.array(p) for p in ((behind, 0.0), (behind, side * beside), (-front, side * beside), (-front, side * self.ASIDE))]
         self.send, self.t0, self.n0, self.sure, self.at = True, None, tracker.n, None, 0
         self.trim = 0.0               # [rad/s]
+        self.push = np.zeros(2)       # [m/s2] what it takes to stay in place
 
     @property
     def n_frames(self):
@@ -336,7 +346,8 @@ class BackPhase:
         if (a == 0 and p[0] > self.way[0][0] - 0.12 or a == 1 and abs(p[1]) > abs(self.way[1][1]) - 0.15
                 or a == 2 and seen and p[0] < self.way[2][0] + 0.25):
             self.at = a = a + 1
-        ready = a == 3 and gate_ready(s, 0.0) and abs(p[1]) < 0.15 and p[0] < -0.7 and np.hypot(*v) < 0.35 and abs(s.yaw) < 0.2
+        # on the axis to 0.10 m and slow: from 0.15 m beside it and 0.35 m/s the third pass in a row touched a post
+        ready = a == 3 and gate_ready(s, 0.0) and abs(p[1] - self.way[3][1]) < 0.08 and p[0] < -0.7 and np.hypot(*v) < 0.25 and abs(s.yaw) < 0.2
         # and at the gate's height: from 0.2 m below it the upper corners are out of the picture, and what is left decides little
         ready = ready and getattr(telem, "late", 0.0) < self.LATE and abs(s.p[2]) < 0.10
         self.sure = (now if self.sure is None else self.sure) if ready else None
@@ -344,8 +355,20 @@ class BackPhase:
             return "end", "in front again", info
         to = self.way[a] - (np.array([self.BLIND, 0.0]) if a == 2 and not seen else 0.0)
         want = 1.8 * (to - p)
-        want *= min(1.0, (min(self.speed, self.IN) if a == 3 else self.speed) / max(np.hypot(*want), 1e-6))
-        acc = 4.0 * (want - v)
+        want *= min(1.0, self.speed / max(np.hypot(*want), 1e-6))
+        if a == 3:
+            # onto the axis no faster than it can stop from, 0.25 s late: coming in at 0.7 m/s it swung 0.18 m past, where a curtain hangs.
+            # (The last 0.4 m as a damped spring instead: 8 of 60 into the curtain, the firmware in the simulator.)
+            far = float(np.hypot(*(to - p)))
+            want = (to - p) / max(far, 1e-6) * min(self.IN, np.sqrt(2 * 0.6 * max(far - 0.25 * float(np.hypot(*v)), 0.0)))
+        if a == 3 and np.hypot(*(to - p)) < 0.3:                 # a vehicle that hangs to one side (its balance, a draught) gets there too
+            self.push = np.clip(self.push + 0.02 * 1.5 * (to - p), -1.0, 1.0)
+        # (Leaning against whatever the velocity does not do that it was told to, an integral of it: 1 of 60 came home; it swings.)
+        acc = 4.0 * (want - v) + self.push
+        if a == 2:
+            # beside the gate it keeps to its line, not to a point a metre away: between the gate's post and a bed there is 0.3 m to
+            # either side, and aiming at the far end let it wander by 0.16 m (sd, the firmware in the simulator)
+            acc[1] = self.ACROSS[0] * (self.way[2][1] - p[1]) - self.ACROSS[1] * v[1]
         fwd, right = np.cos(s.yaw) * acc[0] + np.sin(s.yaw) * acc[1], -np.sin(s.yaw) * acc[0] + np.cos(s.yaw) * acc[1]
         tilt = [float(np.clip(np.arctan2(x, 9.81), -0.30, 0.30) / np.radians(30.0)) for x in (right, -fwd)]
         glance = -self.glance * np.sign(self.way[1][1])
@@ -354,20 +377,28 @@ class BackPhase:
         if a == 3 and abs(off) < 0.4:                            # what its yaw loop leaves standing, or it never gets straight
             self.trim = float(np.clip(self.trim + 0.02 * 2.0 * off, -0.5, 0.5))
         turn = float(np.clip(2.5 * off + self.trim, -1.5, 1.5)) / 5.0
-        return "sticks", (height_stick(s.p[2], s.v[2], *self.height_gains), *tilt, turn), info
+        return "sticks", (climb(s, self.tracker, self.height_gains), *tilt, turn), info
 
 
 class TurnPhase:
     """Half a circle behind the gate, without stopping: out of the opening it goes round to `side` and comes back beside the gate, 2 `radius` from
     its middle. Stopping there and moving aside needs the position to 0.2 m, between the post and what stands behind the gate, and the
-    filter was 0.3 m off (flight 8 of 2026-12-28). The circle is the target, not a place: the bank for the speed it has is fed forward, the
-    velocity is corrected, and the position only a little. The nose keeps looking ahead with `glance` [rad] towards the gate's side.
+    filter was 0.3 m off (flight 8 of 2026-12-28).
+
+    It steers by its velocity: it is pushed across the way it flies, v^2 / radius, and along it only to get down to `speed`; and by the
+    circle that begins where it is, a little, since its velocity reads 20 % low in a turn and the circle came out that much wider. The
+    first version aimed at a direction that turned by the clock. The vehicle follows its orders 0.1 to 0.15 s late, so it was behind that
+    direction all the way round and was pushed after it: on the real firmware in the simulator it went into the half circle at 0.9 m/s and
+    came out at 1.6, twice as wide, as the three real flights with it had come out over the bed. `lead` [s]: the push is aimed where
+    the velocity will point when the vehicle obeys (there: 0.20 to 0.28 s were good, 0.12 too little, 0.36 cut the corner into the post).
     The same protocol as GatePhase; "end" with "half way round" once it flies back."""
 
-    def __init__(self, pilot, tracker, side=1, radius=0.35, speed=0.8, timeout=4.0, height_gains=(5.0, 0.5), glance=0.7, kv=4.0, max_tilt=0.42):
+    def __init__(self, pilot, tracker, side=1, radius=0.35, speed=0.8, timeout=4.0, height_gains=(5.0, 0.5), glance=0.7, kv=4.0, max_tilt=0.42,
+                 lead=0.25, kp=8.0, kd=4.0, on=0.05):
         self.pilot, self.tracker, self.side, self.radius, self.speed, self.timeout = pilot, tracker, side, radius, speed, timeout
-        self.height_gains, self.glance, self.kv, self.max_tilt = height_gains, glance, kv, max_tilt
-        self.send, self.t0, self.n0, self.turned, self.off = True, None, tracker.n, 0.0, np.zeros(2)
+        self.height_gains, self.glance, self.kv, self.max_tilt, self.lead = height_gains, glance, kv, max_tilt, lead
+        self.send, self.t0, self.n0, self.turned, self.way, self.centre, self.kp, self.kd = True, None, tracker.n, 0.0, None, None, kp, kd
+        self.rate, self.on = 0.0, on
 
     @property
     def n_frames(self):
@@ -383,27 +414,76 @@ class TurnPhase:
         if telem.stick_inhibit:
             return "end", "guidance ended by the vehicle (height or speed limit)", info
         v = np.asarray(s.v[:2], float)
+        fast = float(np.hypot(*v))
+        way = float(np.arctan2(v[1], v[0])) if fast > 0.25 else 0.0 if self.way is None else self.way
         if self.t0 is None:
             self.t0 = self.last = now
+            self.way = way
+            # the circle begins `on` m farther on: straight out of the gate first, clear of the post it turns round
+            self.centre = (np.asarray(s.p[:2], float) + self.on * np.array([np.cos(way), np.sin(way)])
+                           + self.side * self.radius * np.array([-np.sin(way), np.cos(way)]))
         dt, self.last = min(now - self.last, 0.1), now
-        if self.turned >= np.pi or now - self.t0 >= self.timeout:
-            return "end", "half way round" if self.turned >= np.pi else "still turning", info
-        fast = float(np.clip(np.hypot(*v), 0.4, 1.3))
-        self.turned += dt * fast / self.radius
-        along = np.array([np.cos(self.turned), self.side * np.sin(self.turned)])
-        inwards = np.array([-np.sin(self.turned), self.side * np.cos(self.turned)])
-        # the speed goes to `speed` on the way; the bank is for the one it has, so the circle stays the same
-        want = along * (fast + np.clip(self.speed - fast, -0.25, 0.25))
-        self.off += dt * (along * fast - v)                                          # behind the circle by so much, by its own velocity
-        acc = inwards * fast ** 2 / self.radius + self.kv * (want - v) + np.clip(1.5 * self.off, -0.5, 0.5)
+        by = self.side * float(np.arctan2(np.sin(way - self.way), np.cos(way - self.way)))
+        self.turned += by                                                            # what it has really turned
+        self.rate += min(1.0, dt / 0.1) * (by / max(dt, 1e-3) - self.rate)            # [rad/s], and how fast it is turning
+        self.way = way
+        if self.turned >= np.pi - 0.2 or now - self.t0 >= self.timeout:
+            return "end", "half way round" if self.turned >= np.pi - 0.2 else "still turning", info
+        fast = float(np.clip(fast, 0.4, 1.5))
+        # where it will be heading when this order works. By the turning it has got into: at the beginning it is not turning yet, and a
+        # push aimed ahead braked it and slid it sideways into the post (the firmware in the simulator)
+        ahead = way + self.side * float(np.clip(self.lead * self.rate, 0.0, 0.9))
+        along = np.array([np.cos(ahead), np.sin(ahead)])
+        across = self.side * np.array([-along[1], along[0]])
+        out = np.asarray(s.p[:2], float) - self.centre                               # from the circle's middle
+        far = float(np.hypot(*out))
+        push = fast ** 2 / self.radius + self.kp * (far - self.radius) + self.kd * float(out @ v) / max(far, 1e-3)
+        acc = across * max(push, 0.0) + along * self.kv * min(self.speed - fast, 0.0)      # slower if need be, never faster: it gets deeper
         fwd, right = np.cos(s.yaw) * acc[0] + np.sin(s.yaw) * acc[1], -np.sin(s.yaw) * acc[0] + np.cos(s.yaw) * acc[1]
-        size = np.hypot(fwd, right)
-        most = 9.81 * np.tan(self.max_tilt)
+        size, most = np.hypot(fwd, right), 9.81 * np.tan(self.max_tilt)
         fwd, right = (fwd, right) if size <= most else (fwd * most / size, right * most / size)
         tilt = [float(np.arctan2(x, 9.81) / np.radians(30.0)) for x in (right, -fwd)]
         look = -self.glance * self.side * min(self.turned / 1.5, 1.0)
         turn = float(np.clip(2.5 * np.arctan2(np.sin(look - s.yaw), np.cos(look - s.yaw)), -1.5, 1.5)) / 5.0
-        return "sticks", (height_stick(s.p[2], s.v[2], *self.height_gains), *tilt, turn), info
+        return "sticks", (climb(s, self.tracker, self.height_gains), *tilt, turn), info
+
+
+class DescendPhase:
+    """Down to just above the floor, in place: the last thing after the laps. The vehicle's own landing holds no place. It keeps level and
+    sinks, and with a tilt of a degree it does not know of it lands most of a metre from where it began to (the firmware in the simulator,
+    2026-12-28: on a treadmill, a bed, in a curtain). So the ground holds it over `home` (u, v) down to `low` m by the range sensor, and
+    only the rest is the vehicle's. The same protocol as GatePhase; "end" with "down at home"."""
+
+    def __init__(self, pilot, tracker, home, rate=0.35, low=0.18, timeout=6.0, push=(0.0, 0.0)):
+        self.pilot, self.tracker, self.home, self.rate, self.low, self.timeout = pilot, tracker, np.asarray(home, float), rate, low, timeout
+        self.push = np.asarray(push, float)                      # [m/s2] what it took to stay in place before
+        self.send, self.t0, self.n0, self.there = True, None, tracker.n, 0
+
+    @property
+    def n_frames(self):
+        return self.tracker.n - self.n0
+
+    def step(self, now, telem):
+        s = self.tracker.state(now)
+        self.t0 = now if self.t0 is None else self.t0
+        if s is None:
+            return "end", "lost the gate on the way down", {}
+        info = dict(frame_id=self.tracker.n, frame_age=s.age, est=s, used=self.tracker.filter.used)
+        if telem.state_name != "FLYING":
+            return "end", f"left FLYING ({telem.state_name})", info
+        if telem.stick_inhibit:
+            return "end", "guidance ended by the vehicle (height or speed limit)", info
+        self.there = self.there + 1 if 0 < telem.tof_bottom_mm < 1000 * self.low else 0
+        if self.there >= 2 or now - self.t0 >= self.timeout:
+            return "end", "down at home" if self.there >= 2 else "still on the way down", info
+        p, v = np.asarray(s.p[:2], float), np.asarray(s.v[:2], float)
+        want = 1.5 * (self.home - p)
+        want *= min(1.0, 0.4 / max(np.hypot(*want), 1e-6))
+        acc = 4.0 * (want - v) + self.push
+        fwd, right = np.cos(s.yaw) * acc[0] + np.sin(s.yaw) * acc[1], -np.sin(s.yaw) * acc[0] + np.cos(s.yaw) * acc[1]
+        tilt = [float(np.clip(np.arctan2(x, 9.81), -0.2, 0.2) / np.radians(30.0)) for x in (right, -fwd)]
+        turn = float(np.clip(2.5 * -s.yaw, -1.0, 1.0)) / 5.0
+        return "sticks", (0.5 - self.rate, *tilt, turn), info          # the first stick is a climb rate: deploy.climb_rate()
 
 
 class RoundPhase:
@@ -420,7 +500,8 @@ class RoundPhase:
         self.part = self._gate()
 
     def _gate(self):
-        return GatePhase(self.pilot, self.tracker, self.hover, self.pass_time, self.half, self.hand_over, edge_until=0.45 if self.turn else None)
+        return GatePhase(self.pilot, self.tracker, self.hover, self.pass_time, self.half, self.hand_over, edge_until=0.45 if self.turn else None,
+                         fastest=0.9 if self.turn else None)
 
     @property
     def n_frames(self):
@@ -454,8 +535,10 @@ class RoundPhase:
                     return "end", out, info
                 self.part = BackPhase(self.pilot, self.tracker, self.side, **self.back)
                 self.part.at = 2 if self.turn else 0
+            elif isinstance(self.part, DescendPhase) or self.passes >= self.laps and out != "in front again":
+                return "end", f"{self.passes} laps, {out}", info
             elif self.passes >= self.laps:                       # home, to land where it took off: behind the gate it held its place over a chair,
-                return "end", f"{self.passes} laps, {out}", info     # rose by half a metre on false ranges and hit something (2026-12-28 21:50)
+                self.part = DescendPhase(self.pilot, self.tracker, self.part.way[3], push=self.part.push)     # rose by half a metre on false ranges
             elif out == "in front again":
                 self.part = self._gate()
             else:
@@ -526,6 +609,25 @@ class Limits:
             if -telem.pos[2] < self.min_alt + self.near or now - self.since >= self.lasting:
                 return f"too low: tof {1000 * tof:.0f} mm, {-telem.pos[2]:.2f} m by its own estimate"
         return None
+
+
+TOO_HIGH = 0.15           # [m] a range this much longer than the gate's middle is high: it is higher than it should be, wherever it is
+
+
+def climb(state, tracker, gains):
+    """The first stick of guidance: to the gate's height by the filter's, where that can be believed (corners in the last 0.3 s, or over the
+    flat floor in front). Elsewhere it does not climb or sink: behind the gate the range is to a treadmill's end, a chair, a bed, and
+    the filter took them for the floor, 0.2 m too low as it thought, and climbed into the gate's upper bar (the firmware in the simulator)."""
+    f = tracker.filter
+    known = state.age < 0.3 or getattr(f, "_on_flat_floor", lambda: True)()
+    # (Letting it sink there, on the thought that nothing makes a range long: 3 of 60 sat down behind the gate.)
+    if known:
+        return height_stick(state.p[2], state.v[2], *gains)
+    # ... except down when the range itself is longer than the gate is high: no floor lies lower than the one it started from, so it is
+    # at least that high (flight 10 went to the ceiling; 4 of 60 on the firmware in the simulator went too high)
+    tel = getattr(f, "tel", None)
+    down = tel[-1][6] if tel else None
+    return 0.5 if down is None else 0.5 - float(np.clip(1.5 * (down - f.hgate - TOO_HIGH), 0.0, 0.25))
 
 
 def gate_ready(state, half):

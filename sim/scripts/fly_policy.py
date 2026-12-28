@@ -473,8 +473,11 @@ def fly(a, link, pilot, frames, log, interrupts, tracker=None):
             print("hover:", link.hover(), f"(sticks {1e3 * (lag or 0):.0f} ms old at the end; policy phase ended by: {why}; {n} steps, {phase.n_frames} frames)",
                   flush=True)
             reason = f"policy phase ended by: {why}"
-            if why != "ctrl-c" and not tracker:                  # with a gate it lands where it is: nobody needs the hover, and it went wrong in it
-                wait(hold_bad, 3.0, "after")
+            if why != "ctrl-c":
+                # with a gate it lands where it is: nobody needs a hover, and it went up to the ceiling in one. But the vehicle takes
+                # "hold here" 0.1 s after the hover order, and not at all once it lands: landing at once, it flew back to where it had
+                # last held, by its own reckoning a metre off after three laps (the firmware in the simulator, 2026-12-28)
+                wait(hold_bad if not tracker else (lambda t: False), 3.0 if not tracker else 0.3, "after")
     if reason != "emergency":
         interrupts[0] = 0                     # from here one Ctrl-C means EMERGENCY
         print("land:", link.land(), f"({reason})", flush=True)

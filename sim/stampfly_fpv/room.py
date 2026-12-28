@@ -39,6 +39,14 @@ class Room:
             full[tuple(slice(a, b) for a, b in i)] = True
         return cls(full, lo, voxel)
 
+    def heights(self, below=1.05):
+        """What lies on the floor, seen from above: per column the top [m] of the highest full voxel under `below` (what hangs
+        higher is not under a vehicle that flies there). With the grid's origin (u, v) and its cell [m]."""
+        n = int(np.floor((below - self.origin[2]) / self.voxel))
+        col = self.full[:, :, :max(n, 0)]
+        top = np.where(col.any(2), (col.shape[2] - np.argmax(col[:, :, ::-1], 2)) * self.voxel + self.origin[2], 0.0)
+        return top, self.origin[:2].copy(), self.voxel
+
     def save(self, path):
         np.savez_compressed(path, full=self.full, origin=self.origin, voxel=self.voxel)
 
