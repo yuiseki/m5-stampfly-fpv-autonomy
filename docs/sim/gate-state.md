@@ -182,6 +182,37 @@ Room.from_boxes([((0.77, 1.16), (-0.35, 0.20), (0.0, 1.0)),       # a chair with
 
 If you use photos: a gate with the same print on both sides misleads COLMAP. It took the front for the rear and still reported all photos and an error of 0.6 pixels. Check the result against sizes you know.
 
+### Laps on the real firmware in the simulator
+
+The simulator above is a model of our own. After flight 11 we flew the laps on the vehicle's real firmware instead (SILS, [setup](setup.md#sils-the-real-firmware-in-simulation)): `scripts/sils_laps.py` runs the flight tool itself, `fly_policy.fly()`, from the countdown to the landing, with the arguments of a real flight. The room is a grid of heights for the firmware's range and flow sensors, and a flight ends when the vehicle touches something.
+
+```sh
+$LIM .venv/bin/python scripts/sils_laps.py --policy checkpoints/state_guide1/teacher.pkl --corners checkpoints/corners_home3/corners.pkl \
+    --room room.npz --episodes 20 --thrust-eff 0.84 0.92 -- --laps 3 --round right --turn 0.35 0.8 --way 0.35 0.68 1.05 0.8 1.0 --hand-over 0.02
+```
+
+**All numbers in this section are from this simulator, not from flights.** A flight counts when the vehicle passed the gate three times and stood on the floor where it took off.
+
+| Condition, in a model of our room | Three laps and home |
+|---|---|
+| As in the flights of 2026-12-28 | 43 / 60, and 22 / 30 with other random numbers |
+| More sensor noise (`--noise n2`) | 20 / 30 |
+| Put down 0.18 to 0.33 m right of the axis | 20 / 30 |
+| No false ranges behind the stool (`--stray 0`) | 23 / 30 |
+| Camera 15 to 25° down (`--camera-pitch -25 -15`) | 17 / 30 |
+| Telemetry up to 0.15 s late every 6 s (`--late 6 0.15`) | 17 / 30 |
+| Telemetry up to 0.3 s late every 3 s (`--late 3 0.3`) | 10 / 30 |
+
+So about seven flights in ten, one lap in eleven lost, and late telemetry is the weak point. What it found that our own model had not shown:
+
+- The firmware's landing keeps the vehicle level and holds no place: it drifted up to 1 m while it came down. Now the flight tool brings it down to 0.18 m under guidance, at home, and lands from there.
+- The firmware's "hold here" takes effect 0.1 s after the order, and not at all once the landing has begun.
+- The firmware's height hold follows a floor that rises slowly (a quilt, the blurred edge of a box). Behind the gate the flight tool no longer corrects the height, except down when the range itself is longer than the gate is high.
+- The half circle followed its orders late and came out faster and wider. It now aims by the turn rate it measures.
+- From the pass to the next sight of the gate the vehicle flies 2.5 m in 2 s on its velocity alone, and is then 0.11 to 0.13 m off (sd). Between the gate's post and a bed there are 0.3 m to either side. The velocity the vehicle reports is off by 0.1 m/s (rms); the filter adds little to that and cannot take much away.
+
+The failures that are left are of many kinds, a few in a hundred laps each: the post touched from behind or from its outer side, a chair behind the gate, the height lost behind the gate. Tried and taken out again, because they made it worse: a damped spring onto the axis, sinking wherever the height is unknown, an integral against drift (1 of 60 came home), and putting back the speed of before the stool.
+
 ## Measure the balance of your vehicle
 
 ```sh

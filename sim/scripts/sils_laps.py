@@ -272,7 +272,7 @@ def episode(a, cfg, env, draw, reset, find, ep, tool_args):
     s = reset(jax.random.PRNGKey(1000 * a.seed + ep))
     dom, crs = s.domain, s.course
     if a.camera_pitch:
-        dom = dom._replace(cam_pitch=jnp.asarray(np.radians(rng.uniform(*a.camera_pitch)), jnp.float32))
+        dom = dom.replace(cam_pitch=jnp.asarray(np.radians(rng.uniform(*a.camera_pitch)), jnp.float32))
     distance, aside, turned = rng.uniform(*a.start_distance), -rng.uniform(*a.start_aside), np.radians(rng.uniform(-a.start_turned, a.start_turned))
     room = Room.load(a.room) if a.room else None
     with tempfile.TemporaryDirectory() as tmp:
