@@ -29,7 +29,7 @@ from stampfly_fpv import config, course as C, render as Rn, vehicle as V  # noqa
 from stampfly_fpv.deploy import StatePilot  # noqa: E402
 from stampfly_fpv.env import Env  # noqa: E402
 from stampfly_fpv.gate_tracker import IMAGE, GateTracker, corner_finder  # noqa: E402
-from stampfly_fpv.runner import GatePhase, LeavePhase, gate_ready  # noqa: E402
+from stampfly_fpv.runner import GatePhase, LeavePhase, RoundPhase, gate_ready  # noqa: E402
 
 
 class Frames:
@@ -71,6 +71,8 @@ def main():
                     help="[m] between these distances behind the gate (in front: negative) the downward sensor reads RANGE, whatever is below: 0.2 0.45 0.045")
     ap.add_argument("--ahead", type=float, nargs=2, metavar=("DU", "DV"), help="[m] in the last stretch before the gate, without corners, the estimate "
                     "gets this far ahead of the vehicle and to the right of it within 0.5 s (real, 2026-12-28: 0.15 -0.09)")
+    ap.add_argument("--round", action="store_true", help="with --laps: the passes by a policy for one pass, the way back by a formula (RoundPhase)")
+    ap.add_argument("--way", type=float, nargs=4, default=[0.50, 0.75, 1.05, 0.5], metavar=("BEHIND", "BESIDE", "FRONT", "SPEED"), help="[m] [m/s] BackPhase, with --round")
     ap.add_argument("--no-lane", action="store_true", help="leave the roll in the opening to the policy (GatePhase lane=None)")
     ap.add_argument("--steady-height", type=float, metavar="SD", help="[m] the vehicle tells a floor that changes its height from a movement of "
                     "its own (firmware/app/floor_step.hpp), with this error of its height over the new floor. Default: the firmware before")
@@ -205,12 +207,15 @@ def main():
         found = now[0]
         if gate_ready(tr.state(), env.half):
             phase = GatePhase(pilot, tr, float(dom.hover_thr) + a.hover_error, a.duration * a.laps, env.half, a.hand_over, laps=a.laps, back_lift=a.back_lift, no_brake_below=a.no_brake_below, **(dict(no_brake=None) if a.no_brake_ban else {}), **(dict(lane=None) if a.no_lane else {}))
+            if a.round:
+                phase = RoundPhase(pilot, tr, float(dom.hover_thr), 20.0 * a.laps, env.half, a.hand_over, laps=a.laps, side=int(env.loop_side),
+                                   back=dict(zip(("behind", "beside", "front", "speed"), a.way)))
             kicked = not a.kick
             while True:
                 if not kicked and (Rg.T @ (np.asarray(s.body.pos) - gp))[0] > -a.kick[0]:
                     kicked, s = True, s.replace(body=s.body.replace(vel=s.body.vel.at[2].add(a.kick[1])))
                 kind, out, info = phase.step(now[0], m)
-                if kind == "end" and env.guide and isinstance(phase, GatePhase) and out.startswith("through the gate"):
+                if kind == "end" and env.guide and isinstance(phase, (GatePhase, RoundPhase)) and out.startswith("through the gate"):
                     phase = LeavePhase(pilot, tr)                    # as the flight tool goes on
                     kind, out, info = phase.step(now[0], m)
                 rel = Rg.T @ (np.asarray(s.body.pos) - gp)

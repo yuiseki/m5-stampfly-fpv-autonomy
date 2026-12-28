@@ -287,6 +287,104 @@ class LeavePhase:
         return "sticks", (up, tilt[0], tilt[1], 0.0), info
 
 
+class BackPhase:
+    """From behind the gate round its side to a place in front of it, by a formula on the filter's position: no policy. The way keeps
+    `beside` m from the gate's middle and passes corners at `behind` and `front` m from its plane. It looks ahead until it is past the
+    gate's plane and then to the gate, so that its corners are back in view on the way. The same protocol as GatePhase; "end" with
+    "in front again" when it is on the gate's axis, heading along it, slow, and sure of its position."""
+
+    def __init__(self, pilot, tracker, side=1, behind=0.50, beside=0.75, front=1.05, speed=0.5, timeout=14.0, height_gains=(5.0, 0.5)):
+        self.pilot, self.tracker, self.speed, self.timeout, self.height_gains = pilot, tracker, speed, timeout, height_gains
+        self.way = [np.array(p) for p in ((behind, 0.0), (behind, side * beside), (-front, side * beside), (-front, 0.0))]
+        self.send, self.t0, self.n0, self.sure, self.at = True, None, tracker.n, None, 0
+
+    @property
+    def n_frames(self):
+        return self.tracker.n - self.n0
+
+    def step(self, now, telem):
+        s = self.tracker.state(now)
+        self.t0 = now if self.t0 is None else self.t0
+        if s is None:
+            return "end", "lost the gate on the way back", {}
+        info = dict(frame_id=self.tracker.n, frame_age=s.age, est=s, used=self.tracker.filter.used)
+        if telem.state_name != "FLYING":
+            return "end", f"left FLYING ({telem.state_name})", info
+        if telem.stick_inhibit:
+            return "end", "guidance ended by the vehicle (height or speed limit)", info
+        if now - self.t0 >= self.timeout:
+            return "end", "did not find the gate again", info
+        p, v = np.asarray(s.p[:2], float), np.asarray(s.v[:2], float)
+        # on to the next corner when near this one, or past it: behind the gate and then beside it by enough, whatever the other axis says
+        a = self.at
+        if (a == 0 and p[0] > self.way[0][0] - 0.12 or a == 1 and abs(p[1]) > abs(self.way[1][1]) - 0.15
+                or a == 2 and p[0] < self.way[2][0] + 0.25):
+            self.at = a = a + 1
+        ready = a == 3 and gate_ready(s, 0.0) and abs(p[1]) < 0.15 and p[0] < -0.7 and np.hypot(*v) < 0.35 and abs(s.yaw) < 0.15
+        self.sure = (now if self.sure is None else self.sure) if ready else None
+        if ready and now - self.sure > 0.15:
+            return "end", "in front again", info
+        want = 1.8 * (self.way[a] - p)
+        want *= min(1.0, self.speed / max(np.hypot(*want), 1e-6))
+        acc = 4.0 * (want - v)
+        fwd, right = np.cos(s.yaw) * acc[0] + np.sin(s.yaw) * acc[1], -np.sin(s.yaw) * acc[0] + np.cos(s.yaw) * acc[1]
+        tilt = [float(np.clip(np.arctan2(x, 9.81), -0.30, 0.30) / np.radians(30.0)) for x in (right, -fwd)]
+        look = float(np.arctan2(-p[1], -p[0])) if a >= 2 and p[0] < -0.25 else 0.0
+        turn = float(np.clip(2.5 * np.arctan2(np.sin(look - s.yaw), np.cos(look - s.yaw)), -1.5, 1.5)) / 5.0
+        return "sticks", (height_stick(s.p[2], s.v[2], *self.height_gains), *tilt, turn), info
+
+
+class RoundPhase:
+    """`laps` passes with a policy that was trained for one: it flies through (GatePhase), LeavePhase takes the vehicle clear of the gate
+    and BackPhase round to the front, where the policy takes over again. A pass that the policy's phase breaks off in front of the gate
+    is tried again from there, `retries` times in all. The same protocol as GatePhase, one phase for the flight tool."""
+    AGAIN = ("off the centre at the gate", "no corner for")
+
+    def __init__(self, pilot, tracker, hover_thr, duration, half, hand_over=0.1, laps=3, side=1, retries=2, pass_time=8.0, back=None):
+        self.pilot, self.tracker, self.hover, self.duration, self.half = pilot, tracker, hover_thr, duration, half
+        self.hand_over, self.laps, self.side, self.retries, self.pass_time, self.back = hand_over, laps, side, retries, pass_time, back or {}
+        self.passes, self.send, self.t0, self.n0 = 0, True, None, tracker.n
+        self.part = self._gate()
+
+    def _gate(self):
+        return GatePhase(self.pilot, self.tracker, self.hover, self.pass_time, self.half, self.hand_over)
+
+    @property
+    def n_frames(self):
+        return self.tracker.n - self.n0
+
+    def step(self, now, telem):
+        self.t0 = now if self.t0 is None else self.t0
+        for _ in range(4):                                       # a part that ends hands over within the same step
+            kind, out, info = self.part.step(now, telem)
+            if now - self.t0 >= self.duration:
+                return "end", "duration", info
+            if kind != "end":
+                return kind, out, info
+            if isinstance(self.part, GatePhase):
+                if out.startswith("through the gate"):
+                    self.passes += 1
+                    self.tracker.filter.go_on = True
+                    if self.passes >= self.laps:
+                        return "end", f"through the gate {self.passes} times", info
+                    self.part = LeavePhase(self.pilot, self.tracker)
+                elif self.retries > 0 and any(w in out for w in self.AGAIN):
+                    self.retries -= 1
+                    self.part = BackPhase(self.pilot, self.tracker, self.side, **self.back)
+                    self.part.at = 3
+                else:
+                    return "end", f"{out} (after {self.passes} passes)", info
+            elif isinstance(self.part, LeavePhase):
+                if out.startswith("left FLYING") or "guidance ended" in out:
+                    return "end", out, info
+                self.part = BackPhase(self.pilot, self.tracker, self.side, **self.back)
+            elif out == "in front again":
+                self.part = self._gate()
+            else:
+                return "end", f"{out} (after {self.passes} passes)", info
+        return "end", "no part of the round would fly", info
+
+
 def gate_ready(state, half):
     """Good enough to hand the sticks to a state policy: sure of the position, just corrected, in front of the gate."""
     return (state is not None and state.age < 0.15 and state.std[:3].max() < 0.05 and state.std[6] < np.radians(5)

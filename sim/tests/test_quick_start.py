@@ -100,7 +100,7 @@ class FakeLink:
 
 def rehearse(monkeypatch, tmp_path, capsys, battery=4000, laps=1, keep=None):
     a = fly.argparse.Namespace(wait_for=None, shadow=False, min_start_bat=3.9, min_hover_bat=3.75, max_hover_duty=0.83, hold=0.4, find_timeout=4.0,
-                               hold_height=None, min_bat=3.4, max_alt=1.5, min_alt=0.25, duration=8.0, hand_over=0.1, hover_throttle=0.5, laps=laps, keep=keep)
+                               hold_height=None, min_bat=3.4, max_alt=1.5, min_alt=0.25, duration=8.0, hand_over=0.1, hover_throttle=0.5, laps=laps, keep=keep, round=None)
     link, went = FakeLink(battery), []
     seen = lambda: types.SimpleNamespace(p=(-1.0, 0.0, 0.76 - link.z), age=0.01, std=np.full(7, 0.01), yaw=0.0)      # noqa: E731
     tracker = types.SimpleNamespace(state=seen, half=0.2, filter=types.SimpleNamespace(hgate=0.76, over_stand=lambda *_: False))

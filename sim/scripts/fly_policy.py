@@ -46,7 +46,7 @@ from sfa.sticks import hover_throttle, settled_hover_throttle  # noqa: E402
 
 from stampfly_fpv import config  # noqa: E402
 from stampfly_fpv.deploy import SPEED_LIMIT, climb_rate, StatePilot, StudentPilot  # noqa: E402
-from stampfly_fpv.runner import ForwardedFrames, GatePhase, LeavePhase, PolicyPhase, gate_ready  # noqa: E402
+from stampfly_fpv.runner import ForwardedFrames, GatePhase, LeavePhase, PolicyPhase, RoundPhase, gate_ready  # noqa: E402
 
 STEP = 0.02
 FIELDS = ["t", "wall", "phase", "state", "mode", "flags", "tof_mm", "x", "y", "z", "vx", "vy", "vz", "roll", "pitch",
@@ -64,6 +64,9 @@ def parse_args(argv=None):
     ap.add_argument("--corners", help="with --gate-policy: the corner network")
     ap.add_argument("--setup", default="cardboard_table_short_measured", help="with --gate-policy: the measured gate")
     ap.add_argument("--laps", type=int, default=1, help="with a policy trained on loop_one_gate: passes in a row, round the gate's side in between")
+    ap.add_argument("--round", choices=("right", "left"), help="with --laps and a policy trained for one pass: a formula flies the way back, round this side of the gate")
+    ap.add_argument("--way", type=float, nargs=4, default=[0.50, 0.75, 1.05, 0.5], metavar=("BEHIND", "BESIDE", "FRONT", "SPEED"),
+                    help="[m] [m/s] with --round: how far from the gate's centre the way back leads, and how fast")
     ap.add_argument("--keep", type=float, nargs=4, metavar=("FRONT", "BACK", "LEFT", "RIGHT"),
                     help="[m] land when the vehicle is this far from the gate's centre by its own reckoning: what is free round the gate")
     ap.add_argument("--mirror", action="store_true", help="fly the policy left for right (learned round the left side, flown round the right)")
@@ -194,6 +197,13 @@ def main(argv=None):
     pilot = StudentPilot(a.student, cfg)
     frames = ForwardedFrames(a.frames, pilot.size, cfg["timing"]["camera_latency"], clock=a.frames_clock)
     return session(a, pilot, frames)
+
+
+def gate_phase(a, pilot, tracker, hover):
+    if a.round:
+        return RoundPhase(pilot, tracker, hover, a.duration, tracker.half, a.hand_over, laps=a.laps, side=1 if a.round == "right" else -1,
+                          back=dict(zip(("behind", "beside", "front", "speed"), a.way)))
+    return GatePhase(pilot, tracker, hover, a.duration, tracker.half, a.hand_over, laps=a.laps)
 
 
 def main_gate(a):
@@ -452,7 +462,7 @@ def fly(a, link, pilot, frames, log, interrupts, tracker=None):
                 s = tracker.state()
                 print(f"GATE POLICY: at most {a.duration:g} s, hover throttle {hover:.3f}, from "
                       + ("nowhere" if s is None else f"{-s.p[0]:.2f} m in front, {s.p[1]:+.2f} m right, {-s.p[2]:+.2f} m above"), flush=True)
-                phase = GatePhase(pilot, tracker, hover, a.duration, tracker.half, a.hand_over, laps=a.laps)
+                phase = gate_phase(a, pilot, tracker, hover)
             else:
                 print(f"POLICY: at most {a.duration:g} s or {a.max_distance:g} m, hover throttle {hover:.3f}", flush=True)
                 phase = PolicyPhase(pilot, frames, hover, a.duration, a.max_distance, a.max_frame_age,
