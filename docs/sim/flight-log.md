@@ -9,7 +9,7 @@ Every flight of a learned policy on the real vehicle, with the failures and what
 | 2026-12-08 to 25 | Student policy, straight from images to sticks | 6 flights, 0 passes |
 | 2026-12-26 | Position from the gate's corners | 3 of 7 passed |
 | 2026-12-27 | The same, computed on a Raspberry Pi 5 alone | 8 of 10 passed. The last two without touching the gate and without a sudden climb |
-| 2026-12-28 | Three laps through one gate | 5 flights, none did three laps. Two passed the gate once |
+| 2026-12-28 | Three laps through one gate | 6 flights, none did three laps. Three passed the gate once |
 
 The program or its settings changed between flights, so none of these numbers is a success rate.
 
@@ -147,7 +147,7 @@ Some more flights landed before going to the gate because of the battery or the 
 
 ## 2026-12-28: three laps through one gate
 
-The gate stood on a treadmill, 25 cm from a wall on the left. Five flights with policies for laps, and none did three.
+The gate stood on a treadmill, 25 cm from a wall on the left. Six flights for laps, and none did three.
 
 ### Flight 1
 
@@ -193,3 +193,13 @@ Caught the right post inside the opening and fell. The faults of flight 4 did no
 - The estimate was about 10 cm ahead of the vehicle and 9 cm to the left of it (drawn over the recorded images). It believed it was through and began to slide to the right.
 - In the last 40 cm the corners found in the images were off by tens of pixels. The filter, sure of itself to 1 cm, threw away what did not fit.
 - Fix: until it is well clear of the opening a formula, not the policy, keeps the vehicle in the middle (`GatePhase.lane`). With the same error in the simulator, posts were touched in 5 of 40 flights before and in none after. But policies that expect to move aside early then come back too close behind the gate, so we are training new ones with this rule and this error (`action.lane`, `estimator.ahead`).
+
+### Flight 6
+
+Passed the gate, went round to the right for 1.5 s, sank to 0.41 m on the way and was landed by the check for "too low". It tipped over while landing.
+
+- This was the first flight with `RoundPhase`: a policy for one pass (`state_guide1`, the one of 2026-12-27) flies through, and a formula flies the way back round the right side.
+- The ground side held the vehicle for 13 cm too high and told it to sink. The vehicle's own height was right.
+- Two faults in `gate_filter.py`. Behind the stool the range sensor gave nothing for 0.14 s; the filter then had nothing to compare the next range with and kept the wrong floor. And it took the fast descent that followed for a floor that rises step by step, so it went on sinking.
+- Both are fixed. With the recording replayed, the filter's height now stays within 6 cm of the vehicle's own.
+- In the simulator the fixed version flew three laps in 117 of 120 flights, 80 of them with the estimate error of flight 5. This has not been flown yet.
