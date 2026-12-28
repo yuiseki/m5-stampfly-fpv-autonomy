@@ -228,6 +228,7 @@ class FlightLink:
     def takeoff(self):
         self.calls.append("takeoff")
         self.telem.state_name, self.telem.tof_bottom_mm, self.telem.armed = "FLYING", 500, True
+        self.telem.pos = [0.0, 0.0, -0.5]
         return "OK"
 
     def set_sticks(self, *s):
@@ -237,6 +238,7 @@ class FlightLink:
         if self.calls[-1] != "climb":
             self.calls.append("climb")
         self.telem.pos = [0.0, 0.0, self.telem.pos[2] - 0.2 * up]
+        self.telem.tof_bottom_mm = int(-1000 * self.telem.pos[2])
 
     def hover(self):
         self.calls.append("hover")
