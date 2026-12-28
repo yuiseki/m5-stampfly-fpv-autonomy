@@ -3,7 +3,8 @@ downward sensor and what the vehicle would touch. Coordinates: u [m] behind the 
 The gate and its stand are not part of it (`without`): the simulator has its own. A room is private: its file stays out of git."""
 import numpy as np
 
-HALF_CONE = np.radians(12.5)      # the sensor's field of view is about 25 deg wide; it reports the nearest surface in it
+HALF_CONE = np.radians(12.5)      # the sensor's field of view is about 25 deg wide; it reports the nearest surface in it, or (reads="most") the one
+                                  # that fills most of it: on 2026-12-28 the real ranges past the treadmill's edges fitted that better
 
 
 class Room:
@@ -28,6 +29,16 @@ class Room:
         np.add.at(n, tuple(i.T), 1)
         return cls(n >= least, lo, voxel)
 
+    @classmethod
+    def from_boxes(cls, boxes, bounds, voxel=0.02):
+        """Furniture by hand: solid boxes ((u0, u1), (v0, v1), (h0, h1)) [m] in a room that reaches from bounds[0] to bounds[1]."""
+        lo, hi = np.asarray(bounds, float)
+        full = np.zeros(np.round((hi - lo) / voxel).astype(int), bool)
+        for box in boxes:
+            i = np.clip(np.round((np.asarray(box, float) - lo[:, None]) / voxel).astype(int), 0, None)
+            full[tuple(slice(a, b) for a, b in i)] = True
+        return cls(full, lo, voxel)
+
     def save(self, path):
         np.savez_compressed(path, full=self.full, origin=self.origin, voxel=self.voxel)
 
@@ -43,7 +54,7 @@ class Room:
         out[inside] = self.full[tuple(i[inside].T)]
         return out
 
-    def range_down(self, p, roll=0.0, pitch=0.0, yaw=0.0, farthest=3.0):
+    def range_down(self, p, roll=0.0, pitch=0.0, yaw=0.0, farthest=3.0, reads="nearest"):
         """The downward sensor's range [m] at p (u, v, h), attitude [rad] in the gate's frame, nose up and right side down positive."""
         cr, sr, cp, sp, cy, sy = np.cos(roll), np.sin(roll), np.cos(pitch), np.sin(pitch), np.cos(yaw), np.sin(yaw)
         # body forward, right, down -> u, v, down
@@ -53,6 +64,8 @@ class Room:
         s = np.arange(0.02, farthest, self.voxel / 2)
         q = np.asarray(p, float) + s[:, None, None] * d
         hit = self._is_full(q) | (q[..., 2] <= 0.0)
+        if reads == "most":
+            return float(np.median(np.where(hit.any(0), s[hit.argmax(0)], farthest)))
         return float(s[hit.any(1).argmax()]) if hit.any() else farthest
 
     def touches(self, p, radius=0.06, half_height=0.025):

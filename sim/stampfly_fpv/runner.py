@@ -295,6 +295,7 @@ class BackPhase:
     "in front again" when it is on the gate's axis, heading along it, slow, and sure of its position."""
 
     SEEN = 0.3                    # [s] corners used no longer ago than this: the position is a measured one
+    IN = 0.6                      # [m/s] at most, onto the gate's axis: with 1 m/s it went 14 cm past it, to where the curtain hangs
     BLIND = 0.5                   # [m] farther to the front than `front` at most, looking for the gate
 
     def __init__(self, pilot, tracker, side=1, behind=0.50, beside=0.90, front=1.05, speed=0.8, timeout=14.0, height_gains=(5.0, 0.5), glance=0.7):
@@ -331,7 +332,7 @@ class BackPhase:
             return "end", "in front again", info
         to = self.way[a] - (np.array([self.BLIND, 0.0]) if a == 2 and not seen else 0.0)
         want = 1.8 * (to - p)
-        want *= min(1.0, self.speed / max(np.hypot(*want), 1e-6))
+        want *= min(1.0, (min(self.speed, self.IN) if a == 3 else self.speed) / max(np.hypot(*want), 1e-6))
         acc = 4.0 * (want - v)
         fwd, right = np.cos(s.yaw) * acc[0] + np.sin(s.yaw) * acc[1], -np.sin(s.yaw) * acc[0] + np.cos(s.yaw) * acc[1]
         tilt = [float(np.clip(np.arctan2(x, 9.81), -0.30, 0.30) / np.radians(30.0)) for x in (right, -fwd)]
@@ -347,13 +348,13 @@ class BackPhase:
 class RoundPhase:
     """`laps` passes with a policy that was trained for one: it flies through (GatePhase), LeavePhase takes the vehicle clear of the gate
     and BackPhase round to the front, where the policy takes over again. A pass that the policy's phase breaks off in front of the gate
-    is tried again from there, `retries` times in all. The same protocol as GatePhase, one phase for the flight tool."""
+    is tried again from there, `retries` times in all. `leave` [m]: so far on behind the gate before it brakes and turns. The same protocol as GatePhase, one phase for the flight tool."""
     AGAIN = ("off the centre at the gate", "no corner for")
 
-    def __init__(self, pilot, tracker, hover_thr, duration, half, hand_over=0.1, laps=3, side=1, retries=2, pass_time=8.0, back=None):
+    def __init__(self, pilot, tracker, hover_thr, duration, half, hand_over=0.1, laps=3, side=1, retries=2, pass_time=8.0, back=None, leave=0.12):
         self.pilot, self.tracker, self.hover, self.duration, self.half = pilot, tracker, hover_thr, duration, half
         self.hand_over, self.laps, self.side, self.retries, self.pass_time, self.back = hand_over, laps, side, retries, pass_time, back or {}
-        self.passes, self.send, self.t0, self.n0 = 0, True, None, tracker.n
+        self.passes, self.send, self.t0, self.n0, self.leave = 0, True, None, tracker.n, leave
         self.part = self._gate()
 
     def _gate(self):
@@ -377,7 +378,7 @@ class RoundPhase:
                     self.tracker.filter.go_on = True
                     if self.passes >= self.laps:
                         return "end", f"through the gate {self.passes} times", info
-                    self.part = LeavePhase(self.pilot, self.tracker, stop=False)       # no stop: every second out of view costs position
+                    self.part = LeavePhase(self.pilot, self.tracker, distance=self.leave, stop=False)       # no stop: every second out of view costs position
                 elif self.retries > 0 and any(w in out for w in self.AGAIN):
                     self.retries -= 1
                     self.part = BackPhase(self.pilot, self.tracker, self.side, **self.back)

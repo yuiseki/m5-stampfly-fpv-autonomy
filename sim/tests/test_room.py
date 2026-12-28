@@ -34,6 +34,11 @@ def test_near_an_edge_the_sensor_sees_the_nearer_surface_before_it_is_over_it(ro
     assert room.range_down((0.0, 0.0, 0.85), pitch=np.radians(20)) < 0.75                   # nose up: it looks ahead
 
 
+def test_it_can_read_what_fills_most_of_its_view_instead(room):
+    assert room.range_down((0.12, 0.0, 0.85)) < 0.65 and room.range_down((0.12, 0.0, 0.85), reads="most") > 0.8
+    assert room.range_down((0.28, 0.0, 0.85), reads="most") == pytest.approx(0.57, abs=0.03)
+
+
 def test_it_knows_what_it_touches(room):
     assert not room.touches((-0.5, 0.0, 0.85)) and not room.touches((0.5, 0.0, 0.36))
     assert room.touches((0.5, 0.0, 0.30)) and room.touches((-0.6, 0.45, 1.4)) and not room.touches((-0.6, 0.35, 1.4))
@@ -50,3 +55,9 @@ def test_it_is_saved_and_read(room, tmp_path):
     room.save(tmp_path / "r.npz")
     again = Room.load(tmp_path / "r.npz")
     assert again.range_down((0.5, 0.0, 0.85)) == room.range_down((0.5, 0.0, 0.85))
+
+
+def test_a_room_can_be_put_together_from_boxes():
+    r = Room.from_boxes([((0.2, 0.8), (-0.4, 0.4), (0.0, 0.28)), ((-0.8, -0.4), (0.5, 0.9), (1.2, 1.6))], bounds=((-1, -1, 0), (1, 1, 2)))
+    assert r.range_down((0.5, 0.0, 0.85)) == pytest.approx(0.57, abs=0.03) and r.range_down((-0.5, 0.0, 0.85)) == pytest.approx(0.85, abs=0.03)
+    assert r.touches((-0.6, 0.7, 1.4)) and not r.touches((-0.6, 0.7, 1.0))

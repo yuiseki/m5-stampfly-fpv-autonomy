@@ -112,10 +112,34 @@ def test_the_flight_tool_flies_the_way_back_round_the_side_asked():
     base = ["--port", "x", "--gate-policy", "p", "--laps", "3"]
     tracker = SimpleNamespace(n=0, half=0.2125)
     pilot = SimpleNamespace(guide=True, reset=lambda h: None)
-    ph = fly.gate_phase(fly.parse_args([*base, "--round", "left", "--way", "0.6", "0.8", "1.0", "0.4", "0.6"]), pilot, tracker, 0.7)
-    assert isinstance(ph, RoundPhase) and ph.side == -1 and ph.laps == 3
+    ph = fly.gate_phase(fly.parse_args([*base, "--round", "left", "--way", "0.6", "0.8", "1.0", "0.4", "0.6", "--leave", "0.2"]), pilot, tracker, 0.7)
+    assert isinstance(ph, RoundPhase) and ph.side == -1 and ph.laps == 3 and ph.leave == 0.2
     assert BackPhase(pilot, tracker, ph.side, **ph.back).way[2] == pytest.approx([-1.0, -0.8])
     assert not isinstance(fly.gate_phase(fly.parse_args(base), pilot, tracker, 0.7), RoundPhase)
+
+
+def test_the_less_it_flies_on_behind_the_gate_the_sooner_it_turns():
+    far = []
+    for leave in (0.35, 0.15):
+        w = World((-1.0, 0.0))
+        pilot = SimpleNamespace(guide=True, reset=lambda h: None, act=straight, act_hist=np.zeros((4, 4)))
+        ph = RoundPhase(pilot, w, 0.75, 60.0, 0.2125, laps=2, leave=leave, back=dict(behind=leave + 0.15))
+        while (r := ph.step(w.t, w.telem()))[0] != "end":
+            w.fly(r[1])
+        assert ph.passes == 2
+        u, v = np.array(w.path).T[:2]
+        far.append(u.max())
+        assert u[np.argmax((v > 0.10) & (u > 0.0))] > 0.2                       # but it is clear of the frame before it moves sideways
+    assert far[1] < far[0] - 0.15
+
+
+def test_it_comes_onto_the_axis_slowly():
+    w = World((0.35, 0.0))
+    back = BackPhase(SimpleNamespace(guide=True), w, 1, speed=1.0)
+    while (r := back.step(w.t, w.telem()))[0] != "end":
+        w.fly(r[1])
+        if back.at == 3 and w.p[1] < 0.5:
+            assert abs(w.v[1]) < 0.65
 
 
 def test_on_the_way_out_it_does_not_stop():

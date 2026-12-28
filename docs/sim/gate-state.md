@@ -157,6 +157,31 @@ The first three rows use the same 30 episodes, which we looked at while fixing t
 
 Most of what we fixed was not the policy but a rule around it: landing because "the gate is lost" with a position that was almost right, counting a wobble of a few centimetres beside the gate as a pass outside it, and believing two points that fit by chance after a time without seeing the gate.
 
+### Your own room in the simulator
+
+The simulator above knows the gate and what it stands on, and nothing else in the room. We measured our room from photos (131 from a phone, camera positions by COLMAP), took the scale from the gate and placed the furniture as boxes. The first runs in it found what the empty room had hidden:
+
+| In the room, 40 episodes each | Three laps |
+|---|---|
+| The way back that had 117 / 120 in the empty room | 22 / 40 |
+| Slower onto the gate's axis (0.6 m/s) | 19 / 40 |
+| Also 0.12 m instead of 0.35 m on behind the gate before it brakes (`--leave`) | 38 / 40 |
+| The same, with the estimate 15 cm ahead as in a real flight | 40 / 40 |
+
+These are results of the simulator. Most of the failures were a chair 0.77 m behind the gate. A tape measure is enough for such a model:
+
+```python
+from stampfly_fpv.room import Room
+# u: metres behind the gate's plane (in front: negative), v: to its right, h: above the floor. Without the gate and its stand
+Room.from_boxes([((0.77, 1.16), (-0.35, 0.20), (0.0, 1.0)),       # a chair with a bag on it
+                 ((-1.7, 0.3), (1.15, 2.2), (0.0, 0.65))],       # a bed
+                bounds=((-2.4, -0.6, 0.0), (1.5, 2.4, 1.9))).save("room.npz")
+```
+
+`closed_loop_gate.py --laps 3 --round --room room.npz` then computes the downward sensor's range from it and ends an episode when the vehicle touches something. `--room-reads most` takes the surface that fills most of the sensor's view instead of the nearest one, which fitted our real ranges slightly better.
+
+If you use photos: a gate with the same print on both sides misleads COLMAP. It took the front for the rear and still reported all photos and an error of 0.6 pixels. Check the result against sizes you know.
+
 ## Measure the balance of your vehicle
 
 ```sh

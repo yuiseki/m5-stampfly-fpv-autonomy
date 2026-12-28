@@ -70,12 +70,15 @@ def main():
                          "May be given again: its motor hood is -0.62 -0.2 -0.4 0.3 0.28")
     ap.add_argument("--room", help="a room measured from photos (stampfly_fpv/room.py): what the downward sensor sees besides the gate's stand, and what "
                     "ends a flight as a collision. Instead of --box and --bed; give the free space with --override course.keep=[...]")
+    ap.add_argument("--room-reads", choices=("nearest", "most"), default="nearest", help="with --room: the range is that of the nearest surface in the "
+                    "sensor's cone, or of the one that fills most of it")
     ap.add_argument("--stray", type=float, nargs=3, metavar=("FRONT", "BACK", "RANGE"),
                     help="[m] between these distances behind the gate (in front: negative) the downward sensor reads RANGE, whatever is below: 0.2 0.45 0.045")
     ap.add_argument("--ahead", type=float, nargs=2, metavar=("DU", "DV"), help="[m] in the last stretch before the gate, without corners, the estimate "
                     "gets this far ahead of the vehicle and to the right of it within 0.5 s (real, 2026-12-28: 0.15 -0.09)")
     ap.add_argument("--round", action="store_true", help="with --laps: the passes by a policy for one pass, the way back by a formula (RoundPhase)")
-    ap.add_argument("--way", type=float, nargs=5, default=[0.50, 0.90, 1.05, 1.0, 1.0], metavar=("BEHIND", "BESIDE", "FRONT", "SPEED", "GLANCE"), help="[m] [m/s] [rad] BackPhase, with --round")
+    ap.add_argument("--leave", type=float, default=0.12, help="[m] with --round: so far on behind the gate before it brakes and turns")
+    ap.add_argument("--way", type=float, nargs=5, default=[0.35, 0.90, 1.05, 1.0, 1.0], metavar=("BEHIND", "BESIDE", "FRONT", "SPEED", "GLANCE"), help="[m] [m/s] [rad] BackPhase, with --round")
     ap.add_argument("--no-lane", action="store_true", help="leave the roll in the opening to the policy (GatePhase lane=None)")
     ap.add_argument("--steady-height", type=float, metavar="SD", help="[m] the vehicle tells a floor that changes its height from a movement of "
                     "its own (firmware/app/floor_step.hpp), with this error of its height over the new floor. Default: the firmware before")
@@ -165,9 +168,9 @@ def main():
                     under = sheet
                     over_bed.append(-p[2] - sheet)
             seen = None
-            if room:                     # the nearest of the room's surfaces in its cone and the gate's stand
+            if room:                     # the room's surface in its cone and the gate's stand
                 at = np.array([r[0], r[1], -p[2]])
-                seen = room.range_down(at, e[0], e[1], e[2] - float(crs.yaw[0]))
+                seen = room.range_down(at, e[0], e[1], e[2] - float(crs.yaw[0]), reads=a.room_reads)
                 if under > 0:
                     seen = min(seen, (-p[2] - under) / (np.cos(e[0]) * np.cos(e[1])))
                 under = -p[2] - seen * np.cos(e[0]) * np.cos(e[1])
@@ -220,7 +223,7 @@ def main():
             phase = GatePhase(pilot, tr, float(dom.hover_thr) + a.hover_error, a.duration * a.laps, env.half, a.hand_over, laps=a.laps, back_lift=a.back_lift, no_brake_below=a.no_brake_below, **(dict(no_brake=None) if a.no_brake_ban else {}), **(dict(lane=None) if a.no_lane else {}))
             if a.round:
                 phase = RoundPhase(pilot, tr, float(dom.hover_thr), 20.0 * a.laps, env.half, a.hand_over, laps=a.laps, side=int(env.loop_side),
-                                   back=dict(zip(("behind", "beside", "front", "speed", "glance"), a.way)))
+                                   back=dict(zip(("behind", "beside", "front", "speed", "glance"), a.way)), leave=a.leave)
             kicked = not a.kick
             while True:
                 if not kicked and (Rg.T @ (np.asarray(s.body.pos) - gp))[0] > -a.kick[0]:
