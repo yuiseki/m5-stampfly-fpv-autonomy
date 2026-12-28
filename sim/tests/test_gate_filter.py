@@ -453,3 +453,87 @@ def test_the_floor_behind_the_stool_is_found_after_a_gap_in_the_ranges():
     for i, (own, f) in enumerate(blind([(0.88, 0.0, 0.0, r) for r in ranges], u=-0.05, vu=0.7, floor=0.5775)):
         assert abs(own - 0.88) < 0.05, i
     assert f.floor < 0.03
+
+
+def over_the_stool(ahead, vu=0.5, high=0.82, false_ranges=True, v=0.0, back_at=None, hood=0.28, again=False, laps=1):
+    """Flown over hood, stool and what lies behind it without a corner, by a filter that thinks it is `ahead` m farther than it is."""
+    cfg = config.load(overrides=["setup=loop_milk_carton_treadmill"])
+    f, u, out, vel = GateFilter(cfg), -0.45, [], vu
+    x = np.zeros(N)
+    x[[0, 1, 2, 3, 9]] = u + ahead, v, f.hgate - high, vu, 1.0
+    for i in range(1, 6):
+        f.telemetry(-0.02 * (6 - i), np.zeros(3), np.array([vu, 0.0, 0.0]), high, tof=high - hood)
+    f.x, f.C, f.t, f.last_fix = x, np.diag(np.r_[[0.02] * 3, [0.05] * 3, [0.02] * 3, 0.05, 0.05, 0.05]) ** 2, 0.0, 0.0
+    for i in range(1, 170 * laps):
+        u += 0.02 * vel
+        if back_at is not None and u > back_at:
+            vel = -vu
+        tof = high - (0.5775 if abs(u) < 0.16 else hood if u < -0.16 else 0.13)
+        if false_ranges and 0.18 < u < 0.35:
+            tof = 0.0 if i % 4 == 0 else 0.045                 # what the real sensor says behind the stool
+        if again and 0.24 < u < 0.30:
+            tof = high - 0.5775                                   # and as if the stool were there once more
+        f.telemetry(0.02 * i, np.zeros(3), np.array([vel, 0.0, 0.0]), high, tof=tof)
+        if i % 3 == 0:
+            f.frame(0.02 * i - 0.03, np.zeros((8, 2)), np.zeros(8, bool))    # pictures without a corner
+        out.append((u, f.state(0.02 * i).p[0] - u))
+        if u > 0.5 or u < -0.5 and vel < 0:
+            laps -= 1
+            if not laps:
+                break
+            u = -1.05                                              # carried round: in front again, seen and put right there, and wrong once more
+            f.x[:2], f.x[3] = (u + ahead, v), vu
+    return np.array(out)
+
+
+@pytest.mark.parametrize("ahead", [0.25, 0.10, 0.0, -0.10])
+@pytest.mark.parametrize("false_ranges", [True, False])
+def test_the_stools_edges_put_it_right(ahead, false_ranges):
+    """Flight 8 (2026-12-28 18:10): 24 to 31 cm ahead of itself over the stool, as measured in its pictures. It began to move aside 0.2 m
+    behind the gate instead of 0.45, and caught the right post from behind."""
+    e = over_the_stool(ahead, false_ranges=false_ranges)
+    assert abs(e[e[:, 0] < -0.2][-1, 1] - ahead) < 0.03                    # nothing to go by yet
+    assert abs(e[e[:, 0] > -0.08][:, 1]).max() < 0.07                      # on it, and behind it
+
+
+def test_back_onto_the_stool_from_behind_is_the_other_edge():
+    e = over_the_stool(0.2, back_at=0.30)
+    assert abs(e[e[:, 0] > -0.05][-1, 1]) < 0.08
+
+
+def test_beside_the_stool_or_with_a_high_hood_there_is_no_edge():
+    assert abs(over_the_stool(0.1, v=0.9)[-1, 1] - 0.1) < 0.03               # over the bed beside the gate, 0.6 m high too
+    e = over_the_stool(0.1, hood=0.34)
+    assert abs(e[e[:, 0] < -0.2][-1, 1] - 0.1) < 0.03
+
+
+def test_the_same_height_once_more_behind_the_stool_is_not_its_front_edge():
+    """Flights 2 and 8: just off it the range said for a moment that it was there again. Taken for the front edge that is 0.3 m wrong."""
+    e = over_the_stool(0.2, again=True)
+    assert abs(e[e[:, 0] > -0.08][:, 1]).max() < 0.12
+
+
+def test_the_edge_counts_again_on_the_next_lap():
+    e = over_the_stool(0.25, laps=2)
+    second = e[np.argmin(np.diff(e[:, 0])) + 1:]
+    assert abs(second[second[:, 0] < -0.2][-1, 1] - 0.25) < 0.05
+    assert abs(second[second[:, 0] > -0.08][:, 1]).max() < 0.08
+
+
+@pytest.mark.parametrize("u,moves", [(-0.12, False), (-0.7, True)])
+def test_beside_the_gate_after_a_blind_spell_corners_are_not_believed(u, moves):
+    cfg = config.load(overrides=["setup=loop_milk_carton_treadmill"])
+    f, true = GateFilter(cfg), np.array([u, 1.0, 0.0])
+    f.telemetry(0.0, np.zeros(3), np.zeros(3), f.hgate)
+    f.x, f.t, f.last_fix = np.zeros(N), 0.0, -3.0
+    f.x[:2], f.x[2], f.x[6], f.x[7], f.x[9] = (u, 1.2), 0.0, 0.0, -0.2, 1.0          # 0.2 m wrong; it looks towards the gate
+    f.C = np.diag([.3, .3, .05, .1, .1, .1, .05, .03, .02, .1, .1, .1]) ** 2
+    f.x[6] = -0.95 if moves else -0.6
+    Rb = body_rot(0.0, 0.0, f.x[6])
+    uv, z = GC.project(f.P, true + Rb @ f.off, Rb @ camera_rot(-0.2, 0.0), f.cam)
+    vis = (z > 0.02) & (uv > 10).all(1) & (uv < [630, 470]).all(1)
+    f.telemetry(0.02, np.zeros(3), np.zeros(3), f.hgate)
+    f.telemetry(0.04, np.zeros(3), np.zeros(3), f.hgate)
+    before = f.x[1]
+    f.frame(0.03, uv, vis if vis.sum() >= 3 else np.ones(8, bool))
+    assert (abs(f.x[1] - before) > 0.1) == moves

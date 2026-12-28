@@ -206,3 +206,50 @@ def test_the_position_is_asked_for_by_the_trackers_own_clock():
         return SimpleNamespace(p=np.array([-2.5, 0.0, 0.0]))
     tracker = SimpleNamespace(state=state, filter=SimpleNamespace(over_stand=lambda *_: False))
     assert "out of the free space" in Limits(tracker, (1.7, 1.2, 0.6, 1.6))(12.0, heights(850, 0.85)) and asked == [None]
+
+
+@pytest.mark.parametrize("side", [1, -1])
+@pytest.mark.parametrize("fast", [0.6, 0.9, 1.15])
+@pytest.mark.parametrize("aside", [-0.2, 0.0, 0.2])
+def test_half_a_circle_behind_the_gate_clears_the_post_and_the_chair(side, fast, aside):
+    """The post ends 0.035 m behind the gate's middle, 0.21 to 0.29 m beside it; the chair with the bag begins at 0.77 m."""
+    from stampfly_fpv.runner import TurnPhase
+    w = World((0.05, 0.0))
+    w.v[:2] = fast, aside
+    turn = TurnPhase(SimpleNamespace(guide=True), w, side, radius=0.35, speed=0.8)
+    while (r := turn.step(w.t, w.telem()))[0] != "end":
+        w.fly(r[1])
+    u, v = np.array(w.path).T[:2]
+    v = side * v
+    assert r[1] == "half way round" and w.t < 2.0
+    assert u.max() < 0.60
+    beside = (v > 0.15) & (v < 0.36)
+    assert u[beside].min() > 0.16                               # the vehicle's half width, the post, and some
+    assert 0.55 < v[-1] < 0.85 and w.v[0] < -0.5                # on its way back, beside the gate
+
+
+def test_laps_with_the_half_circle():
+    w = World((-1.0, 0.0))
+    pilot = SimpleNamespace(guide=True, reset=lambda h: None, act=straight, act_hist=np.zeros((4, 4)))
+    ph = RoundPhase(pilot, w, 0.75, 60.0, 0.2125, laps=3, turn=(0.35, 0.8), back=dict(beside=0.8))
+    for _ in range(3000):
+        kind, out, _ = ph.step(w.t, w.telem())
+        if kind == "end":
+            break
+        w.fly(out)
+    assert out == "through the gate 3 times" and w.t < 25
+    u, v = np.array(w.path).T[:2]
+    assert v[abs(u) < 0.15][abs(v[abs(u) < 0.15]) > 0.12].min() > 0.45                  # beside the gate: well clear of its frame
+
+
+def test_it_is_not_through_before_the_stools_edge():
+    from stampfly_fpv.runner import GatePhase
+    w = World((0.07, 0.0))
+    w.filter.edges, w.filter.edge_t = (0.16, 0.16, 0.16), -5.0                  # of the lap before
+    pilot = SimpleNamespace(guide=True, reset=lambda h: None, act=straight, act_hist=np.zeros((4, 4)))
+    ph = GatePhase(pilot, w, 0.75, 8.0, 0.2125, 0.02, edge_until=0.45)
+    assert ph.step(w.t, w.telem())[0] == "sticks"
+    w.filter.edge_t = 0.01
+    assert ph.step(0.02, w.telem())[1] == "through the gate"
+    w.filter.edge_t, w.p[0] = -5.0, 0.46                                         # an edge it missed does not hold it for ever
+    assert ph.step(0.04, w.telem())[1] == "through the gate"

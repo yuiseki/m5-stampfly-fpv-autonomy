@@ -9,7 +9,7 @@ Every flight of a learned policy on the real vehicle, with the failures and what
 | 2026-12-08 to 25 | Student policy, straight from images to sticks | 6 flights, 0 passes |
 | 2026-12-26 | Position from the gate's corners | 3 of 7 passed |
 | 2026-12-27 | The same, computed on a Raspberry Pi 5 alone | 8 of 10 passed. The last two without touching the gate and without a sudden climb |
-| 2026-12-28 | Three laps through one gate | 7 flights, none did three laps. Four passed the gate once |
+| 2026-12-28 | Three laps through one gate | 8 flights, none did three laps. Five passed the gate once |
 
 The program or its settings changed between flights, so none of these numbers is a success rate.
 
@@ -213,3 +213,13 @@ Passed the gate cleanly, braked where it should, and was landed at once, 0.6 s b
 - The simulator already had these false readings, but not the flight tool's landing check, so it could not show this.
 - Fix: a low range now lands the vehicle only if its own height is low too, or if the range stays low for 1 s. The check is one piece of code (`Limits` in `runner.py`) that the flight tool and `closed_loop_gate.py --limits` share.
 - In the simulator, with the room and this check: the old rule landed all 20 flights at the same place as the real one. With the new rule 79 of 80 did three laps with the estimate error of flight 5, and 36 of 40 without it. This has not been flown yet.
+
+### Flight 8
+
+Passed the gate, stopped, began to move aside to the right and caught the right post from behind. The vehicle switched its motors off at the impact.
+
+- We measured where it really was from its pictures, with the door frame and the hanging clothes as landmarks of the room model. The estimate was 24 to 31 cm ahead. It believed it had stopped 0.47 m behind the gate; it had been 0.20 m at most. Most of the error arose 0.5 m in front of the gate, over the treadmill's motor hood, where the vehicle almost stopped and its velocity did not say so.
+- Fix 1: the range sensor sees the stool's edges, and the stool stands under the gate. `gate_filter.py` now takes its position from them. In the recordings of all eight flights the edge was found; in this one it moves the estimate from +0.31 m to -0.11 m (measured shortly before: about -0.17 m).
+- That alone did not help much. Stopping behind the gate and then moving aside leaves room for errors of about 0.2 m between the post and the chair. With this flight's error 10 to 15 of 40 simulated flights did three laps, whatever numbers we tried.
+- Fix 2: it does not stop any more. `TurnPhase` (`--turn RADIUS SPEED`) flies half a circle behind the gate, as racing pilots do in a "ladder": through one gate, round, and through the next in the same direction. The idea and the numbers to begin with came from an answer in a chat of drone builders. The bank for the speed is fed forward, the velocity is corrected, the position only a little. It needs 15 to 20 degrees of bank and leaves about 0.3 m on both sides.
+- In the room model 79 of 80 simulated flights did three laps with this flight's error, and 233 of 240 over all conditions. With 0.8 instead of 1.0 m/s on the way back and new random numbers: 119 of 120. This has not been flown yet.

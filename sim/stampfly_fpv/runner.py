@@ -161,7 +161,10 @@ class GatePhase:
 
     def __init__(self, pilot, tracker, hover_thr, duration, half, hand_over=0.3, clearance=0.05, max_blind=1.2, send=True, max_blind_pass=2.0,
                  laps=1, max_blind_loop=5.0, no_brake=0.35, no_brake_below=1.1, back_lift=0.0,
-                 lane=(-0.35, 0.30)):
+                 lane=(-0.35, 0.30), edge_until=None):
+        # with a stand whose edge the range sensor sees: not through before that edge, or before the estimate is `edge_until` [m] behind the
+        # gate. 0.27 m ahead of itself it took itself for through 0.2 m in front of the gate, and turned into the post
+        self.edge_until = edge_until
         self.laps, self.passes, self.in_front, self.max_blind_loop = laps, 0, False, max_blind_loop
         self.pilot, self.tracker, self.duration, self.half = pilot, tracker, duration, half
         self.hand_over, self.clearance, self.max_blind, self.send = hand_over, clearance, max_blind, send
@@ -200,7 +203,8 @@ class GatePhase:
             self.passes += crossed
             if self.passes:              # in front of the gate again it can do better than land: it knows roughly where it is
                 self.tracker.filter.go_on = True
-        if s.p[0] >= self.hand_over and (self.laps == 1 or self.passes >= self.laps):
+        edge = self.edge_until is None or s.p[0] >= self.edge_until or getattr(self.tracker.filter, "edges", None) is None or self.tracker.filter.edge_t >= self.t0
+        if s.p[0] >= self.hand_over and edge and (self.laps == 1 or self.passes >= self.laps):
             return "end", "through the gate" + (f" {self.passes} times" if self.laps > 1 else ""), info
         if now - self.t0 >= self.duration:
             return "end", "duration", info
@@ -296,7 +300,7 @@ class BackPhase:
 
     SEEN = 0.3                    # [s] corners used no longer ago than this: the position is a measured one
     IN = 0.6                      # [m/s] at most, onto the gate's axis: with 1 m/s it went 14 cm past it, to where the curtain hangs
-    BLIND = 0.5                   # [m] farther to the front than `front` at most, looking for the gate
+    BLIND = 0.35                  # [m] farther to the front than `front` at most, looking for the gate
 
     def __init__(self, pilot, tracker, side=1, behind=0.50, beside=0.90, front=1.05, speed=0.8, timeout=14.0, height_gains=(5.0, 0.5), glance=0.7):
         self.pilot, self.tracker, self.speed, self.timeout, self.height_gains, self.glance = pilot, tracker, speed, timeout, height_gains, glance
@@ -345,20 +349,70 @@ class BackPhase:
         return "sticks", (height_stick(s.p[2], s.v[2], *self.height_gains), *tilt, turn), info
 
 
+class TurnPhase:
+    """Half a circle behind the gate, without stopping: out of the opening it goes round to `side` and comes back beside the gate, 2 `radius` from
+    its middle. Stopping there and moving aside needs the position to 0.2 m, between the post and what stands behind the gate, and the
+    filter was 0.3 m off (flight 8 of 2026-12-28). The circle is the target, not a place: the bank for the speed it has is fed forward, the
+    velocity is corrected, and the position only a little. The nose keeps looking ahead with `glance` [rad] towards the gate's side.
+    The same protocol as GatePhase; "end" with "half way round" once it flies back."""
+
+    def __init__(self, pilot, tracker, side=1, radius=0.35, speed=0.8, timeout=4.0, height_gains=(5.0, 0.5), glance=0.7, kv=4.0, max_tilt=0.42):
+        self.pilot, self.tracker, self.side, self.radius, self.speed, self.timeout = pilot, tracker, side, radius, speed, timeout
+        self.height_gains, self.glance, self.kv, self.max_tilt = height_gains, glance, kv, max_tilt
+        self.send, self.t0, self.n0, self.turned, self.off = True, None, tracker.n, 0.0, np.zeros(2)
+
+    @property
+    def n_frames(self):
+        return self.tracker.n - self.n0
+
+    def step(self, now, telem):
+        s = self.tracker.state(now)
+        if s is None:
+            return "end", "lost the gate in the turn", {}
+        info = dict(frame_id=self.tracker.n, frame_age=s.age, est=s, used=self.tracker.filter.used)
+        if telem.state_name != "FLYING":
+            return "end", f"left FLYING ({telem.state_name})", info
+        if telem.stick_inhibit:
+            return "end", "guidance ended by the vehicle (height or speed limit)", info
+        v = np.asarray(s.v[:2], float)
+        if self.t0 is None:
+            self.t0 = self.last = now
+        dt, self.last = min(now - self.last, 0.1), now
+        if self.turned >= np.pi or now - self.t0 >= self.timeout:
+            return "end", "half way round" if self.turned >= np.pi else "still turning", info
+        fast = float(np.clip(np.hypot(*v), 0.4, 1.3))
+        self.turned += dt * fast / self.radius
+        along = np.array([np.cos(self.turned), self.side * np.sin(self.turned)])
+        inwards = np.array([-np.sin(self.turned), self.side * np.cos(self.turned)])
+        # the speed goes to `speed` on the way; the bank is for the one it has, so the circle stays the same
+        want = along * (fast + np.clip(self.speed - fast, -0.25, 0.25))
+        self.off += dt * (along * fast - v)                                          # behind the circle by so much, by its own velocity
+        acc = inwards * fast ** 2 / self.radius + self.kv * (want - v) + np.clip(1.5 * self.off, -0.5, 0.5)
+        fwd, right = np.cos(s.yaw) * acc[0] + np.sin(s.yaw) * acc[1], -np.sin(s.yaw) * acc[0] + np.cos(s.yaw) * acc[1]
+        size = np.hypot(fwd, right)
+        most = 9.81 * np.tan(self.max_tilt)
+        fwd, right = (fwd, right) if size <= most else (fwd * most / size, right * most / size)
+        tilt = [float(np.arctan2(x, 9.81) / np.radians(30.0)) for x in (right, -fwd)]
+        look = -self.glance * self.side * min(self.turned / 1.5, 1.0)
+        turn = float(np.clip(2.5 * np.arctan2(np.sin(look - s.yaw), np.cos(look - s.yaw)), -1.5, 1.5)) / 5.0
+        return "sticks", (height_stick(s.p[2], s.v[2], *self.height_gains), *tilt, turn), info
+
+
 class RoundPhase:
     """`laps` passes with a policy that was trained for one: it flies through (GatePhase), LeavePhase takes the vehicle clear of the gate
     and BackPhase round to the front, where the policy takes over again. A pass that the policy's phase breaks off in front of the gate
     is tried again from there, `retries` times in all. `leave` [m]: so far on behind the gate before it brakes and turns. The same protocol as GatePhase, one phase for the flight tool."""
     AGAIN = ("off the centre at the gate", "no corner for")
 
-    def __init__(self, pilot, tracker, hover_thr, duration, half, hand_over=0.1, laps=3, side=1, retries=2, pass_time=8.0, back=None, leave=0.12):
+    def __init__(self, pilot, tracker, hover_thr, duration, half, hand_over=0.1, laps=3, side=1, retries=2, pass_time=8.0, back=None, leave=0.12, turn=None):
         self.pilot, self.tracker, self.hover, self.duration, self.half = pilot, tracker, hover_thr, duration, half
         self.hand_over, self.laps, self.side, self.retries, self.pass_time, self.back = hand_over, laps, side, retries, pass_time, back or {}
         self.passes, self.send, self.t0, self.n0, self.leave = 0, True, None, tracker.n, leave
+        self.turn = turn                                         # (radius [m], speed [m/s]) of TurnPhase, or None: stop and go aside
         self.part = self._gate()
 
     def _gate(self):
-        return GatePhase(self.pilot, self.tracker, self.hover, self.pass_time, self.half, self.hand_over)
+        return GatePhase(self.pilot, self.tracker, self.hover, self.pass_time, self.half, self.hand_over, edge_until=0.45 if self.turn else None)
 
     @property
     def n_frames(self):
@@ -378,17 +432,18 @@ class RoundPhase:
                     self.tracker.filter.go_on = True
                     if self.passes >= self.laps:
                         return "end", f"through the gate {self.passes} times", info
-                    self.part = LeavePhase(self.pilot, self.tracker, distance=self.leave, stop=False)       # no stop: every second out of view costs position
+                    self.part = TurnPhase(self.pilot, self.tracker, self.side, *self.turn) if self.turn else LeavePhase(self.pilot, self.tracker, distance=self.leave, stop=False)       # no stop: every second out of view costs position
                 elif self.retries > 0 and any(w in out for w in self.AGAIN):
                     self.retries -= 1
                     self.part = BackPhase(self.pilot, self.tracker, self.side, **self.back)
                     self.part.at = 3
                 else:
                     return "end", f"{out} (after {self.passes} passes)", info
-            elif isinstance(self.part, LeavePhase):
-                if out.startswith("left FLYING") or "guidance ended" in out:
+            elif isinstance(self.part, (LeavePhase, TurnPhase)):
+                if out.startswith(("left FLYING", "lost")) or "guidance ended" in out:
                     return "end", out, info
                 self.part = BackPhase(self.pilot, self.tracker, self.side, **self.back)
+                self.part.at = 2 if self.turn else 0
             elif out == "in front again":
                 self.part = self._gate()
             else:

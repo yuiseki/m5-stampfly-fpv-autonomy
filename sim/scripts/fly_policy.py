@@ -66,6 +66,8 @@ def parse_args(argv=None):
     ap.add_argument("--laps", type=int, default=1, help="with a policy trained on loop_one_gate: passes in a row, round the gate's side in between")
     ap.add_argument("--round", choices=("right", "left"), help="with --laps and a policy trained for one pass: a formula flies the way back, round this side of the gate")
     ap.add_argument("--leave", type=float, default=0.12, help="[m] with --round: so far on behind the gate before it brakes and turns")
+    ap.add_argument("--turn", type=float, nargs=2, metavar=("RADIUS", "SPEED"), help="[m] [m/s] with --round: behind the gate half a circle without stopping, "
+                    "from where --hand-over says, instead of --leave and the first two corners of --way")
     ap.add_argument("--way", type=float, nargs=5, default=[0.35, 0.90, 1.05, 1.0, 1.0], metavar=("BEHIND", "BESIDE", "FRONT", "SPEED", "GLANCE"),
                     help="[m] [m/s] [rad] with --round: how far from the gate's centre the way back leads, and how fast")
     ap.add_argument("--keep", type=float, nargs=4, metavar=("FRONT", "BACK", "LEFT", "RIGHT"),
@@ -203,7 +205,7 @@ def main(argv=None):
 def gate_phase(a, pilot, tracker, hover):
     if a.round:
         return RoundPhase(pilot, tracker, hover, a.duration, tracker.half, a.hand_over, laps=a.laps, side=1 if a.round == "right" else -1,
-                          back=dict(zip(("behind", "beside", "front", "speed", "glance"), a.way)), leave=a.leave)
+                          back=dict(zip(("behind", "beside", "front", "speed", "glance"), a.way)), leave=a.leave, turn=a.turn)
     return GatePhase(pilot, tracker, hover, a.duration, tracker.half, a.hand_over, laps=a.laps)
 
 
