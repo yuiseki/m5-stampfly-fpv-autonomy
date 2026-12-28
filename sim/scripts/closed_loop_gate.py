@@ -29,6 +29,7 @@ from stampfly_fpv import config, course as C, render as Rn, vehicle as V  # noqa
 from stampfly_fpv.deploy import StatePilot  # noqa: E402
 from stampfly_fpv.env import Env  # noqa: E402
 from stampfly_fpv.gate_tracker import IMAGE, GateTracker, corner_finder  # noqa: E402
+from stampfly_fpv.room import Room  # noqa: E402
 from stampfly_fpv.runner import GatePhase, LeavePhase, RoundPhase, gate_ready  # noqa: E402
 
 
@@ -67,6 +68,8 @@ def main():
     ap.add_argument("--box", type=float, nargs=5, action="append", default=[], metavar=("FRONT", "BACK", "LEFT", "RIGHT", "HEIGHT"),
                     help="[m] something flat lies here, in the gate's frame (a treadmill under the gate): -0.6 0.6 -0.4 0.3 0.13. "
                          "May be given again: its motor hood is -0.62 -0.2 -0.4 0.3 0.28")
+    ap.add_argument("--room", help="a room measured from photos (stampfly_fpv/room.py): what the downward sensor sees besides the gate's stand, and what "
+                    "ends a flight as a collision. Instead of --box and --bed; give the free space with --override course.keep=[...]")
     ap.add_argument("--stray", type=float, nargs=3, metavar=("FRONT", "BACK", "RANGE"),
                     help="[m] between these distances behind the gate (in front: negative) the downward sensor reads RANGE, whatever is below: 0.2 0.45 0.045")
     ap.add_argument("--ahead", type=float, nargs=2, metavar=("DU", "DV"), help="[m] in the last stretch before the gate, without corners, the estimate "
@@ -96,6 +99,7 @@ def main():
     find = corner_finder(a.corners, cam)
     rng = np.random.default_rng(a.seed)
     results = []
+    room = Room.load(a.room) if a.room else None
     for ep in range(a.episodes):
         s = reset(jax.random.PRNGKey(1000 * a.seed + ep))
         dom, crs = s.domain, s.course
@@ -160,6 +164,13 @@ def main():
                 if sheet > under:
                     under = sheet
                     over_bed.append(-p[2] - sheet)
+            seen = None
+            if room:                     # the nearest of the room's surfaces in its cone and the gate's stand
+                at = np.array([r[0], r[1], -p[2]])
+                seen = room.range_down(at, e[0], e[1], e[2] - float(crs.yaw[0]))
+                if under > 0:
+                    seen = min(seen, (-p[2] - under) / (np.cos(e[0]) * np.cos(e[1])))
+                under = -p[2] - seen * np.cos(e[0]) * np.cos(e[1])
             h = -p[2] - under
             stray = a.stray and a.stray[0] < r[0] < a.stray[1] and abs(r[1]) < 0.3
             was = seen_h[0]
@@ -230,6 +241,9 @@ def main():
                 if bool(done):
                     why = {1: "success", 2: "collision", 3: "missed the gate", 4: "flip", 5: "timeout"}[int(s.outcome)]
                     break
+                if room and room.touches((*(q := Rg.T @ (np.asarray(s.body.pos) - gp))[:2], -float(s.body.pos[2]))):
+                    why = f"collision with the room at {q[0]:+.2f} {q[1]:+.2f}, {-float(s.body.pos[2]):.2f} m up"
+                    break
                 m = look_and_listen()
         rel = Rg.T @ (np.asarray(s.body.pos) - gp)
         passed = int(s.gate) > 0
@@ -249,7 +263,7 @@ def main():
     n = len(results)
     err = [r["err_cm"] for r in results if r["err_cm"] is not None]
     print(f"through the gate and clear of it: {sum(r['ok'] for r in results)} of {n}; crossed the opening: {sum(r['passed'] for r in results)}; "
-          f"ended by {dict(Counter(r['why'].split(' (')[0] for r in results))}")
+          f"ended by {dict(Counter(r['why'].split(' (')[0].split(' at ')[0] for r in results))}")
     if err:
         print(f"largest position error within 0.3 m of the gate and behind it: median {np.median(err):.0f} cm, 90 % {np.percentile(err, 90):.0f} cm")
     if a.out:
