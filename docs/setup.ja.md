@@ -71,7 +71,7 @@ StampFly に書き込んだら、飛ばす前に必ず USB ケーブルを抜い
 ## 試験
 
 ```sh
-.venv/bin/python -m pytest -q host/tests        # PC 側 (電文、指令、飛行の筋書き、映像の受信)
+.venv/bin/python -m pytest -q host/tests dashboard/tests   # PC 側 (電文、指令、飛行の筋書き、映像の受信)
 make -C firmware/app/test test                  # 機体のアプリの論理 (PC の上で)
 make -C protocol/test test                      # 電文の配置
 ```

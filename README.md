@@ -60,6 +60,10 @@ When a flight fails, the three steps show which part was wrong. An earlier versi
 
 You can train and test in the simulator without owning a vehicle.
 
+<a href="dashboard/README.md"><img src="dashboard/images/stampfly-in-hand.webp" width="480" alt="A StampFly turned by hand, its live view and telemetry on the small screen of a Raspberry Pi"></a>
+
+The [dashboard](dashboard/README.md) shows the live view and the telemetry on a small screen of a Raspberry Pi. You can try it without a drone.
+
 Only interested in the camera? The XIAO works on its own as a small digital FPV camera, VGA (640×480) at about 41 fps with about 27 ms of latency: [firmware/xiao](firmware/xiao/README.md).
 
 ### Building the gate
@@ -120,6 +124,7 @@ We do not publish the weights of the corner network and the policy that flew. We
 | [docs/hardware.md](docs/hardware.md) | Mounting and powering the XIAO |
 | [firmware/xiao](firmware/xiao/README.md) | The XIAO on its own as a digital FPV camera: build, settings, writing a receiver |
 | [docs/camera.md](docs/camera.md) | The video link, what to do when there is no video, lens calibration |
+| [dashboard/](dashboard/README.md) | Live view and telemetry on a small screen of a Raspberry Pi, with its bill of materials |
 | [docs/flying.md](docs/flying.md) | Flying over ESP-NOW, the control modes, the safeguards, the settings we changed |
 | [docs/field.md](docs/field.md) | Flying anywhere with a Raspberry Pi, flashing in the field, radio problems |
 | [docs/sim/gate-state.md](docs/sim/gate-state.md) | The method: corners, state estimate, policy. How to train it and fly it |
@@ -142,6 +147,7 @@ About the first approach, from pixels to sticks: [training](docs/sim/training.md
 | `protocol/` | Message definitions for ESP-NOW |
 | `host/` | Python on the computer (`sfa`: commands and telemetry, `xcam`: video) and tools |
 | `sim/` | Simulator, training, evaluation, flight tools for policies |
+| `dashboard/` | Live view and telemetry on a small screen |
 | `calib/` | Lens calibration of our XIAO |
 | `viz/` | Attitude viewer for the browser |
 

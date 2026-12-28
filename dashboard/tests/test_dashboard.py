@@ -1,15 +1,19 @@
 """The dashboard's picture and its state, without a screen or hardware."""
-import importlib.util
 import math
+import sys
+import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
-spec = importlib.util.spec_from_file_location("dashboard", Path(__file__).resolve().parents[1] / "tools" / "dashboard.py")
-D = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(D)
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from dashboard import draw as drawing, inputs, layout, model as state, screensaver  # noqa: E402
+
+D = SimpleNamespace(**{k: v for m in (layout, state, screensaver, drawing, inputs) for k, v in vars(m).items() if not k.startswith("__")})
 
 
 def telem(**kw):
@@ -114,7 +118,7 @@ def test_the_logo_stays_on_the_screen_and_changes_colour_at_each_wall(tmp_path):
     s, seen, places = D.Saver(300.0, now=0.0, logo=str(tmp_path / "none.png")), set(), set()
     for i in range(3000):
         color = s.color
-        x, y, vx, vy = s.x, s.y, s.vx, s.vy
+        vx, vy = s.vx, s.vy
         im = s.draw(i / 30.0)
         ys, xs = np.nonzero(im.any(2))
         assert im.shape == (D.H, D.W, 3) and len(xs) > 200
@@ -143,3 +147,18 @@ def test_only_a_touchscreen_counts_as_touch(tmp_path):
         d.mkdir(parents=True)
         (d / "key").write_text(key + "\n")
     assert D.touch_devices(tmp_path) == ["/dev/input/event1"]
+
+
+def test_the_demo_needs_no_hardware():
+    model, stop = D.Model(), threading.Event()
+    threads = [threading.Thread(target=f, args=a, daemon=True) for f, a in
+               ((D.demo, (model, stop)), (D.play, (model, ROOT / "docs/images/sim/gate-corners.gif", stop)))]
+    for t in threads:
+        t.start()
+    time.sleep(1.5)
+    s = model.snapshot()
+    stop.set()
+    for t in threads:
+        t.join(2)
+    assert s.telem.state_name == "DEMO" and s.telem_rate > 20 and s.fps > 2 and s.jpeg[:2] == b"\xff\xd8"
+    assert D.draw(s, np.zeros((480, 640, 3), np.uint8)).shape == (D.H, D.W, 3)

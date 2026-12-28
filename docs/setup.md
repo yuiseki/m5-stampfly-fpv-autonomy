@@ -71,7 +71,7 @@ Always unplug the USB cable from the StampFly before flying.
 ## Tests
 
 ```sh
-.venv/bin/python -m pytest -q host/tests        # computer side: messages, commands, flight scenarios, video, floor steps
+.venv/bin/python -m pytest -q host/tests dashboard/tests   # computer side: messages, commands, flight scenarios, video, floor steps
 make -C firmware/app/test test                  # logic of the vehicle's app, on the computer
 make -C protocol/test test                      # layout of the messages
 ```

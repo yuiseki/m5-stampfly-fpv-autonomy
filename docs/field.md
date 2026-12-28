@@ -66,18 +66,14 @@ When an access point it was connected to disappears, the XIAO keeps calling it f
 
 ## Watch it on the Raspberry Pi's screen
 
-With the bridge plugged into the Raspberry Pi, its screen can show the video and the telemetry. No desktop is needed: it draws straight to the framebuffer (`/dev/fb0`). Our screen is 720×480.
+With the bridge plugged into the Raspberry Pi, its screen can show the video and the telemetry:
 
 ```sh
 scripts/field_pi.sh watch               # access point and video, no recording
 scripts/field_pi.sh dashboard           # show it (dashboard off to stop)
 ```
 
-You can turn the vehicle on and off at any time. To record as well, use `up 127.0.0.1` instead of `watch`.
-
-The video gets a horizon line from the vehicle's attitude. On the right are state, battery, height and link rates, and below them the four motors and the last 30 seconds of height and yaw force (the difference between the diagonal motor pairs). It only watches, and sends nothing but the signal that keeps the connection. It uses the bridge, so stop it before you fly from the same Raspberry Pi. At 30 updates a second it takes about half of one core on a Raspberry Pi 5.
-
-After 5 minutes without telemetry and video a bouncing logo appears as a screen saver. A touch, telemetry or video ends it. Change the time with `dashboard.py --saver <seconds>` (0 turns it off). The logo is a PNG with an alpha channel, `~/images/dvd-logo.png` or the one given with `--logo`. There is none in this repository, and without one the word "StampFly" bounces.
+To record as well, use `up 127.0.0.1` instead of `watch`. The dashboard uses the bridge, so stop it before you fly from the same Raspberry Pi. What it shows, the parts of our Raspberry Pi with its display and battery, and how to set the display up: [dashboard/](../dashboard/README.md).
 
 If services that use Bluetooth or Wi-Fi get in the way, list them in `FIELD_PAUSE` in `local.env`. `up` stops them and `down` starts them again.
 

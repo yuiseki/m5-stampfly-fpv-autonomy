@@ -60,6 +60,10 @@ VGA (640×480)、41 fps の映像は Wi-Fi で PC (Raspberry Pi でもよい) �
 
 機体が無くても、シミュレーターでの訓練と試験はできます。
 
+<a href="dashboard/README.ja.md"><img src="dashboard/images/stampfly-in-hand.webp" width="480" alt="手で StampFly の向きを変えると、その映像とテレメトリが Raspberry Pi の小さな画面に出る"></a>
+
+[ダッシュボード](dashboard/README.ja.md) は、映像とテレメトリを Raspberry Pi の小さな画面にその場で出します。ドローンが無くても試せます。
+
 カメラだけに興味がある方へ: XIAO は、単体でも、VGA (640×480)、約 41 fps、遅延 約 27 ms の小さなデジタル FPV カメラとして使えます ([firmware/xiao](firmware/xiao/README.ja.md))。
 
 ### ゲートの作り方
@@ -120,6 +124,7 @@ scripts/build.sh xiao    && scripts/flash.sh xiao
 | [docs/hardware.ja.md](docs/hardware.ja.md) | XIAO の取り付けと給電 |
 | [firmware/xiao](firmware/xiao/README.ja.md) | XIAO だけをデジタル FPV カメラとして使う (ビルド、設定、受信プログラムの書き方) |
 | [docs/camera.ja.md](docs/camera.ja.md) | 映像の送り方と受け方、映像が来ないときの調べ方、レンズの校正 |
+| [dashboard/](dashboard/README.ja.md) | Raspberry Pi の小さな画面に出す、映像とテレメトリ。部品表もある |
 | [docs/flying.ja.md](docs/flying.ja.md) | ESP-NOW での飛ばし方、操縦の方式、安全の仕組み、作者が変えた設定 |
 | [docs/field.ja.md](docs/field.ja.md) | Raspberry Pi で場所を選ばず飛ばす構成、出先での書き込み、無線の問題 |
 | [docs/sim/gate-state.ja.md](docs/sim/gate-state.ja.md) | 方式 (角の検出、状態推定、方策) と、訓練と飛行の手順 |
@@ -142,6 +147,7 @@ scripts/build.sh xiao    && scripts/flash.sh xiao
 | `protocol/` | ESP-NOW の電文の定義 |
 | `host/` | PC 側の Python (`sfa`: 指令とテレメトリ、`xcam`: 映像の受信) と道具 |
 | `sim/` | シミュレーター、訓練、評価、方策を飛ばす道具 |
+| `dashboard/` | 映像とテレメトリを小さな画面に出す |
 | `calib/` | 作者の XIAO のレンズの校正値 |
 | `viz/` | ブラウザで機体の姿勢を見るビューアー |
 

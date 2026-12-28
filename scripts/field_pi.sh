@@ -95,7 +95,7 @@ case "${1:-}" in
     systemctl --user stop "$DASH" 2>/dev/null || true
     systemctl --user reset-failed "$DASH" 2>/dev/null || true
     [ "${2:-}" = off ] && exit 0
-    systemd-run --user --unit="$DASH" --collect -q -p Restart=on-failure -p RestartSec=2 --working-directory="$ROOT" "$PY" host/tools/dashboard.py
+    systemd-run --user --unit="$DASH" --collect -q -p Restart=on-failure -p RestartSec=2 --working-directory="$ROOT" "$PY" -m dashboard
     sleep 2; systemctl --user is-active "$DASH" ;;
   *) sed -n '2,22p' "$0"; exit 2 ;;
 esac
