@@ -17,7 +17,7 @@ Nobody is steering. The drone finds the gate in its own video ([how it works](#h
 | Task | Real vehicle | Simulation |
 |---|---|---|
 | Take off, find the gate, fly through it once, land behind it | Works. 8 of the 10 flights on 2026-12-27 went through, all computed on a Raspberry Pi 5. The last two did not touch the gate and did not jump up behind it | 40 of 40 |
-| Three laps through the same gate, round its side | Not yet. 6 flights on 2026-12-28: three passed the gate once, none finished the first lap | 143 of 160 |
+| Three laps through the same gate, round its side | Not yet. 7 flights on 2026-12-28: four passed the gate once, none finished the first lap | 143 of 160 |
 
 The software changed between flights, so the real numbers are a record of what happened, not a success rate. Every flight, the failed ones included, is in the [flight log](docs/sim/flight-log.md) with what we found out about the cause.
 

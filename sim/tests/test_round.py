@@ -176,3 +176,33 @@ def test_a_moment_outside_the_free_space_is_no_reason_to_land():
     assert out(0.0, -0.2, 1.8) is None and out(0.3, -0.2, 1.7) is None and out(0.32, -0.2, 1.3) is None
     assert out(1.0, -0.2, 1.7) is None and "out of the free space" in out(1.41, -0.2, 1.7)
     assert "out of the free space" in fly.Keep(1.7, 1.2, 0.6, 1.6)(0.0, 0.0, -1.3)
+
+
+def heights(tof, z):
+    return SimpleNamespace(tof_bottom_mm=tof, pos=(0.0, 0.0, -z))
+
+
+def test_a_false_range_behind_the_gate_does_not_land_it():
+    from stampfly_fpv.runner import Limits
+    low = Limits()
+    row = [250, 0, 49, 49, 37, 57, 46, 0, 45, 45, 0, 45, 42, 45, 45, 665]                     # 2026-12-28 17:21, 0.82 m up
+    assert all(low(0.02 * i, heights(t, 0.82)) is None for i, t in enumerate(row))
+
+
+def test_really_too_low_it_lands():
+    from stampfly_fpv.runner import Limits
+    assert "too low" in Limits()(0.0, heights(224, 0.41))                                       # flight 6: its own height came down as well
+    low = Limits()
+    said = [low(0.02 * i, heights(0 if i % 3 else 120, 0.82)) for i in range(60)]                # or the range stays low, whatever it believes
+    assert said[0] is None and "too low" in said[51] and all(w is None for w in said[:50])
+    assert "too high" in Limits()(0.0, heights(1600, 1.6))
+
+
+def test_the_position_is_asked_for_by_the_trackers_own_clock():
+    from stampfly_fpv.runner import Limits
+    asked = []
+    def state(t=None):
+        asked.append(t)
+        return SimpleNamespace(p=np.array([-2.5, 0.0, 0.0]))
+    tracker = SimpleNamespace(state=state, filter=SimpleNamespace(over_stand=lambda *_: False))
+    assert "out of the free space" in Limits(tracker, (1.7, 1.2, 0.6, 1.6))(12.0, heights(850, 0.85)) and asked == [None]

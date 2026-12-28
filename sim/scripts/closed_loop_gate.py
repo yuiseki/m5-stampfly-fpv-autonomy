@@ -30,7 +30,7 @@ from stampfly_fpv.deploy import StatePilot  # noqa: E402
 from stampfly_fpv.env import Env  # noqa: E402
 from stampfly_fpv.gate_tracker import IMAGE, GateTracker, corner_finder  # noqa: E402
 from stampfly_fpv.room import Room  # noqa: E402
-from stampfly_fpv.runner import GatePhase, LeavePhase, RoundPhase, gate_ready  # noqa: E402
+from stampfly_fpv.runner import GatePhase, LeavePhase, Limits, RoundPhase, gate_ready  # noqa: E402
 
 
 class Frames:
@@ -68,6 +68,9 @@ def main():
     ap.add_argument("--box", type=float, nargs=5, action="append", default=[], metavar=("FRONT", "BACK", "LEFT", "RIGHT", "HEIGHT"),
                     help="[m] something flat lies here, in the gate's frame (a treadmill under the gate): -0.6 0.6 -0.4 0.3 0.13. "
                          "May be given again: its motor hood is -0.62 -0.2 -0.4 0.3 0.28")
+    ap.add_argument("--limits", type=float, nargs=4, metavar=("FRONT", "BACK", "LEFT", "RIGHT"), help="[m] end the flight where the flight tool would "
+                    "land it: --keep of fly_policy.py, and its checks for too low and too high")
+    ap.add_argument("--min-alt", type=float, default=0.25, help="[m] with --limits: too low, by the range sensor. Over a bed 0.65 m high it needs 0.15")
     ap.add_argument("--room", help="a room measured from photos (stampfly_fpv/room.py): what the downward sensor sees besides the gate's stand, and what "
                     "ends a flight as a collision. Instead of --box and --bed; give the free space with --override course.keep=[...]")
     ap.add_argument("--room-reads", choices=("nearest", "most"), default="nearest", help="with --room: the range is that of the nearest surface in the "
@@ -224,11 +227,13 @@ def main():
             if a.round:
                 phase = RoundPhase(pilot, tr, float(dom.hover_thr), 20.0 * a.laps, env.half, a.hand_over, laps=a.laps, side=int(env.loop_side),
                                    back=dict(zip(("behind", "beside", "front", "speed", "glance"), a.way)), leave=a.leave)
-            kicked = not a.kick
+            kicked, limits = not a.kick, Limits(tr, a.limits, a.min_alt) if a.limits else None
             while True:
                 if not kicked and (Rg.T @ (np.asarray(s.body.pos) - gp))[0] > -a.kick[0]:
                     kicked, s = True, s.replace(body=s.body.replace(vel=s.body.vel.at[2].add(a.kick[1])))
                 kind, out, info = phase.step(now[0], m)
+                if limits and kind == "sticks" and (landed := limits(now[0], m)):
+                    kind, out = "end", landed
                 if kind == "end" and env.guide and isinstance(phase, (GatePhase, RoundPhase)) and out.startswith("through the gate"):
                     phase = LeavePhase(pilot, tr)                    # as the flight tool goes on
                     kind, out, info = phase.step(now[0], m)

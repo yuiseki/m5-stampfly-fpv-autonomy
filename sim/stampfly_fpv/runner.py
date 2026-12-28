@@ -396,6 +396,51 @@ class RoundPhase:
         return "end", "no part of the round would fly", info
 
 
+class Keep:
+    """Out of the free space round the gate? Not for one estimate: the first corners after a long spell without any throw it by up to
+    half a metre for a moment (32 of 120 simulated flights of three laps, all of them well inside). Farther out than `far`, at once."""
+
+    def __init__(self, front, back, left, right, lasting=0.4, far=0.6):
+        self.keep, self.lasting, self.far, self.since = (front, back, left, right), lasting, far, None
+
+    def __call__(self, now, u, v):
+        over = max(d - k for d, k in zip((-u, u, -v, v), self.keep))
+        if over <= 0:
+            self.since = None
+            return None
+        self.since = now if self.since is None else self.since
+        if over > self.far or now - self.since >= self.lasting:
+            return f"out of the free space: {u:+.2f} m behind, {v:+.2f} m right of the gate"
+        return None
+
+
+class Limits:
+    """When the flight tool hands back and lands: out of the free space, too high, or too low. The closed loop flies with the same.
+    Too low by the range sensor alone is not enough at once: just behind the gate it read 3 to 6 cm for 0.3 s with the vehicle 0.8 m up,
+    and one such reading landed a flight that had just passed cleanly (2026-12-28 17:21). The vehicle's own height, which follows the ranges
+    unless they jump by more than 0.7 m, has to be low as well; or the ranges stay low for `lasting` s, zeros (no range) in between or not."""
+
+    def __init__(self, tracker=None, keep=None, min_alt=0.25, max_alt=1.5, lasting=1.0, near=0.2):
+        self.tracker, self.keep, self.min_alt, self.max_alt = tracker, Keep(*keep) if keep else None, min_alt, max_alt
+        self.lasting, self.near, self.since = lasting, near, None
+
+    def __call__(self, now, telem):
+        tof = telem.tof_bottom_mm / 1000
+        if tof > self.max_alt:
+            return f"too high: tof {1000 * tof:.0f} mm"
+        est = self.tracker.state() if self.tracker else None        # by the tracker's own clock: `now` is another one
+        if self.keep and est is not None and (why := self.keep(now, float(est.p[0]), float(est.p[1]))):
+            return why
+        over_stand = est is not None and self.tracker.filter.over_stand(est.p[0], 0.08, est.p[1])      # the range is to what the gate stands on
+        if tof >= self.min_alt or over_stand:
+            self.since = None
+        elif tof > 0:
+            self.since = now if self.since is None else self.since
+            if -telem.pos[2] < self.min_alt + self.near or now - self.since >= self.lasting:
+                return f"too low: tof {1000 * tof:.0f} mm, {-telem.pos[2]:.2f} m by its own estimate"
+        return None
+
+
 def gate_ready(state, half):
     """Good enough to hand the sticks to a state policy: sure of the position, just corrected, in front of the gate."""
     return (state is not None and state.age < 0.15 and state.std[:3].max() < 0.05 and state.std[6] < np.radians(5)

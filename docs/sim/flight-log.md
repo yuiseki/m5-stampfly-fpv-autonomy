@@ -9,7 +9,7 @@ Every flight of a learned policy on the real vehicle, with the failures and what
 | 2026-12-08 to 25 | Student policy, straight from images to sticks | 6 flights, 0 passes |
 | 2026-12-26 | Position from the gate's corners | 3 of 7 passed |
 | 2026-12-27 | The same, computed on a Raspberry Pi 5 alone | 8 of 10 passed. The last two without touching the gate and without a sudden climb |
-| 2026-12-28 | Three laps through one gate | 6 flights, none did three laps. Three passed the gate once |
+| 2026-12-28 | Three laps through one gate | 7 flights, none did three laps. Four passed the gate once |
 
 The program or its settings changed between flights, so none of these numbers is a success rate.
 
@@ -203,3 +203,13 @@ Passed the gate, went round to the right for 1.5 s, sank to 0.41 m on the way an
 - Two faults in `gate_filter.py`. Behind the stool the range sensor gave nothing for 0.14 s; the filter then had nothing to compare the next range with and kept the wrong floor. And it took the fast descent that followed for a floor that rises step by step, so it went on sinking.
 - Both are fixed. With the recording replayed, the filter's height now stays within 6 cm of the vehicle's own.
 - In the simulator the fixed version flew three laps in 117 of 120 flights, 80 of them with the estimate error of flight 5. This has not been flown yet.
+
+### Flight 7
+
+Passed the gate cleanly, braked where it should, and was landed at once, 0.6 s behind the gate, by our own check for "too low".
+
+- Before it, we flew the laps in the simulator with a model of the room made from photos. There the vehicle ran into a chair 0.77 m behind the gate in most of the failed runs, so it now brakes 0.12 m behind the gate instead of 0.35 m ([Your own room in the simulator](gate-state.md#your-own-room-in-the-simulator)). In the flight it slowed down short of the chair.
+- For 0.3 s the range sensor read 37 to 57 mm, with the vehicle 0.82 m up. Such readings came in the same place in flights 2 and 4. The vehicle rejected them, as it has since the fix after flight 4. The flight tool did not: one range below 0.25 m was enough to land.
+- The simulator already had these false readings, but not the flight tool's landing check, so it could not show this.
+- Fix: a low range now lands the vehicle only if its own height is low too, or if the range stays low for 1 s. The check is one piece of code (`Limits` in `runner.py`) that the flight tool and `closed_loop_gate.py --limits` share.
+- In the simulator, with the room and this check: the old rule landed all 20 flights at the same place as the real one. With the new rule 79 of 80 did three laps with the estimate error of flight 5, and 36 of 40 without it. This has not been flown yet.
