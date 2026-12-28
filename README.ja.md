@@ -6,11 +6,11 @@
 
 飛ばす方策はすべてシミュレーションで訓練し、Raspberry Pi 5 かノート PC で動かします。ファームウェア、無線の通信、シミュレーター、訓練、飛行の道具が、すべてこのリポジトリに入っています。
 
-| XIAO ESP32-S3 Sense を載せた StampFly | シミュレーションの中で、映像からゲートの角を見つけて (丸印) くぐる |
+| XIAO ESP32-S3 Sense を載せた StampFly | 初めて実物のゲートをくぐったとき (2026-12-26) |
 |---|---|
-| <img src="docs/images/hardware/xiao-on-stampfly-oblique.png" width="360" alt="XIAO ESP32-S3 Sense を載せた M5 StampFly"> | <img src="docs/images/sim/gate-corners.gif" width="400" alt="シミュレーションの機体のカメラの映像。ゲートの角に丸印が付き、機体がゲートをくぐる"> |
+| <img src="docs/images/hardware/xiao-on-stampfly-oblique.png" width="360" alt="XIAO ESP32-S3 Sense を載せた M5 StampFly"> | <img src="docs/images/flights/first-pass.gif" width="480" alt="部屋の中で浮いている小さなドローンが、丸椅子に載せた牛乳パックの四角いゲートをくぐり、向こう側で上昇する"> |
 
-左は実物の機体です ([取り付けと給電](docs/hardware.ja.md))。右はシミュレーションで、実機の飛行ではありません ([方式](docs/sim/gate-state.ja.md))。
+誰も操縦していません。ドローンが自分の映像からゲートを見つけています ([仕組み](#仕組み)、[取り付けと給電](docs/hardware.ja.md))。速さは実際のままです。スマートフォンの動画を切り抜き、揺れを抑えています。
 
 ## いまの到達点 (2026-12-28)
 
@@ -45,6 +45,10 @@ VGA (640×480)、41 fps の映像は Wi-Fi で PC (Raspberry Pi でもよい) �
 1. **角を見つける。** 描いた画像だけで訓練した小さな U-Net が、ゲートの 8 つの角を見つけます (Raspberry Pi 5 で 1 枚 22〜25 ms)。
 2. **機体の位置を求める。** カルマンフィルタが、角と、機体の姿勢、光学フロー、高さを組み合わせます。ここは学習しません。
 3. **飛ぶ。** JAX のシミュレーターで PPO を使って訓練した小さなネットワークが、推定した状態だけを見て、傾きと機首の向きを決めます。上下の速さは計算式が決め、機体のファームウェアが保ちます。
+
+<img src="docs/images/sim/gate-corners.gif" width="400" alt="シミュレーションの機体のカメラの映像。ゲートの角に丸印が付き、機体がゲートをくぐる">
+
+シミュレーターの中で 1〜3 を動かしたときの、機体のカメラの映像です。丸印は、ネットワークが見つけた角です。
 
 失敗したときに、どの段が誤ったのかを分けられます。以前の、映像から直接スティックを出す方式は、実機の 6 飛行で一度もゲートを通れず、画像を見間違えたのか操縦を誤ったのかも分けられませんでした。構成は [tAInyPilot](https://www.youtube.com/watch?v=Xip9WiQ0mCw) を参考にしています。詳しくは [docs/sim/gate-state.ja.md](docs/sim/gate-state.ja.md) にあります。
 

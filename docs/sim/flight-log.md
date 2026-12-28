@@ -2,7 +2,7 @@
 
 English | [日本語](flight-log.ja.md)
 
-Every flight of a learned policy on the real vehicle, with the failures and what we found out about their causes. Unless noted otherwise, the numbers are measurements from the flight records (`flights/<time>-policy.csv`, telemetry at 50 Hz) and the XIAO's video. We do not show pictures of the room.
+Every flight of a learned policy on the real vehicle, with the failures and what we found out about their causes. Unless noted otherwise, the numbers are measurements from the flight records (`flights/<time>-policy.csv`, telemetry at 50 Hz) and the XIAO's video.
 
 | Date | Method | Result |
 |---|---|---|
@@ -103,6 +103,10 @@ After this flight we gave up going straight from images to sticks.
 ## 2026-12-26: position from the corners, the first passes
 
 The gate of milk cartons (opening 42.5 cm, `setup=milk_carton_gate`) on a round stool, starting 1.1 m in front of it, no external camera. **3 of 7 flights passed and landed on the other side.**
+
+<img src="../images/flights/first-pass.gif" width="480" alt="The first pass: the drone flies through the gate of milk cartons and rises behind it">
+
+The first pass, at real speed.
 
 | Flight | Result |
 |---|---|

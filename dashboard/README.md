@@ -12,7 +12,7 @@ The StampFly in the hand sends its video, VGA (640×480) at 41 fps, over Wi-Fi a
 
 ![The dashboard: the camera's view with a horizon line at the upper left, state, battery, height and links on the right, motors and two charts below](images/screenshot.png)
 
-(The numbers in this picture are the record of a real flight. The view comes from the simulator, since we do not publish pictures of our room. It runs at 12 fps, so the dashboard warns in red.)
+(The numbers in this picture are the record of a real flight. The view is a video from the simulator. It runs at 12 fps, so the dashboard warns in red.)
 
 | Part | What you see |
 |---|---|

@@ -6,11 +6,11 @@ Autonomous indoor FPV flight for a palm-sized drone. An [M5 StampFly](https://do
 
 The flight policy is trained entirely in simulation and runs on a Raspberry Pi 5 or a laptop. Everything is here: firmware, radio link, simulator, training, and the flight tools.
 
-| StampFly with the XIAO ESP32-S3 Sense | In the simulator: finding the gate's corners (circles) and flying through |
+| StampFly with the XIAO ESP32-S3 Sense | The first pass through the real gate, 2026-12-26 |
 |---|---|
-| <img src="docs/images/hardware/xiao-on-stampfly-oblique.png" width="360" alt="M5 StampFly with a XIAO ESP32-S3 Sense on top"> | <img src="docs/images/sim/gate-corners.gif" width="400" alt="View of the simulated vehicle's camera. The gate's corners are circled and the vehicle flies through the gate"> |
+| <img src="docs/images/hardware/xiao-on-stampfly-oblique.png" width="360" alt="M5 StampFly with a XIAO ESP32-S3 Sense on top"> | <img src="docs/images/flights/first-pass.gif" width="480" alt="A small drone hovers in a room, flies through a square gate of milk cartons on a stool, and rises behind it"> |
 
-The picture on the left is the real vehicle ([mounting and power](docs/hardware.md)). The one on the right is a simulation, not a real flight ([how it works](docs/sim/gate-state.md)).
+Nobody is steering. The drone finds the gate in its own video ([how it works](#how-it-works), [mounting and power](docs/hardware.md)). Real speed, cropped and steadied from a phone video.
 
 ## Where it stands (2026-12-28)
 
@@ -45,6 +45,10 @@ The video, VGA (640×480) at 41 fps, goes to the computer over Wi-Fi, and comman
 1. **Find the corners.** A small U-Net, trained on rendered images only, finds the gate's 8 corners (22 to 25 ms per image on a Raspberry Pi 5).
 2. **Work out where the vehicle is.** A Kalman filter combines the corners with the vehicle's attitude, optical flow and height. Nothing is learned here.
 3. **Fly.** A small network, trained with PPO in a JAX simulator, sees only that estimated state and asks for tilt and heading. A formula sets the climb rate, and the vehicle's own firmware holds it.
+
+<img src="docs/images/sim/gate-corners.gif" width="400" alt="View of the simulated vehicle's camera. The gate's corners are circled and the vehicle flies through the gate">
+
+Steps 1 to 3 in the simulator, seen by the simulated camera. The circles are the corners the network found.
 
 When a flight fails, the three steps show which part was wrong. An earlier version went straight from pixels to sticks: it never passed the real gate in 6 flights, and we could not tell whether it had misjudged the image or the flying. The structure follows [tAInyPilot](https://www.youtube.com/watch?v=Xip9WiQ0mCw). Details: [docs/sim/gate-state.md](docs/sim/gate-state.md).
 
