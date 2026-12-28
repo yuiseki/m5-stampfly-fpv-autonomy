@@ -337,7 +337,8 @@ class BackPhase:
                 or a == 2 and seen and p[0] < self.way[2][0] + 0.25):
             self.at = a = a + 1
         ready = a == 3 and gate_ready(s, 0.0) and abs(p[1]) < 0.15 and p[0] < -0.7 and np.hypot(*v) < 0.35 and abs(s.yaw) < 0.2
-        ready = ready and getattr(telem, "late", 0.0) < self.LATE
+        # and at the gate's height: from 0.2 m below it the upper corners are out of the picture, and what is left decides little
+        ready = ready and getattr(telem, "late", 0.0) < self.LATE and abs(s.p[2]) < 0.10
         self.sure = (now if self.sure is None else self.sure) if ready else None
         if ready and now - self.sure > 0.15:
             return "end", "in front again", info

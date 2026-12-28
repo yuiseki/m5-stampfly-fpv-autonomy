@@ -275,7 +275,7 @@ def climb_to(left, fast):
     return max(-0.2, min(0.4, 1.5 * left)) if fast else max(-0.2, min(0.2, left))
 
 
-def may_go(flying, left, ready, at_least=0.4, within=0.15, lag=0.0):
+def may_go(flying, left, ready, at_least=0.4, within=0.08, lag=0.0):
     """Off to the gate? It is found, and the height is near enough: in the simulation 65 of 80 passes from 10 cm too low, 67 from the
     right height, 58 from 20 cm too low. Every second of hovering only gives the vehicle time to turn and drift."""
     # lag [s]: how old the commands are that the vehicle has. Up to 1 s in the hover before a pass (2026-12-27 18:58), 0.02 to 0.05 usually

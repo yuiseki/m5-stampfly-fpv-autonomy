@@ -1,4 +1,4 @@
-Simulator only: SILS_STOOL="from to height ..." raises the floor between pairs of distances from the take-off point, for the ToF and the flow. SILS_STRAY="from to range ..." makes the ToF read a value of its own there.
+Simulator only: SILS_STOOL="from to height ..." raises the floor between pairs of distances from the take-off point, for the ToF and the flow. SILS_STRAY="from to range ..." makes the ToF read a value of its own there. SILS_ROOM=<file> gives the floor as a grid of heights in the world, for flights that do not go straight, and SILS_NOTHING="x0 x1 y0 y1 range ..." boxes in which the ToF reads a few centimetres or nothing.
 --- a/simulator/sils/devices/virtual_board.cpp
 +++ b/simulator/sils/devices/virtual_board.cpp
 @@ -34,6 +34,7 @@
@@ -20,18 +20,49 @@ Simulator only: SILS_STOOL="from to height ..." raises the floor between pairs o
          return sils_pmw3901::xfer(tx, rx, (int)nbytes);
 --- a/simulator/sils/plant/plant.cpp
 +++ b/simulator/sils/plant/plant.cpp
-@@ -22,6 +22,7 @@
+@@ -22,6 +22,8 @@
  
  #include <cmath>
  #include <cstdio>
 +#include <cstdlib>
++#include <vector>
  
  namespace sils {
  
-@@ -901,15 +902,54 @@
+@@ -901,15 +903,110 @@
  // tof — 下向き距離。ESKF: height = distance·cosR·cosP、観測 −height。よって
  // distance = −pos_z/(cosR·cosP)。水平ホバー(高度0.5)で 0.5 m。
  // -----------------------------------------------------------------------------
++// SILS_ROOM=<file>: what lies on the floor, as heights [m] on a grid in the world's x and y. The file: float32 x0, y0, cell [m], int32 nx, ny,
++// then nx * ny float32, x first. For flights that do not go straight (laps): a treadmill, a stool, a bed beside the way.
++static float sils_room_height(float x, float y)
++{
++    static std::vector<float> g;
++    static float x0 = 0.0f, y0 = 0.0f, cell = 1.0f;
++    static int nx = 0, ny = 0;
++    static const bool have = [] {
++        const char* p = std::getenv("SILS_ROOM");
++        std::FILE* f = p ? std::fopen(p, "rb") : nullptr;
++        if (!f) return false;
++        float h[3];
++        int n[2];
++        bool ok = std::fread(h, 4, 3, f) == 3 && std::fread(n, 4, 2, f) == 2 && n[0] > 1 && n[1] > 1 && n[0] * n[1] < 4000000;
++        if (ok) {
++            x0 = h[0], y0 = h[1], cell = h[2], nx = n[0], ny = n[1];
++            g.resize((size_t)nx * ny);
++            ok = std::fread(g.data(), 4, g.size(), f) == g.size();
++        }
++        std::fclose(f);
++        return ok;
++    }();
++    if (!have) return 0.0f;
++    const float fx = (x - x0) / cell, fy = (y - y0) / cell;
++    if (fx < 0.0f || fy < 0.0f || fx >= nx - 1 || fy >= ny - 1) return 0.0f;
++    const int i = (int)fx, j = (int)fy;
++    const float a = fx - i, b = fy - j;
++    return (1 - a) * (1 - b) * g[i * ny + j] + a * (1 - b) * g[(i + 1) * ny + j] + (1 - a) * b * g[i * ny + j + 1] + a * b * g[(i + 1) * ny + j + 1];
++}
++
 +// SILS_STOOL="from to height ...": between these distances from where it took off the floor is this much higher. Up to eight of them,
 +// the highest counts; one narrower than 5 cm is a stray reading and has no edge.
 +float sils_stool_height(float x, float y)
@@ -51,7 +82,25 @@ Simulator only: SILS_STOOL="from to height ..." raises the floor between pairs o
 +        const float w = q[1] - q[0] < 0.05f ? 0.001f : 0.15f, in = std::fmin(r - q[0], q[1] - r) / w + 0.5f;
 +        top = std::fmax(top, q[2] * std::fmax(0.0f, std::fmin(1.0f, in)));
 +    }
-+    return top;
++    return std::fmax(top, sils_room_height(x, y));
++}
++
++// SILS_NOTHING="x0 x1 y0 y1 range ...": in these boxes of the world the ToF reads this (a few centimetres, as the real one does behind a stool),
++// and nothing at all every fourth time; a range of 0: nothing at all. Up to six of them.
++static float sils_nothing(float x, float y, double time, float otherwise)
++{
++    static float s[30] = {};
++    static const int n = [] {
++        const char* e = std::getenv("SILS_NOTHING");
++        int k = 0, used = 0;
++        while (e && k < 30 && std::sscanf(e, "%f%n", &s[k], &used) == 1) { e += used; k++; }
++        return k / 5;
++    }();
++    for (int i = 0; i < n; i++) {
++        const float* q = s + 5 * i;
++        if (x > q[0] && x < q[1] && y > q[2] && y < q[3]) return (int)(time * 30.0) % 4 == 0 ? 0.0f : q[4];
++    }
++    return otherwise;
 +}
 +
 +// SILS_STRAY="from to range ...": between these distances from where it took off the ToF reads this, whatever is below.
@@ -76,12 +125,20 @@ Simulator only: SILS_STOOL="from to height ..." raises the floor between pairs o
      Vec3 e = t.q_nb.to_euler();             // x=roll, y=pitch, z=yaw
      float denom = std::cos(e.x) * std::cos(e.y);
 -    float dist = (std::fabs(denom) > 1e-3f) ? (-t.pos_ned.z / denom) : -t.pos_ned.z;
-+    const float above = -t.pos_ned.z - sils_stool_height(t.pos_ned.x, t.pos_ned.y);
++    // tilted, it looks ahead or to the side: 0.15 m at 0.8 m with 10 deg, which is a stool's edge sooner or later
++    const float dx = std::cos(e.z) * std::sin(e.y) * std::cos(e.x) + std::sin(e.z) * std::sin(e.x);
++    const float dy = std::sin(e.z) * std::sin(e.y) * std::cos(e.x) - std::cos(e.z) * std::sin(e.x);
++    float top = 0.0f;
++    for (int k = 0; k < 2 && denom > 0.3f; k++) {
++        const float along = (-t.pos_ned.z - top) / denom;
++        top = sils_stool_height(t.pos_ned.x + along * dx, t.pos_ned.y + along * dy);
++    }
++    const float above = -t.pos_ned.z - top;
 +    float dist = (std::fabs(denom) > 1e-3f) ? (above / denom) : above;
  
      sf::TofData out{};
 -    out.distance = dist;
-+    out.distance = dist = sils_stray(t.pos_ned.x, t.pos_ned.y, dist);
++    out.distance = dist = sils_nothing(t.pos_ned.x, t.pos_ned.y, d_->time, sils_stray(t.pos_ned.x, t.pos_ned.y, dist));
      // Validity reflects whether a real target is in range (from the TRUE distance), NOT
      // the noisy reading — a real VL53 sees the surface and reports VALID even with noise.
      // 妥当性は真の距離（実標的が範囲内か）で決める。ノイズで揺れた値ではない。

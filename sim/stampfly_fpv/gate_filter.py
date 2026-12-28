@@ -70,10 +70,20 @@ BLIND, DRIFT = 0.6, 0.15     # after so many seconds without a corner the positi
 FLOW_SD, FLOW_TAU = 0.10, 3.0  # [m/s], [s] the slow error of the flow velocity: seen while the gate is in view, it is taken off after
 MOUNT, MOUNT_SD = np.radians([-12.0, 0.0]), np.radians([6.0, 3.0])     # the camera's pitch and roll in the body, as six flights had them:
                              # -8 to -18 deg and -4 to +2 deg
-ON_TOP, OFF_TOP = 0.075, 0.05   # [m], [s] the range says "over the stand's top" from this far above the middle between it and what lies in front, and
-                             # its end after so long without: over the stool the real one gave nothing for one reading now and then
-EDGE_SD, EDGE_DOUBT = 0.04, 0.30     # [m] how well such an edge tells where the vehicle is, and how wrong the filter may be there, whatever it thinks:
-                             # in the last 0.4 m, where hardly a corner fits, it got 0.24 m ahead of the vehicle (flight 8 of 2026-12-28)
+# The stand under the gate, seen by the range sensor on the way through: the one thing in the last metre that says where the vehicle is.
+# From 13 real passes over a stool 0.58 m high (2026-12-28): the range was 0.41 to 0.61 m over what lies in front, 0.08 to 0.38 m over the stool
+# for 0.24 to 0.52 s, and nothing or 3 to 7 cm behind it in 8 of them. The vehicle's own height is no help: 0.3 m wrong after a bed's edge, it
+# made the treadmill's hood a stool, and the vehicle turned into the post in front of the gate.
+TOP_UNDER, TOP_RANGE = 0.14, 0.15   # [m] over the stand's top: what lies below is higher than its top less this, by the filter's height, and the
+                             # range no longer than from the gate's middle to the top plus this
+TOP_LATE = 0.06              # [m] behind the top's front edge the range first says so (cone, tilt, one telemetry row)
+TOP_END = 0.02               # [m] and behind its back edge it stops saying so
+TOP_SD, TOP_DOUBT = 0.04, 0.30      # [m] how well that tells the place, and how wrong the filter may be there, whatever it thinks
+TOP_AFTER, TOP_LONGEST = 0.30, 1.2  # [s] over it and this long after, the vehicle's own velocity is not believed: it read 1.3 m/s at 0.6 m/s
+                             # over the gate's lower bar 12 cm below, and too little over what the stand stands on. At most so long in all
+STRAY = 0.065                # [m] a range up to this, in flight, is no range
+FLAT_MORE = 0.10             # [m] farther in front of the gate than what the stand stands on, the floor is the floor it started from
+LOCK_AFTER = 15              # pictures with seven corners or more: the camera's mounting angles are known, and they do not change in a flight
 BEHIND, WAIT = 0.03, 0.6     # [s] telemetry older than this is late: until it comes the vehicle is where its orders take it. A picture waits for the
                              # telemetry of its time, but no longer than WAIT
 OBEYS, TILTS = 0.03, 0.07    # [s] an order takes this long to work, and the attitude follows it with this time constant
@@ -96,9 +106,9 @@ class GateFilter:
         # over a table that carries the gate the vehicle's downward sensor measures the table, and its height and
         # climb rate go wrong with it: within this distance of the gate's plane [m] the climb rate is not used, and the
         # range is either to the floor or to the table's top, whichever agrees with the height so far
-        self.stand, self.top = None, float(t.get("height", 0.0))
+        self.stand, self.top_height = None, float(t.get("height", 0.0))
         # what may lie under the vehicle near the gate: the floor, the stand's top, and what the stand itself stands on (a treadmill)
-        self.known = (0.0, self.top) + ((float(t["stands_on"]),) if t.get("stands_on") else ())
+        self.known = (0.0, self.top_height) + ((float(t["stands_on"]),) if t.get("stands_on") else ())
         if cc.get("gate_stand") == "table":
             self.stand = tuple(t[k] + 0.12 if "shape" in t else t["top"] / 2 + 0.12 for k in ("front", "back", "side"))
         # its opening's lower edge, over which it flies too: 7 cm above the stool
@@ -108,6 +118,10 @@ class GateFilter:
         self.steady_climb = bool((cfg.get("estimator") or {}).get("steady_climb", False))
         self.same = SAME_STEADY if self.steady_climb else SAME
         self.edges = (t["front"], t["back"], t["side"]) if self.stand is not None and "shape" in t and self.steady_climb else None
+        # in front of this the floor is flat and the one it started from: there the range is the height (stands_on_front: how far what the
+        # stand stands on reaches in front of the gate)
+        self.flat_from = None if self.stand is None else -(float(t.get("stands_on_front", self.stand[0])) + FLAT_MORE)
+        self.mount_known = None          # the camera's mounting angles, once they are (kept when the filter starts again)
         self.go_on = False               # when lost: False: know nothing until it has started again; True (laps, already past the gate once):
                                          # keep the position, but hold it for so uncertain that the next images decide
         self.use_velocity = True         # False while the vehicle does not estimate it (in the hand, on the floor)
@@ -124,9 +138,14 @@ class GateFilter:
         self.ranges = deque(maxlen=20)   # (t, range to the floor straight down, height, climbed) of the last telemetry rows
         self.climbed = 0.0           # [m] since the start by its climb rate, where that is believed over edges
         self.floor = 0.0             # [m] height of what is under the vehicle above the floor it started from
-        self.beyond = None           # which side of the stand it left last: 1 behind, -1 in front, None: neither yet, or long ago
-        self.edge_t = -np.inf        # when an edge last told the position
-        self.top_since = self.top_last = None    # over the stand's top by the range: from when to when
+        self.edge_t = -np.inf        # when the stand's front edge last told the position
+        self.flat = None             # (when, height, climbed) last over the flat floor in front: there the range is the height
+        self.armed = True            # for the next pass: once in front of the stand, until its front edge has been seen
+        self.top = dict(since=None, last=None, first=None, misses=0)      # over the stand's top by the range
+        self.events = deque(maxlen=50)   # ("on" | "off", when, by how much [m] the stand's top moved the position)
+        self.hold = None             # (from, to, velocity): the vehicle's own velocity is not believed, it flies on as it did
+        self.sharp, self.mounts = 0, []      # pictures with seven corners or more, and the mounting angles then
+        self.locked = False          # the mounting angles
         self.stepped = -np.inf       # when the floor last changed its height
         self.waiting = []                # pictures newer than the newest telemetry
         self.orders = deque(maxlen=150)  # (t, roll, pitch [rad], yaw rate [rad/s]) as sent
@@ -153,7 +172,6 @@ class GateFilter:
         lies under the vehicle: a sudden change of the range is a step of the floor (a treadmill, a mattress), which the
         vehicle's own height and climb rate take for a movement."""
         trust_h, trust_climb, down = True, True, None
-        own_height = height
         if tof is not None:
             down = float(tof) * np.cos(att[0]) * np.cos(att[1])
             if self.steady_climb and self.tel:                        # its own movement is no step of the floor
@@ -182,6 +200,13 @@ class GateFilter:
                         self.ranges.pop()
                 else:
                     self.ranges.append((t, down, down + self.floor, self.climbed))
+            if self._on_flat_floor() and tof > STRAY and trust_h:     # nothing lies there: no step it has counted wrongly lasts
+                # unless the place is wrong: a height 12 cm from the one of a moment ago is not over the floor (one wild picture put
+                # the vehicle 0.3 m back, over the hood it was flying over, 2026-12-28 22:16)
+                was = None if self.flat is None or t - self.flat[0] > 1.0 else self.flat[1] + self.climbed - self.flat[2]
+                if was is None or abs(down - was) < 0.12:
+                    self.floor = 0.0
+                    self.flat = (t, down, self.climbed)
             height = down + self.floor
             trust_climb = self.steady_climb or t > self.stepped + CLIMB_WRONG
         self.tel.append((t, np.asarray(att, float), np.asarray(vel, float), float(height), trust_h, trust_climb,
@@ -189,41 +214,59 @@ class GateFilter:
         while self.waiting and (self.waiting[0][0] <= t + BEHIND):
             self._frame(*self.waiting.pop(0))
         if tof is not None and self.edges and self.x is not None:
-            self._edge(t, float(own_height) - down if tof > 0.0 else None)
+            self._stand_top(t, down if tof > STRAY else None)
 
-    def _edge(self, t, under):
-        """The stand's edges pass below: the vehicle is there, whatever the filter thinks. `under`: height of what lies below, by the vehicle's own
-        height, or None without a range. Its top is far above anything else on the way through the gate."""
-        if self.x[PU] < -0.6:
-            self.beyond = None                                               # round, and in front of it again
-        on = under is not None and self.top - 0.25 + ON_TOP < under < self.top + 0.12
-        if on:
-            if self.top_since is None:
-                self.top_since = t
-                self._at_edge(t, t, entering=True)
-            self.top_last = t
-        elif self.top_since is not None and t - self.top_last > OFF_TOP:
-            if self.top_last - self.top_since > 0.1:
-                self._at_edge(t, self.top_last, entering=False)
-            self.top_since = None
+    def _on_flat_floor(self):
+        return self.x is not None and self.flat_from is not None and self.x[PU] < self.flat_from and abs(self.x[PV]) < 0.8
 
-    def _at_edge(self, now, t, entering):
-        now = max(now, self.t)                                               # pictures newer than this range have been used already
+    def _stand_top(self, t, down):
+        """The stand's top passes below on the way through the gate. down: the range straight down [m], or None without one."""
+        now = max(t, self.t)
         s = self.state(now)
         front, back, side = self.edges
-        way = 1 if s.v[0] > 0 else -1
-        if abs(s.v[0]) < 0.1 or abs(s.p[1]) > side + 0.1 or not -front - 0.35 < s.p[0] < back + 0.45:
+        if s.p[0] < -front - 0.35:
+            self.armed = True                                                # in front of it (again)
+        top = self.top
+        # its height: as last measured over the flat floor in front, if that is not long ago, and what it has climbed since
+        high = self.hgate - s.p[2]
+        if self.flat is not None and t - self.flat[0] < 3.0:
+            high = self.flat[1] + float(np.clip(self.climbed - self.flat[2], -0.15, 0.15))
+        over = down is not None and down < self.hgate - self.top_height + TOP_RANGE and high - down > self.top_height - TOP_UNDER
+        if top["since"] is None:
+            coming = self.armed and -front - 0.45 < s.p[0] < back + 0.20 and abs(s.p[1]) < side + 0.14 and s.v[0] > 0.15
+            if not (over and coming):
+                top["first"] = None
+                return
+            if top["first"] is None:                                         # one such range can be anything
+                top["first"] = t
+                return
+            top.update(since=top["first"], last=t, first=None, misses=0)
+            self.armed, self.edge_t = False, now
+            v = np.array(s.v[:2], float)
+            self.hold = (top["since"], top["since"] + TOP_LONGEST, v)
+            self._put(now, -(front - TOP_LATE) * self._chord(s.p[1], side) + s.v[0] * (now - top["since"]) - s.p[0], "on")
             return
-        if entering and (self.beyond == way or now - self.edge_t < 0.3):     # just off it that way: a false range, not the stand
-            return
-        self.beyond, self.edge_t = None if entering else way, now
-        round_ = np.sqrt(max(1.0 - (s.p[1] / side) ** 2, 0.25))              # a round one is shorter beside its middle
-        edge = -front if entering == (s.v[0] > 0) else back
+        if over:
+            top.update(last=t, misses=0)
+        else:
+            top["misses"] += 1
+        if top["misses"] >= 2 or t - top["since"] > TOP_LONGEST - TOP_AFTER:
+            if t - top["since"] <= TOP_LONGEST - TOP_AFTER and top["last"] - top["since"] >= 0.08:
+                self._put(now, (back + TOP_END) * self._chord(s.p[1], side) + s.v[0] * (now - top["last"]) - s.p[0], "off")
+            self.hold = (self.hold[0], min(self.hold[1], t + TOP_AFTER), self.hold[2])
+            top.update(since=None, last=None, first=None, misses=0)
+
+    @staticmethod
+    def _chord(v, side):
+        return np.sqrt(max(1.0 - (v / side) ** 2, 0.25))                      # a round top is shorter beside its middle
+
+    def _put(self, now, r, what=""):
+        """The vehicle is r [m] farther behind the gate's plane at `now` than the filter has it."""
+        self.events.append((what, now, float(r)))
         H = np.zeros(N)
         H[PU], H[VU] = 1.0, max(now - self.t, 0.0)
-        r = edge * round_ + s.v[0] * (now - t) - s.p[0]
-        self.C[PU, PU] += EDGE_DOUBT ** 2
-        self.x, self.C = self._scalar(self.x, self.C, H, r, EDGE_SD)
+        self.C[PU, PU] += TOP_DOUBT ** 2
+        self.x, self.C = self._scalar(self.x, self.C, H, r, TOP_SD)
 
     def order(self, t, roll, pitch, yaw_rate):
         """What the vehicle was told at t: attitude [rad] and yaw rate [rad/s]."""
@@ -303,14 +346,20 @@ class GateFilter:
             F = np.eye(N)
             F[PU, VU] = F[PV, VV] = F[PW, VW] = dt
             F[VU, PSI], F[VV, PSI] = -a[1] * dt, a[0] * dt
+            tm = t0 + (i + 0.5) * dt
+            held = self.hold is not None and self.hold[0] <= tm <= self.hold[1]
+            if held:                                                 # over the stand: on as it flew, whatever its velocity says
+                x[3:5] = self.hold[2]
             x[:3] += x[3:6] * dt
-            x[3:5] += a * dt
+            x[3:5] += 0.0 if held else a * dt
             q = np.zeros(N)
             q[VU] = q[VV] = 0.6 ** 2 * dt
             q[VW] = 1.0 ** 2 * dt
             if t0 + i * dt > self.last_fix + BLIND:              # the errors of the optical flow do not average out
                 q[PU] = q[PV] = DRIFT ** 2 * dt
             q[PSI], q[MP], q[MR], q[K] = 0.004 ** 2 * dt, 0.002 ** 2 * dt, 0.002 ** 2 * dt, 0.05 ** 2 * dt
+            if self.locked:
+                q[MP] = q[MR] = 0.0
             keep = np.exp(-dt / FLOW_TAU)
             F[BX, BX] = F[BY, BY] = keep
             x[[BX, BY]] *= keep
@@ -333,6 +382,8 @@ class GateFilter:
                 r = np.r_[vel[:2] - x[K] * vt - x[[BX, BY]], h - (self.hgate - x[PW]), vel[2] - x[VW]]
                 # rows come at 50 Hz and their errors last longer than one row, hence the wide noise
                 for j, sd in enumerate((0.15, 0.15, 0.08, 0.2)):
+                    if j < 2 and held:
+                        continue
                     if j != 2 and not self.use_velocity or near and (j == 3 and not self.steady_climb or j == 2 and down_range is None):
                         continue
                     if j == 2 and not trust_h or j == 3 and not trust_climb:
@@ -386,6 +437,16 @@ class GateFilter:
         L = np.eye(N) - Kg @ H
         self.x, self.C = x, L @ self.C @ L.T + px ** 2 * Kg @ Kg.T
         self.used, self.last_fix = int(ok.sum()), t
+        if self.used >= 7 and not self.locked:
+            self.sharp += 1
+            self.mounts.append((float(self.x[MP]), float(self.x[MR])))
+        if self.sharp >= LOCK_AFTER and not self.locked:             # they are what they are for the rest of the flight
+            self.locked, self.mount_known = True, tuple(np.median(np.array(self.mounts), 0))
+        if self.locked:
+            self.x[[MP, MR]] = self.mount_known
+            for j in (MP, MR):
+                self.C[j, :] = self.C[:, j] = 0.0
+                self.C[j, j] = np.radians(0.3) ** 2
 
     def _alone(self, t, uv, use, min_corners=5):
         """Position, heading offset and mounting angles from one image alone, whatever the heading. The pose of the flat gate
@@ -400,7 +461,9 @@ class GateFilter:
         F = np.array([[0.0, 0.0, -1.0], [1.0, 0.0, 0.0], [0.0, -1.0, 0.0]])   # its axes in the gate frame
         uv = np.asarray(uv, float)
         n = GC._rays(uv, self.cam)[:, :2]
-        prior, w = np.r_[0.0, 0.0, 0.0, 0.0, MOUNT], np.r_[0.0, 0.0, 0.0, 0.0, 1 / MOUNT_SD]
+        known = self.mount_known is not None
+        prior = np.r_[0.0, 0.0, 0.0, 0.0, self.mount_known if known else MOUNT]
+        w = np.r_[0.0, 0.0, 0.0, 0.0, 1 / (np.radians([1.5, 1.5]) if known else MOUNT_SD)]
 
         tilt, sd = body_rot(att[0], att[1], 0.0), self.pixel_std
         off = tilt @ self.off
@@ -441,13 +504,13 @@ class GateFilter:
 
         q = None
         while len(idx) >= min_corners:
-            begin = [np.r_[-0.9, 0.0, 0.0, 0.0, MOUNT] if q is None else q]          # without a corner: on from where the last fit ended
+            begin = [np.r_[-0.9, 0.0, 0.0, 0.0, prior[4:]] if q is None else q]          # without a corner: on from where the last fit ended
             for r, tr in () if q is not None and len(idx) % 2 else zip(*cv2.solvePnPGeneric(flat[idx].reshape(-1, 1, 3).copy(), n[idx].reshape(-1, 1, 2).copy(), np.eye(3),
                                                   np.zeros(4), flags=cv2.SOLVEPNP_IPPE)[1:3]):
                 C = cv2.Rodrigues(r)[0]
                 p, B = F @ (-C.T @ tr).ravel() + np.array([self.P[0, 0], 0.0, 0.0]), F @ C.T @ _AXES.T
                 if np.isfinite(p).all() and -4.0 < p[0] < -0.1:
-                    begin.append(np.r_[p, np.arctan2(B[1, 0], B[0, 0]), MOUNT])
+                    begin.append(np.r_[p, np.arctan2(B[1, 0], B[0, 0]), prior[4:]])
             cost, q, e = min((fit(b, idx) for b in begin), key=lambda c: c[0])
             px = np.linalg.norm(e[:-2].reshape(-1, 2), axis=1) * self.pixel_std
             fits = np.sqrt((px ** 2).mean()) < 6.0 and np.abs(e[-2:]).max() < 3.0
@@ -482,11 +545,14 @@ class GateFilter:
         sd = np.array([0.1, 0.1, 0.1, 0.3, 0.3, 0.3, np.radians(6), np.radians(3), np.radians(2), 0.25, FLOW_SD, FLOW_SD])
         if min(q[2] for q in self.starts) < 5:                      # sideways and heading are hard to tell apart then
             sd[[PU, PV, PSI]] = 0.2, 0.4, np.radians(25)
+        if self.mount_known is not None:
+            x[[MP, MR]], sd[[MP, MR]], self.locked, self.sharp = self.mount_known, np.radians(0.3), True, LOCK_AFTER
         self.x, self.C, self.t, self.last_fix = x, np.diag(sd ** 2), t, t
         self.starts = []
 
     def _doubt(self):
-        self.C = self.C + np.diag(np.array([0.3, 0.3, 0.05, 0.2, 0.2, 0.0, np.radians(5), np.radians(1), np.radians(1), 0.1, 0.0, 0.0]) ** 2)
+        mount = 0.0 if self.locked else np.radians(1)
+        self.C = self.C + np.diag(np.array([0.3, 0.3, 0.05, 0.2, 0.2, 0.0, np.radians(5), mount, mount, 0.1, 0.0, 0.0]) ** 2)
 
     def _check(self, t, uv, use):
         """Is it lost? Compared with what the image alone says: ten images in a row that put the vehicle elsewhere, or,

@@ -455,69 +455,99 @@ def test_the_floor_behind_the_stool_is_found_after_a_gap_in_the_ranges():
     assert f.floor < 0.03
 
 
-def over_the_stool(ahead, vu=0.5, high=0.82, false_ranges=True, v=0.0, back_at=None, hood=0.28, again=False, laps=1):
-    """Flown over hood, stool and what lies behind it without a corner, by a filter that thinks it is `ahead` m farther than it is."""
+def over_the_stool(ahead, vu=0.5, high=0.82, false_ranges=True, v=0.0, hood=0.28, again=False, laps=1, own=0.0, wrong_from=-0.5):
+    """From the floor in front over hood, gap, stool and what lies behind it, by a filter that from `wrong_from` on, without a corner, thinks it is
+    `ahead` m farther than it is. The vehicle's own height is `own` m too high. Rows of (where it is, the filter's error)."""
     cfg = config.load(overrides=["setup=loop_milk_carton_treadmill"])
-    f, u, out, vel = GateFilter(cfg), -0.45, [], vu
+    f, u, out = GateFilter(cfg), -1.0, []
     x = np.zeros(N)
-    x[[0, 1, 2, 3, 9]] = u + ahead, v, f.hgate - high, vu, 1.0
-    for i in range(1, 6):
-        f.telemetry(-0.02 * (6 - i), np.zeros(3), np.array([vu, 0.0, 0.0]), high, tof=high - hood)
+    x[[0, 1, 2, 3, 9]] = u, v, f.hgate - high, vu, 1.0
+    f.telemetry(-0.02, np.zeros(3), np.array([vu, 0.0, 0.0]), high + own, tof=high)
     f.x, f.C, f.t, f.last_fix = x, np.diag(np.r_[[0.02] * 3, [0.05] * 3, [0.02] * 3, 0.05, 0.05, 0.05]) ** 2, 0.0, 0.0
-    for i in range(1, 170 * laps):
-        u += 0.02 * vel
-        if back_at is not None and u > back_at:
-            vel = -vu
-        tof = high - (0.5775 if abs(u) < 0.16 else hood if u < -0.16 else 0.13)
+    wrong = False
+    for i in range(1, 400 * laps):
+        u += 0.02 * vu
+        under = 0.5775 if abs(u) < 0.16 else hood if -0.58 < u < -0.20 else 0.13 if -0.6 < u < 0.7 else 0.0
+        tof = high - under
         if false_ranges and 0.18 < u < 0.35:
             tof = 0.0 if i % 4 == 0 else 0.045                 # what the real sensor says behind the stool
         if again and 0.24 < u < 0.30:
             tof = high - 0.5775                                   # and as if the stool were there once more
-        f.telemetry(0.02 * i, np.zeros(3), np.array([vel, 0.0, 0.0]), high, tof=tof)
+        if not wrong and u >= wrong_from:
+            wrong, f.x[0] = True, f.x[0] + ahead
+        f.telemetry(0.02 * i, np.zeros(3), np.array([vu, 0.0, 0.0]), high + own, tof=tof)
         if i % 3 == 0:
             f.frame(0.02 * i - 0.03, np.zeros((8, 2)), np.zeros(8, bool))    # pictures without a corner
         out.append((u, f.state(0.02 * i).p[0] - u))
-        if u > 0.5 or u < -0.5 and vel < 0:
+        if u > 0.5:
             laps -= 1
             if not laps:
                 break
-            u = -1.05                                              # carried round: in front again, seen and put right there, and wrong once more
-            f.x[:2], f.x[3] = (u + ahead, v), vu
-    return np.array(out)
+            u, wrong = -1.05, False                                # carried round: in front again, seen and put right there
+            f.x[:2], f.x[3] = (u, v), vu
+    f.path = np.array(out)
+    return f
 
 
-@pytest.mark.parametrize("ahead", [0.25, 0.10, 0.0, -0.10])
+@pytest.mark.parametrize("ahead", [0.3, 0.12, 0.0, -0.12, -0.25])
 @pytest.mark.parametrize("false_ranges", [True, False])
-def test_the_stools_edges_put_it_right(ahead, false_ranges):
+def test_the_stools_top_puts_it_right(ahead, false_ranges):
     """Flight 8 (2026-12-28 18:10): 24 to 31 cm ahead of itself over the stool, as measured in its pictures. It began to move aside 0.2 m
     behind the gate instead of 0.45, and caught the right post from behind."""
-    e = over_the_stool(ahead, false_ranges=false_ranges)
-    assert abs(e[e[:, 0] < -0.2][-1, 1] - ahead) < 0.03                    # nothing to go by yet
-    assert abs(e[e[:, 0] > -0.08][:, 1]).max() < 0.07                      # on it, and behind it
+    f = over_the_stool(ahead, false_ranges=false_ranges)
+    e = f.path
+    assert abs(e[(e[:, 0] > -0.4) & (e[:, 0] < -0.2)][-1, 1] - ahead) < 0.03        # nothing to go by yet
+    assert abs(e[e[:, 0] > -0.12][:, 1]).max() < 0.08                              # on it, and behind it
+    assert [w for w, *_ in f.events] == ["on", "off"]
 
 
-def test_back_onto_the_stool_from_behind_is_the_other_edge():
-    e = over_the_stool(0.2, back_at=0.30)
-    assert abs(e[e[:, 0] > -0.05][-1, 1]) < 0.08
+@pytest.mark.parametrize("own", [0.3, -0.2, 0.0])
+@pytest.mark.parametrize("high", [0.70, 0.82, 0.95])
+def test_the_hood_is_not_the_stool_whatever_the_vehicle_thinks_its_height_is(own, high):
+    """Flight 11 (2026-12-28 22:16): after a bed's edge the vehicle had itself 0.3 m too high. By that height the hood, 0.28 m, was as high as the
+    stool: the filter put itself 0.4 m ahead, at the stool's edge, and the vehicle turned in front of the gate, into its post."""
+    f = over_the_stool(0.0, high=high, own=own)
+    assert [w for w, *_ in f.events] == ["on", "off"]
+    on = f.events[0]
+    assert abs(on[2]) < 0.08                                                        # and it was there
 
 
-def test_beside_the_stool_or_with_a_high_hood_there_is_no_edge():
-    assert abs(over_the_stool(0.1, v=0.9)[-1, 1] - 0.1) < 0.03               # over the bed beside the gate, 0.6 m high too
-    e = over_the_stool(0.1, hood=0.34)
-    assert abs(e[e[:, 0] < -0.2][-1, 1] - 0.1) < 0.03
+def test_beside_the_stool_there_is_no_top():
+    f = over_the_stool(0.1, v=0.9)                                                  # over a bed beside the gate, 0.6 m high too
+    assert not f.events
 
 
-def test_the_same_height_once_more_behind_the_stool_is_not_its_front_edge():
-    """Flights 2 and 8: just off it the range said for a moment that it was there again. Taken for the front edge that is 0.3 m wrong."""
-    e = over_the_stool(0.2, again=True)
-    assert abs(e[e[:, 0] > -0.08][:, 1]).max() < 0.12
+def test_a_second_stretch_of_such_ranges_behind_the_stool_is_nothing():
+    """Flight 10: behind the stool the range said for a moment that it was there again. The filter took the end of that for its back edge,
+    was 0.2 m back from where the vehicle was, and the half circle that followed went that much deeper."""
+    f = over_the_stool(0.0, again=True)
+    e = f.path
+    assert [w for w, *_ in f.events] == ["on", "off"] and abs(e[e[:, 0] > 0.3][:, 1]).max() < 0.08
 
 
-def test_the_edge_counts_again_on_the_next_lap():
-    e = over_the_stool(0.25, laps=2)
-    second = e[np.argmin(np.diff(e[:, 0])) + 1:]
-    assert abs(second[second[:, 0] < -0.2][-1, 1] - 0.25) < 0.05
-    assert abs(second[second[:, 0] > -0.08][:, 1]).max() < 0.08
+def test_the_top_counts_again_on_the_next_lap():
+    f = over_the_stool(0.25, laps=2)
+    assert [w for w, *_ in f.events] == ["on", "off"] * 2
+
+
+def test_over_the_stool_the_vehicles_own_velocity_is_not_believed():
+    """Flight 10, first pass: over the gate's lower bar, 12 cm below, the vehicle read 1.3 m/s at 0.6 m/s for 0.2 s."""
+    cfg = config.load(overrides=["setup=loop_milk_carton_treadmill"])
+    f, u = GateFilter(cfg), -1.0
+    x = np.zeros(N)
+    x[[0, 2, 3, 9]] = u, f.hgate - 0.82, 0.6, 1.0
+    f.telemetry(-0.02, np.zeros(3), np.array([0.6, 0.0, 0.0]), 0.82, tof=0.82)
+    f.x, f.C, f.t, f.last_fix = x, np.diag(np.r_[[0.02] * 3, [0.05] * 3, [0.02] * 3, 0.05, 0.05, 0.05]) ** 2, 0.0, 0.0
+    for i in range(1, 130):
+        u += 0.02 * 0.6
+        over = abs(u) < 0.16
+        f.telemetry(0.02 * i, np.zeros(3), np.array([1.3 if over else 0.25 if 0.16 <= u < 0.3 else 0.6, 0.0, 0.0]), 0.82,
+                    tof=0.82 - (0.5775 if over else 0.28 if -0.58 < u < -0.2 else 0.13 if u < 0.7 else 0.0))
+        if i % 3 == 0:
+            f.frame(0.02 * i - 0.03, np.zeros((8, 2)), np.zeros(8, bool))
+        if u > -0.1:
+            assert abs(f.state(0.02 * i).p[0] - u) < 0.09, u
+
 
 
 @pytest.mark.parametrize("u,moves", [(-0.12, False), (-0.7, True)])
@@ -568,3 +598,33 @@ def test_while_the_telemetry_is_late_it_goes_by_the_orders():
     assert f.waiting and f.t <= 0.48                                              # pictures wait for the telemetry of their time
     f.telemetry(0.8, np.zeros(3), np.zeros(3), 0.86)
     assert not f.waiting
+
+
+# Eleven real flights of 2026-12-28 (flight-log.md): the telemetry as it came, and the corners the network found in every picture. No pictures.
+REAL = np.load(__import__("pathlib").Path(__file__).parent / "data" / "laps_20261228.npz")
+# when the range sensor was over the stool [s from the policy's start]
+OVER_THE_STOOL = {"075541": [(1.90, 2.10)], "082124": [(2.00, 2.30)], "085134": [(3.30, 3.78)], "101341": [(1.94, 2.46)], "103954": [(2.10, 2.38)],
+                  "123556": [(1.66, 1.90)], "170919": [(1.28, 1.86)], "180946": [(1.66, 2.10)], "210215": [(1.68, 1.92), (10.96, 11.02)],
+                  "214608": [(1.66, 1.92), (8.72, 9.24), (15.56, 15.72)], "221630": [(1.53, 1.90), (11.98, 12.48)]}
+
+
+def replay(flight):
+    """A recorded flight through the filter as it is now. The filter, and the time of each of its looks at the stand's top."""
+    tel, pic = REAL["tel_" + flight], REAL["pic_" + flight]
+    f, k = GateFilter(config.load(overrides=["setup=loop_milk_carton_treadmill"])), 0
+    f.go_on = True
+    for t, roll, pitch, yaw, vx, vy, vz, z, tof in tel.astype(float):
+        while k < len(pic) and pic[k, 0] <= t:
+            f.frame(float(pic[k, 0]) - 0.04, pic[k, 1:17].reshape(8, 2).astype(float), pic[k, 17:] > 0.4)
+            k += 1
+        f.telemetry(t, np.array([roll, pitch, yaw]), np.array([vx, vy, vz]), -z, tof=tof / 1000)
+    return f
+
+
+@pytest.mark.parametrize("flight", sorted(OVER_THE_STOOL))
+def test_in_the_real_flights_the_stool_is_found_when_it_is_below_and_never_else(flight):
+    f = replay(flight)
+    on = [t for what, t, _ in f.events if what == "on"]
+    assert len(on) == len(OVER_THE_STOOL[flight]), on
+    for t, (a, b) in zip(on, OVER_THE_STOOL[flight]):
+        assert a - 0.06 <= t <= b + 0.02
