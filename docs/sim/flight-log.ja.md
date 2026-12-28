@@ -145,7 +145,7 @@ python scripts/train_student.py --teacher checkpoints/teacher_heavy/teacher.pkl 
 
 牛乳パックのゲート (内のり 42.5 cm、`setup=milk_carton_gate`) を丸椅子に載せ、1.1 m 手前から飛びました。外のカメラは使っていません。**7 回のうち 3 回通過し、向こう側に着陸しました。** 1 回ごとにプログラムや設定を変えているので、成功率ではありません。
 
-<img src="../images/flights/first-pass.gif" width="480" alt="初めての通過。ドローンが牛乳パックのゲートをくぐり、向こう側で上昇する">
+<img src="../images/real/first-pass.gif" width="480" alt="初めての通過。ドローンが牛乳パックのゲートをくぐり、向こう側で上昇する">
 
 初めて通過したときの映像です。速さは実際のままです。
 

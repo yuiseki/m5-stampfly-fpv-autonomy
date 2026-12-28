@@ -8,7 +8,7 @@ The flight policy is trained entirely in simulation and runs on a Raspberry Pi 5
 
 | StampFly with the XIAO ESP32-S3 Sense | The first pass through the real gate, 2026-12-26 |
 |---|---|
-| <img src="docs/images/hardware/xiao-on-stampfly-oblique.png" width="360" alt="M5 StampFly with a XIAO ESP32-S3 Sense on top"> | <img src="docs/images/flights/first-pass.gif" width="480" alt="A small drone hovers in a room, flies through a square gate of milk cartons on a stool, and rises behind it"> |
+| <img src="docs/images/hardware/xiao-on-stampfly-oblique.png" width="360" alt="M5 StampFly with a XIAO ESP32-S3 Sense on top"> | <img src="docs/images/real/first-pass.gif" width="480" alt="A small drone hovers in a room, flies through a square gate of milk cartons on a stool, and rises behind it"> |
 
 Nobody is steering. The drone finds the gate in its own video ([how it works](#how-it-works), [mounting and power](docs/hardware.md)). Real speed, cropped and steadied from a phone video.
 

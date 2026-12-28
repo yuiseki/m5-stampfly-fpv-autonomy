@@ -8,7 +8,7 @@
 
 | XIAO ESP32-S3 Sense を載せた StampFly | 初めて実物のゲートをくぐったとき (2026-12-26) |
 |---|---|
-| <img src="docs/images/hardware/xiao-on-stampfly-oblique.png" width="360" alt="XIAO ESP32-S3 Sense を載せた M5 StampFly"> | <img src="docs/images/flights/first-pass.gif" width="480" alt="部屋の中で浮いている小さなドローンが、丸椅子に載せた牛乳パックの四角いゲートをくぐり、向こう側で上昇する"> |
+| <img src="docs/images/hardware/xiao-on-stampfly-oblique.png" width="360" alt="XIAO ESP32-S3 Sense を載せた M5 StampFly"> | <img src="docs/images/real/first-pass.gif" width="480" alt="部屋の中で浮いている小さなドローンが、丸椅子に載せた牛乳パックの四角いゲートをくぐり、向こう側で上昇する"> |
 
 誰も操縦していません。ドローンが自分の映像からゲートを見つけています ([仕組み](#仕組み)、[取り付けと給電](docs/hardware.ja.md))。速さは実際のままです。スマートフォンの動画を切り抜き、揺れを抑えています。
 

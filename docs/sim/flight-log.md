@@ -104,7 +104,7 @@ After this flight we gave up going straight from images to sticks.
 
 The gate of milk cartons (opening 42.5 cm, `setup=milk_carton_gate`) on a round stool, starting 1.1 m in front of it, no external camera. **3 of 7 flights passed and landed on the other side.**
 
-<img src="../images/flights/first-pass.gif" width="480" alt="The first pass: the drone flies through the gate of milk cartons and rises behind it">
+<img src="../images/real/first-pass.gif" width="480" alt="The first pass: the drone flies through the gate of milk cartons and rises behind it">
 
 The first pass, at real speed.
 
