@@ -199,6 +199,24 @@ def main(argv=None):
     return session(a, pilot, frames)
 
 
+class Keep:
+    """Out of the free space round the gate? Not for one estimate: the first corners after a long spell without any throw it by up to
+    half a metre for a moment (32 of 120 simulated flights of three laps, all of them well inside). Farther out than `far`, at once."""
+
+    def __init__(self, front, back, left, right, lasting=0.4, far=0.6):
+        self.keep, self.lasting, self.far, self.since = (front, back, left, right), lasting, far, None
+
+    def __call__(self, now, u, v):
+        over = max(d - k for d, k in zip((-u, u, -v, v), self.keep))
+        if over <= 0:
+            self.since = None
+            return None
+        self.since = now if self.since is None else self.since
+        if over > self.far or now - self.since >= self.lasting:
+            return f"out of the free space: {u:+.2f} m behind, {v:+.2f} m right of the gate"
+        return None
+
+
 def gate_phase(a, pilot, tracker, hover):
     if a.round:
         return RoundPhase(pilot, tracker, hover, a.duration, tracker.half, a.hand_over, laps=a.laps, side=1 if a.round == "right" else -1,
@@ -321,14 +339,14 @@ def fly(a, link, pilot, frames, log, interrupts, tracker=None):
             time.sleep(STEP)
         return "timeout"
 
+    out = Keep(*a.keep) if a.keep else None
     def guard(t):
         if t.tof_bottom_mm > a.max_alt * 1000:
             return f"too high: tof {t.tof_bottom_mm} mm"
         est = tracker.state() if tracker else None
         over_table = est is not None and tracker.filter.over_stand(est.p[0], 0.08, est.p[1])          # the ToF measures the table under the gate
-        if a.keep and est is not None and (u := float(est.p[0]), v := float(est.p[1])):
-            if u < -a.keep[0] or u > a.keep[1] or v < -a.keep[2] or v > a.keep[3]:
-                return f"out of the free space: {u:+.2f} m behind, {v:+.2f} m right of the gate"
+        if a.keep and est is not None and (why := out(time.monotonic(), float(est.p[0]), float(est.p[1]))):
+            return why
         if 0 < t.tof_bottom_mm < a.min_alt * 1000 and not over_table:
             return f"too low: tof {t.tof_bottom_mm} mm"
         if 0 < t.battery_mv < a.min_bat * 1000:

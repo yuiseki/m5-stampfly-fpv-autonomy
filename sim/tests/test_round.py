@@ -144,3 +144,11 @@ def test_a_vehicle_that_pulls_to_one_side_is_handed_over_too(pull):
         w.yaw += 0.02 * pull                       # [rad/s] that its yaw loop leaves standing
         w.v[1] -= 0.02 * 2.0 * pull                # and a tilt it does not know of: it hangs 7 cm to the side, and looks at the gate from there
     assert out == "in front again" and w.t < 7 and abs(w.yaw) < 0.2
+
+
+def test_a_moment_outside_the_free_space_is_no_reason_to_land():
+    import fly_policy as fly
+    out = fly.Keep(1.7, 1.2, 0.6, 1.6)
+    assert out(0.0, -0.2, 1.8) is None and out(0.3, -0.2, 1.7) is None and out(0.32, -0.2, 1.3) is None
+    assert out(1.0, -0.2, 1.7) is None and "out of the free space" in out(1.41, -0.2, 1.7)
+    assert "out of the free space" in fly.Keep(1.7, 1.2, 0.6, 1.6)(0.0, 0.0, -1.3)
