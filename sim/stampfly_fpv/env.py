@@ -93,6 +93,7 @@ class EnvState:
     gate_err: jnp.ndarray        # (MAX_GATES,) distance from the gate centre at each pass (nan if not passed)
     pass_time: jnp.ndarray
     vbat: jnp.ndarray            # terminal voltage now (plant)
+    blind: jnp.ndarray           # [s] for how long the gate has been out of the camera's view (next_blind)
     est: jnp.ndarray             # (10,) error of the estimated state, gate frame: bias (3), wander (3), velocity (3), yaw
     vbat_fw: jnp.ndarray         # what the firmware divides by: INA3221 sample held for 100 ms (PowerTask 10 Hz)
     key: jnp.ndarray
@@ -164,6 +165,9 @@ class Env:
         self.boxes = C.gate_boxes(self.cc)
         self.room = jnp.asarray(self.cc["room"], jnp.float32)
         self.half = self.cc["gate_inner"] / 2
+        _h, _o = self.cc["gate_inner"] / 2, self.cc["gate_inner"] / 2 + self.cc["gate_border"]
+        _sq = np.array([[-1, -1], [1, -1], [1, 1], [-1, 1]], np.float32)
+        self._corners = jnp.asarray(np.c_[np.zeros(8), np.concatenate([_sq * _h, _sq * _o])], jnp.float32)   # gate frame
         self.circuit = bool(self.cc.get("circuit", False))     # gates in a closed loop, flown for `laps` laps
         # loop: one gate flown round and round for `laps` passes, on the way back past a point loop_radius beside it
         self.loop = bool(self.cc.get("loop", False)) and not self.circuit
@@ -391,7 +395,7 @@ class Env:
             gate=jnp.asarray(0), prev_action=hover, act_hist=jnp.tile(hover, (self.H, 1)), prev_dist=d0,
             done=jnp.asarray(False), outcome=jnp.asarray(0), gate_err=jnp.full(crs.pos.shape[0], jnp.nan),
             pass_time=jnp.asarray(jnp.nan), vbat=v_h, vbat_fw=v_h, key=ks, domain=dom, course=crs,
-            est=self._first_estimate_error(jax.random.fold_in(ks, 888)))
+            blind=jnp.zeros(()), est=self._first_estimate_error(jax.random.fold_in(ks, 888)))
 
     # ------------------------------------------------------------------------------------------ estimated state
     def _first_estimate_error(self, key):
@@ -405,6 +409,49 @@ class Env:
                                 jax.random.normal(k[1], (3,)) * ec["wander"], jax.random.normal(k[2], (3,)) * ec["velocity"],
                                 jax.random.normal(k[3], (1,)) * jnp.radians(ec["yaw_deg"])])
 
+    def _out_of_view(self, s):
+        """True while the gate's corners give no position: too near in front of it, or (in a loop) the camera looks
+        elsewhere, or it is seen edge-on."""
+        ec = self.cfg.get("estimator", {})
+        g = self._gate_index(s.gate, s.course)
+        Rg = C.gate_rot(s.course.yaw[g])
+        x = (Rg.T @ (s.body.pos - s.course.pos[g]))[0]
+        coast = x > -ec["coast_from"]
+        if self.loop and ec.get("min_corners"):       # counted in the picture itself: near, far, behind or beside alike
+            coast = self.corners_in_view(s) < ec["min_corners"]
+            if ec.get("edge_deg"):
+                to = (s.course.pos[g] - s.body.pos)[:2]
+                coast = coast | (jnp.abs(to @ Rg[:2, 0]) < jnp.cos(jnp.radians(ec["edge_deg"])) * jnp.linalg.norm(to))
+            return coast
+        if self.loop:                                 # nor is there a position while the camera looks elsewhere
+            to = s.course.pos[g] - s.body.pos
+            axis = V.quat_to_rot(s.body.quat) @ self.cam_axis_body(s.domain)
+            if ec.get("rear_from"):                   # from this far behind the gate its corners can be seen again
+                coast = coast & (x < ec["rear_from"])
+            coast = coast | (axis @ to < jnp.cos(jnp.radians(ec["see_deg"])) * jnp.linalg.norm(to))
+            if ec.get("edge_deg"):                    # nearly edge-on the frame hides its own corners and the rest are a few pixels apart
+                normal = C.gate_rot(s.course.yaw[g])[:2, 0]
+                coast = coast | (jnp.abs(to[:2] @ normal) < jnp.cos(jnp.radians(ec["edge_deg"])) * jnp.linalg.norm(to[:2]))
+        return coast
+
+    def corners_in_view(self, s, margin=8.0):
+        """How many of the gate's eight corners are inside the camera's picture (pinhole, `margin` pixels from its
+        edge, at least 5 cm in front of the lens)."""
+        cam, g = self.cfg["camera"], self._gate_index(s.gate, s.course)
+        P = s.course.pos[g] + self._corners @ C.gate_rot(s.course.yaw[g]).T
+        Rc = V.quat_to_rot(s.body.quat) @ self.cam_rot_body(s.domain)
+        c = (P - s.body.pos) @ Rc
+        z = jnp.maximum(c[:, 2], 1e-3)
+        u, v = cam["fx"] * c[:, 0] / z + cam["cx"], cam["fy"] * c[:, 1] / z + cam["cy"]
+        ok = (c[:, 2] > 0.05) & (u > margin) & (u < cam["width"] - margin) & (v > margin) & (v < cam["height"] - margin)
+        return jnp.sum(ok)
+
+    def next_blind(self, s):
+        """One policy step on: for how long the gate has been out of view [s]; 0 while it is seen."""
+        if not self.cfg.get("estimator"):
+            return s.blind
+        return jnp.where(self._out_of_view(s), s.blind + self.n_ctrl * self.ctrl_dt, 0.0)
+
     def next_estimate_error(self, s, salt=0):
         """One policy step on. Far from the gate its corners hold the error at its usual size. Nearer than
         coast_from they are out of view, and the position error grows with the velocity error."""
@@ -415,17 +462,7 @@ class Env:
         k = jax.random.split(jax.random.fold_in(jax.random.fold_in(s.key, 889 + salt), s.tick), 3)
         g = self._gate_index(s.gate, s.course)
         Rg = C.gate_rot(s.course.yaw[g])
-        x = (Rg.T @ (s.body.pos - s.course.pos[g]))[0]
-        coast = x > -ec["coast_from"]
-        if self.loop:                                 # nor is there a position while the camera looks elsewhere
-            to = s.course.pos[g] - s.body.pos
-            axis = V.quat_to_rot(s.body.quat) @ self.cam_axis_body(s.domain)
-            if ec.get("rear_from"):                   # from this far behind the gate its corners can be seen again
-                coast = coast & (x < ec["rear_from"])
-            coast = coast | (axis @ to < jnp.cos(jnp.radians(ec["see_deg"])) * jnp.linalg.norm(to))
-            if ec.get("edge_deg"):                    # nearly edge-on the frame hides its own corners and the rest are a few pixels apart
-                normal = C.gate_rot(s.course.yaw[g])[:2, 0]
-                coast = coast | (jnp.abs(to[:2] @ normal) < jnp.cos(jnp.radians(ec["edge_deg"])) * jnp.linalg.norm(to[:2]))
+        coast = self._out_of_view(s)
         f = jnp.exp(-dt / ec["wander_time"])
         q = jnp.sqrt(1 - f * f)
         e = s.est
@@ -460,8 +497,11 @@ class Env:
         dyaw = crs.yaw[g2] - crs.yaw[g]
         last = (s.gate >= crs.num * self.laps - 1).astype(jnp.float32)
         last = jnp.ones(()) if self.loop else last          # every lap of a loop is flown alike, as a single gate
-        return self.assemble_state_obs(rel, vel, V.quat_to_rot(q), s.body.omega, crs.pos[g][2],
-                                       s.act_hist.at[:, 0].add(self.STATE_HOVER - self.neutral(s.domain)), nxt, dyaw, last)
+        o = self.assemble_state_obs(rel, vel, V.quat_to_rot(q), s.body.omega, crs.pos[g][2],
+                                    s.act_hist.at[:, 0].add(self.STATE_HOVER - self.neutral(s.domain)), nxt, dyaw, last)
+        if self.cfg.get("estimator", {}).get("tell_blind"):          # in a slot that held a constant 0
+            o = o.at[-2].set(jnp.minimum(s.blind, 2.0) * 0.5)
+        return o
 
     @staticmethod
     def assemble_state_obs(rel, vel, R, omega, gate_z, act_hist, nxt=(0.0, 0.0, 0.0), dyaw=0.0, last=1.0):
@@ -654,7 +694,7 @@ class Env:
         new = s1.replace(gate=gate, prev_action=sticks,
                          act_hist=jnp.concatenate([sticks[None], s1.act_hist[:-1]]), prev_dist=dist,
                          done=done, outcome=outcome, gate_err=gate_err, pass_time=pass_time)
-        new = new.replace(est=self.next_estimate_error(new))
+        new = new.replace(est=self.next_estimate_error(new), blind=self.next_blind(new))
         new = jax.tree.map(lambda a, b: jnp.where(s0.done, a, b), s0, new)
         r = jnp.where(s0.done, 0.0, r)
         info = dict(passed=passed & ~s0.done, sticks_used=used_seq, outcome=new.outcome, cosang=cosang)

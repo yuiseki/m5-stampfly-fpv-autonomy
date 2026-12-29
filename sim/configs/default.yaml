@@ -92,6 +92,8 @@ estimator:                      # errors of the estimated state a state policy s
   rear_from: 0.0                # [m] behind the gate in a loop: from here on its corners, seen from behind, hold the error too; 0: never
   edge_deg: 0.0                 # [deg] in a loop: seen from farther than this off its axis the gate gives no corners; 0: always does
   coast_from: 0.30              # [m] in front of the gate: nearer than this its corners leave the view
+  min_corners: 0                # in a loop, above 0: in view while this many of the 8 corners are inside the picture (replaces see_deg, coast_from, rear_from)
+  tell_blind: false             # true: the policy is told for how long the gate has been out of view (up to 2 s)
 
 randomize:                      # ranges (uniform) used when domain randomisation is on
   max_hover_duty: 0             # above 0: vehicles that need more motor duty than this just to hover are drawn again

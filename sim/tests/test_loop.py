@@ -292,3 +292,46 @@ def test_the_estimate_gets_ahead_in_the_last_stretch_before_the_gate():
     for _ in range(25):
         s = s.replace(est=env.next_estimate_error(s))
     assert float(s.est[3]) == pytest.approx(0.1, abs=0.005) and abs(float(s.est[4])) < 1e-6
+
+
+def test_the_policy_is_told_for_how_long_the_gate_has_been_out_of_view():
+    """estimator.tell_blind: a policy that knows its position is stale can aim for the middle, or look first."""
+    env = Env(config.load(overrides=["setup=loop_one_gate", "estimator.tell_blind=true"]), randomize=True)
+    s = env.reset(jax.random.PRNGKey(1))
+    assert float(s.blind) == 0.0
+    dt = env.n_ctrl * env.ctrl_dt
+    away = put(env, s, (-1.0, 0.7, 0.0), yaw=np.pi)
+    b1 = env.next_blind(away)
+    b2 = env.next_blind(away.replace(blind=b1))
+    assert float(b1) == pytest.approx(dt) and float(b2) == pytest.approx(2 * dt)
+    assert float(env.state_obs(away.replace(blind=jnp.asarray(0.6)))[-2]) == pytest.approx(0.3)
+    assert float(env.state_obs(away.replace(blind=jnp.asarray(9.0)))[-2]) == pytest.approx(1.0)      # capped at 2 s
+    seen = put(env, s.replace(blind=jnp.asarray(0.6)), (-1.0, 0.0, 0.0), yaw=0.0)
+    assert float(env.next_blind(seen)) == 0.0
+    s2, *_ = env.step(away, hover(env, away))
+    assert float(s2.blind) > 0.0
+
+
+def test_without_tell_blind_the_observation_is_as_before():
+    env = Env(config.load(overrides=["setup=loop_one_gate"]), randomize=True)
+    s = env.reset(jax.random.PRNGKey(1)).replace(blind=jnp.asarray(0.6))
+    assert float(env.state_obs(s)[-2]) == 0.0
+
+
+def test_in_view_can_be_counted_corner_by_corner():
+    """estimator.min_corners: the gate gives a position while that many of its eight corners are inside the picture
+    of the real camera, wherever the vehicle is: near, far, behind or beside."""
+    env = Env(config.load(overrides=["setup=loop_one_gate", "estimator.min_corners=4", "estimator.edge_deg=75"]), randomize=True)
+    s = env.reset(jax.random.PRNGKey(1))
+    s = s.replace(domain=s.domain.replace(cam_pitch=jnp.asarray(0.0), cam_roll=jnp.asarray(0.0)))
+    out = lambda rel, yaw: bool(env._out_of_view(put(env, s, rel, yaw=yaw)))
+    n = lambda rel, yaw: int(env.corners_in_view(put(env, s, rel, yaw=yaw)))
+    assert n((-1.0, 0.0, 0.0), 0.0) == 8 and not out((-1.0, 0.0, 0.0), 0.0)            # in front, looking at it
+    assert n((-1.0, 0.0, 0.0), np.pi) == 0 and out((-1.0, 0.0, 0.0), np.pi)            # looking away
+    assert not out((-1.0, 0.0, 0.0), np.radians(30))                                    # 30 deg off: still all in the picture
+    assert out((-1.0, 0.0, 0.0), np.radians(60))                                        # 60 deg off: outside 41 deg half-width
+    assert n((-0.15, 0.0, 0.0), 0.0) == 0                                               # in the opening's mouth: none left
+    assert 4 <= n((-0.45, 0.0, 0.0), 0.0) <= 8
+    assert not out((1.0, 0.0, 0.0), np.pi)                                              # from behind, looking back at it
+    assert out((0.0, 1.0, 0.0), -np.pi / 2)                                             # edge-on
+    assert not out((-0.7, 0.7, 0.0), -np.pi / 4)                                        # 45 deg from the side, looking at it
