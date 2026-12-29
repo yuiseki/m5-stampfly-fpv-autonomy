@@ -21,7 +21,7 @@ Nobody is steering. The drone finds the gate in its own video ([how it works](#h
 
 The software changed between flights, so the real numbers are a record of what happened, not a success rate. Every flight, the failed ones included, is in the [flight log](docs/sim/flight-log.md) with what we found out about the cause.
 
-The simulation counts are for the whole chain, from rendered images to sticks. The laps fail on the real vehicle for reasons the simulator did not contain. What we are working on now: a policy that copes with an estimate that is 10 cm off in the opening.
+The simulation counts are for the whole chain, from rendered images to sticks. The laps fail on the real vehicle for reasons the simulator did not contain. What we are working on now (2026-12-29): laps that keep the nose on the gate, with height and position from the camera alone; the downward range sensor and our floor-step logic turned out to be what failed ([flight log](docs/sim/flight-log.md)).
 
 ## How it works
 

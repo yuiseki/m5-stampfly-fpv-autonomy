@@ -261,3 +261,43 @@ All eleven recordings were put through the filter again, with every picture the 
 - In three of them (flights 1, 7 and 10) the filter gave up 0.6 to 1.0 s into the first approach and knew nothing for seconds. Before its first pass it was set to start again when the pictures disagree with it for half a second. The flight tool lands when that happens, with the vehicle on its way to the gate at 0.9 m/s. In the flights themselves this did not happen. We think it depended on which pictures happened to be looked at, and have not checked that.
 - Fix: from the moment the policy takes the sticks the filter goes on from what it has. So set, it is never without a position in any of the eleven recordings and finds all 15 passes. A test replays them.
 - On the real firmware in the simulator the laps are the same with this: 41 of 60, after 43 of 60.
+
+## 2026-12-29: four more flights, and what fifteen recordings say
+
+### Flights 12 to 15
+
+| Flight | Changed | Result |
+|---|---|---|
+| 12 | nothing; daylight, curtains open | One pass. The downward range was invalid in 36 % of the samples, 0.58 s in a row: the firmware landed by itself |
+| 13 | curtains closed | Two passes, 28.6 s of policy, no contact: the longest flight so far. In front of the gate it hung for 5.5 and 12.6 s and gave up |
+| 14 | height gain 5 to 2.5 | One pass, then 10 s in front swinging 0.14 m to either side, gave up |
+| 15 | gentler hold in front, a hand-over that loosens with waiting, dashboard shown | One pass, then it rose to 1.65 m while its own estimate fell, and dropped |
+
+Between 13 and 15 the count on the real firmware in the simulator rose from 41 to 51 of 60. The real flights did not get better. The count was not measuring what fails.
+
+### The recordings against the simulator's assumptions
+
+Measured on the fifteen recordings of 2026-12-28 and 29, with scripts that read only what the vehicle sent:
+
+| Assumption | Real | Simulator |
+|---|---|---|
+| The room model (floor in front, treadmill hood 0.28 m, stool 0.58 m) | agrees: 4 cm median over 2,680 samples | |
+| Height from the camera alone, gate in view, against the range over flat floor | 3.5 cm median, 90 % within 7 cm | |
+| Height from the accelerometers alone, after 2 s over flat floor | 0.26 m too low (median of 31 windows) | 0.05 m |
+| Scatter of the range from sample to sample at 1.2 to 1.6 m | 2.5 cm | 0.8 cm |
+| Flights in which the vehicle was more than 0.2 m higher than the firmware thought | 4 of 15, up to 1.24 m | none of 60, up to 0.48 m |
+
+- The room was right. The sensors were too clean.
+- `sils_laps.py --accel-flight 0.11 --noise n2` gives the emulator the accelerometer offset and a range noise: then one flight of 30 ends as flight 15 did (1.43 m by the range, 0.82 m by the firmware). With the offset alone none does.
+- The floor-step logic this repository adds to the firmware (`firmware/app/floor_step.hpp`) was only ever tried on clean sensors. Put through it on the bench, the telemetry of flight 15 gives the firmware's own estimate back to 5 cm. Why it went on taking a rising range for a changing floor is not yet shown.
+- Height from camera and accelerometers without the range: 0.3 to 0.65 m off when the gate had been out of view for more than 2.5 s (three cases).
+
+### What follows
+
+The laps flown so far lose sight of the gate for two seconds and more, and keep their height by a range sensor that looks at furniture. Both go:
+
+- The lap is to keep the nose on the gate. On a circle of 0.5 to 0.7 m at 1.0 to 1.5 m/s the gate is out of view for 0.35 to 0.73 s at most (kinematics only).
+- The policy is to set thrust and tilt itself. Height and position come from the camera; the downward range only guards the floor.
+- Carried by hand round the real gate for two minutes, the corner network found four or more corners in 84 % of 1,870 pictures, all eight in 70 %: from in front, at 60 degrees, and from behind. It fails edge-on, as rendered pictures had said (12 to 35 % within 15 degrees of edge-on, 95 to 100 % elsewhere).
+- First policies trained this way do not fly yet: 29 % of three laps in the training environment. Of the hits on the gate, three in four are on the post it comes round, flown at sideways: the turn was 0.45 m wide, to fit beside a curtain.
+- Not flown with on the real vehicle.
