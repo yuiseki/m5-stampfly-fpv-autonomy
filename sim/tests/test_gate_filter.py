@@ -694,7 +694,7 @@ def test_one_wild_picture_does_not_move_a_filter_that_sees_the_gate():
     assert wild == 1
 
 
-def with_fixes(end, blind, rate=8.0, late=0.15, noise=0.02, wrong=None, seed=3, floor=0.0, fl=None, lift=False):
+def with_fixes(end, blind, rate=8.0, late=0.15, noise=0.02, wrong=None, seed=3, floor=0.0, fl=None, lift=False, offset=None):
     """Flight.run with the corners gone in `blind` and, there, the camera's position from somewhere else (pictures
     matched against a map of the room): `rate` a second, `late` s after they were true."""
     fl = fl or Flight(seed=seed)
@@ -716,10 +716,11 @@ def with_fixes(end, blind, rate=8.0, late=0.15, noise=0.02, wrong=None, seed=3, 
         while rate and (j + 1) / rate + late <= t:
             j += 1
             tc = j / rate
-            if blind[0] < tc < blind[1]:
+            if blind[0] < tc < blind[1] or offset is not None:          # with an offset: all the time, as in a flight
                 p, _, a = fl.truth(tc)
                 cam = p + body_rot(a[0], a[1], a[2] + fl.psi) @ np.array(CFG["vehicle"]["camera"]["position"])
-                f.position(tc, cam + rng.normal(0, noise, 3) + (wrong if wrong is not None and j % 5 == 0 else 0.0))
+                f.position(tc, cam + rng.normal(0, noise, 3) + (wrong if wrong is not None and j % 5 == 0 else 0.0)
+                           + (0.0 if offset is None else offset))
         if f.ready:
             s = f.state(t)
             p, v, _ = fl.truth(t)
@@ -770,3 +771,13 @@ def test_what_the_throttle_does_to_the_height_is_not_waited_for():
     e = with_fixes(8.0, (4.5, 9.0), fl=Bobbing(seed=3), lift=True)
     rms = lambda x: np.sqrt((x[x[:, 0] > 5.0][:, 3] ** 2).mean())      # noqa: E731
     assert rms(late) > 0.05 and rms(e) < 0.03
+
+
+def test_a_gate_that_is_not_where_the_map_has_it_is_where_its_corners_are():
+    """The gate was moved by 6 cm after the map was made: positions from the map are all 6 cm off. While the corners
+    are in view the difference shows, and is taken off when they are not."""
+    off = np.array([0.06, -0.06, 0.05])
+    e = with_fixes(8.0, (4.5, 9.0), offset=off)
+    end = e[e[:, 0] > 5.0]
+    assert np.sqrt((end[:, 1:4] ** 2).mean(0)).max() < 0.03
+    assert np.abs(end[:, 1:4].mean(0)).max() < 0.02

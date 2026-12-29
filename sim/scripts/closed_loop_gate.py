@@ -92,6 +92,8 @@ def main():
                     "its own (firmware/app/floor_step.hpp), with this error of its height over the new floor. Default: the firmware before")
     ap.add_argument("--flow-drift", type=float, default=0.0, help="[m/s] std of a slow error (3 s) of the vehicle's horizontal velocity. 0.10 gives 0.5 m (std) "
                     "in 8 s without the gate; the one real flight that shows it was off by 0.7 m (2026-12-27 18:52)")
+    ap.add_argument("--map-offset", type=float, default=0.0, help="[m] with --map-fix: the gate stands this far (std per axis, another "
+                    "offset every episode) from where the map has it: it was moved after the map was made, or measured wrongly in it")
     ap.add_argument("--map-fix", type=float, nargs=4, metavar=("RATE", "LATE", "SD", "MISS"), help="[1/s] [s] [m] [share] the camera's position from "
                     "pictures matched against a map of the room, as measured on recordings: so often, so late, so wrong, and failing in this share "
                     "of 0.3 s stretches. Not drawn and matched here: the true position with those errors")
@@ -142,6 +144,7 @@ def main():
                 lump = np.array([-0.55, step_rng.uniform(-0.3, 0.3)]), np.array([0.2, 0.7]), lump[2]
         poses, k, phase, rows, why = [], 0, None, [], "not ready"
         fixes, fix_rng = [0], np.random.default_rng([a.seed, ep, 12])
+        map_off = fix_rng.normal(0, a.map_offset, 3) if a.map_offset else np.zeros(3)
         sticks = np.array([float(env.neutral(dom)), 0.0, 0.0, 0.0])
 
         def look_and_listen():
@@ -155,7 +158,7 @@ def main():
                     fixes[0] += 1
                     if np.random.default_rng([a.seed, ep, 11, int(fixes[0] / rate / 0.3)]).random() >= miss:
                         cam = p + np.asarray(V.quat_to_rot(s.body.quat)) @ np.asarray(cfg["vehicle"]["camera"]["position"])
-                        fixes.append((now[0] + late, now[0], Rg.T @ (cam - gp) + fix_rng.normal(0, sd, 3)))
+                        fixes.append((now[0] + late, now[0], Rg.T @ (cam - gp) + map_off + fix_rng.normal(0, sd, 3)))
                 while len(fixes) > 1 and fixes[1][0] <= now[0]:
                     _, t_fix, where = fixes.pop(1)
                     tr.filter.position(t_fix, where)

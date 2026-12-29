@@ -58,6 +58,7 @@ STEP_WINDOW, STEP_OVER, CLIMB_WRONG = 0.10, 0.08, 0.6     # [s] ... the change t
 SAME = 0.20                  # [m] near the gate's stand: a range that fits neither the floor nor its top this well is an edge
 SAME_STEADY = 0.08           # [m] ... for a vehicle whose climb rate can be believed over edges
 LIFTS = 0.04                # [s] the motors follow a new throttle
+MAP_SAME = 0.5              # [m] farther than this in front of the gate its corners say where the gate is in the map
 MAP_HEIGHT = 0.8            # [s] after a position from a map of the room the range to the floor does not correct the height: what lies
                             #   under the vehicle is not known everywhere, the camera's height is
 KNOWN = 0.08                 # [m] ... and a step that ends this near to a height known there ends on it
@@ -184,6 +185,7 @@ class GateFilter:
         self.elsewhere = 0           # images in a row that disagree with the filter
         self.last_fix = self.found_again = -np.inf
         self.map_until = -np.inf
+        self.map_off, self.map_n, self.last_corners = np.zeros(3), 0, -np.inf
         self.refused = 0             # images in a row with four corners or more of which it could use less than half
         self.used = 0                # corners used in the last frame
         self.agree = deque(maxlen=20)    # share of the detected corners the filter could use, frame by frame
@@ -368,6 +370,14 @@ class GateFilter:
         p = np.asarray(cam, float) - body_rot(att[0], att[1], att[2] + self.x[PSI]) @ self.off
         back = self.t - t
         r = p - (self.x[:3] - back * self.x[3:6])
+        if self.used >= 6 and self.last_corners > t - 0.1 and self.x[PU] < -MAP_SAME:
+            # the gate's corners are in view and well in front: where they put the vehicle is where the gate is. What the map says
+            # differently is the gate's place in the map (it was moved, or measured wrongly there), and is remembered
+            self.map_off += (r - self.map_off) * (0.5 if self.map_n < 2 else 0.08)
+            self.map_n += 1
+            self.map_until = t + MAP_HEIGHT
+            return True
+        r = r - self.map_off
         C0 = self.C[:3, :3] + back ** 2 * self.C[3:6, 3:6]
         if r @ np.linalg.solve(C0 + sd ** 2 * np.eye(3), r) > 3 * self.gate_sigma ** 2:      # nowhere near: not this room's
             return False
@@ -535,7 +545,7 @@ class GateFilter:
         x[K] = np.clip(x[K], *K_RANGE)
         L = np.eye(N) - Kg @ H
         self.x, self.C = x, L @ self.C @ L.T + px ** 2 * Kg @ Kg.T
-        self.used, self.last_fix = int(ok.sum()), t
+        self.used, self.last_fix, self.last_corners = int(ok.sum()), t, t
         if self.used >= 7 and not self.locked:
             self.sharp += 1
             self.mounts.append((float(self.x[MP]), float(self.x[MR])))
