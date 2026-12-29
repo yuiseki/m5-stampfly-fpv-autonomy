@@ -59,6 +59,7 @@ SAME = 0.20                  # [m] near the gate's stand: a range that fits neit
 SAME_STEADY = 0.08           # [m] ... for a vehicle whose climb rate can be believed over edges
 LIFTS = 0.04                # [s] the motors follow a new throttle
 MAP_SAME = 0.5              # [m] farther than this in front of the gate its corners say where the gate is in the map
+MAP_KNOWS = 0.6             # [s] so long after a position from the map the filter does not doubt itself over corners
 MAP_HEIGHT = 0.8            # [s] after a position from a map of the room the range to the floor does not correct the height: what lies
                             #   under the vehicle is not known everywhere, the camera's height is
 KNOWN = 0.08                 # [m] ... and a step that ends this near to a height known there ends on it
@@ -186,6 +187,7 @@ class GateFilter:
         self.last_fix = self.found_again = -np.inf
         self.map_until = -np.inf
         self.map_off, self.map_n, self.last_corners = np.zeros(3), 0, -np.inf
+        self.last_map = -np.inf
         self.refused = 0             # images in a row with four corners or more of which it could use less than half
         self.used = 0                # corners used in the last frame
         self.agree = deque(maxlen=20)    # share of the detected corners the filter could use, frame by frame
@@ -375,7 +377,7 @@ class GateFilter:
             # differently is the gate's place in the map (it was moved, or measured wrongly there), and is remembered
             self.map_off += (r - self.map_off) * (0.5 if self.map_n < 2 else 0.08)
             self.map_n += 1
-            self.map_until = t + MAP_HEIGHT
+            self.map_until, self.last_map = t + MAP_HEIGHT, t
             return True
         r = r - self.map_off
         C0 = self.C[:3, :3] + back ** 2 * self.C[3:6, 3:6]
@@ -386,7 +388,7 @@ class GateFilter:
             H[i], H[3 + i] = 1.0, -back
             self.x, self.C = self._scalar(self.x, self.C, H, r[i], sd)
         self.last_fix = max(self.last_fix, t)
-        self.map_until = t + MAP_HEIGHT              # meanwhile the height is the camera's
+        self.map_until, self.last_map = t + MAP_HEIGHT, t              # meanwhile the height is the camera's
         return True
 
     def attitude(self, t):
@@ -676,7 +678,7 @@ class GateFilter:
             far = np.linalg.norm(r[0] - self.x[:3]) > 0.3 or abs(_wrap(r[1] - self.x[PSI])) > np.radians(25)
             # one image alone has a mirror twin: it does not count against a filter that explains most of the corners
             self.elsewhere = self.elsewhere + 1 if far and self.used < 0.7 * use.sum() else 0
-            if self.elsewhere and t - self.last_fix > 1.0:         # it had not seen the gate for a while and drifted: over to where the
+            if self.elsewhere and t - self.last_fix > 1.0 and t - self.last_map > MAP_KNOWS:         # it had not seen the gate for a while and drifted: over to where the
                 self._start_from(t, r)                             # images put it, without a moment of knowing nothing in between
                 if self.last_fix == t:
                     self.elsewhere, self.moved = 0, self.moved + 1
@@ -684,6 +686,12 @@ class GateFilter:
                     return
             elif not self.elsewhere:
                 self.starts = []
+        if t - self.last_map < MAP_KNOWS:
+            # the map says where it is: corners that do not fit are not corners (beside the gate, looking along it, the network
+            # found some image after image, and the filter went 88 cm over to them)
+            self.elsewhere, self.refused, self.starts = 0, 0, []
+            self.agree.clear()
+            return
         self.refused = self.refused + 1 if use.sum() >= 4 and self.used < 0.5 * use.sum() else 0
         if self.go_on and self.refused >= REFUSED:
             self.refused, self.doubts = 0, self.doubts + 1

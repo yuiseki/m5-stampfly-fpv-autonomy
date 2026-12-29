@@ -694,7 +694,7 @@ def test_one_wild_picture_does_not_move_a_filter_that_sees_the_gate():
     assert wild == 1
 
 
-def with_fixes(end, blind, rate=8.0, late=0.15, noise=0.02, wrong=None, seed=3, floor=0.0, fl=None, lift=False, offset=None):
+def with_fixes(end, blind, rate=8.0, late=0.15, noise=0.02, wrong=None, seed=3, floor=0.0, fl=None, lift=False, offset=None, false=None):
     """Flight.run with the corners gone in `blind` and, there, the camera's position from somewhere else (pictures
     matched against a map of the room): `rate` a second, `late` s after they were true."""
     fl = fl or Flight(seed=seed)
@@ -712,6 +712,8 @@ def with_fixes(end, blind, rate=8.0, late=0.15, noise=0.02, wrong=None, seed=3, 
             uv, use = fl.corners(k / 41)
             if blind[0] < k / 41 < blind[1]:
                 use[:] = False
+                if false is not None:                              # something there looks like corners, where they are not
+                    uv, use = uv + false, np.ones(8, bool)
             f.frame(k / 41, uv, use)
         while rate and (j + 1) / rate + late <= t:
             j += 1
@@ -781,3 +783,11 @@ def test_a_gate_that_is_not_where_the_map_has_it_is_where_its_corners_are():
     end = e[e[:, 0] > 5.0]
     assert np.sqrt((end[:, 1:4] ** 2).mean(0)).max() < 0.03
     assert np.abs(end[:, 1:4].mean(0)).max() < 0.02
+
+
+def test_what_looks_like_corners_does_not_move_it_while_the_map_says_where_it_is():
+    """Beside the gate, looking along it, the network found corners where there were none, image after image. The filter
+    doubted itself and went over to them: 88 cm wrong, with positions from the map arriving all the time (closed loop,
+    lap 2 of a flight, 2026-12-30)."""
+    e = with_fixes(8.0, (4.5, 9.0), false=np.array([150.0, -60.0]))
+    assert np.abs(e[e[:, 0] > 4.5][:, 1:4]).max() < 0.08
