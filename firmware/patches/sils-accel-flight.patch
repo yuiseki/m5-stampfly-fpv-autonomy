@@ -1,0 +1,35 @@
+In flight the accelerometers of the real vehicle read less lift than there is; the emulator's do not (SILS_ACCEL_FLIGHT).
+Applied by sim/sils_app/build.sh after sils-stool.patch.
+--- a/simulator/sils/plant/plant.cpp	2026-12-29 11:16:49.981261986 +0900
++++ b/simulator/sils/plant/plant.cpp	2026-12-29 11:16:50.003996620 +0900
+@@ -26,6 +26,7 @@
+ #include <vector>
+ 
+ namespace sils {
++static float sfa_mean_duty = 0.0f;   // m5-stampfly-fpv-autonomy: for SILS_ACCEL_FLIGHT
+ 
+ using sf::math::Vec3;
+ using sf::math::Quat;
+@@ -798,6 +799,7 @@
+     const float mean_duty =
+         0.25f * (duty_cmd[0] + duty_cmd[1] + duty_cmd[2] + duty_cmd[3]);
+     noise_.setThrottle(mean_duty);
++    sfa_mean_duty = mean_duty;
+ 
+     // Advance the IMU noise one substep (bias random walk + fresh white sample) so
+     // the next imu() reads this step's noise. No-op when noise is disabled.
+@@ -869,6 +871,14 @@
+     out.accel[0] += cfg_.imu_bias_accel.x;
+     out.accel[1] += cfg_.imu_bias_accel.y;
+     out.accel[2] += cfg_.imu_bias_accel.z;
++    // In flight the real accelerometers read less lift than there is: integrated alone over flat floor, the height came out 0.26 m
++    // too low after 2 s (31 windows of 13 real flights, 2026-12-28 and 29), as an offset of 0.11 m/s^2 would. At rest there is none,
++    // so the calibration at start does not take it out. SILS_ACCEL_FLIGHT [m/s^2], off without it.
++    {
++        static const char* e = std::getenv("SILS_ACCEL_FLIGHT");
++        static const float off = e ? (float)std::atof(e) : 0.0f;
++        if (sfa_mean_duty > 0.2f) out.accel[2] += off;
++    }
+     out.gyro[0]  += cfg_.imu_bias_gyro.x;
+     out.gyro[1]  += cfg_.imu_bias_gyro.y;
+     out.gyro[2]  += cfg_.imu_bias_gyro.z;
