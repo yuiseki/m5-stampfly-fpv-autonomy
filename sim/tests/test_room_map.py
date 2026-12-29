@@ -48,3 +48,21 @@ def test_only_small_opaque_splats_are_a_surface(tmp_path):
         for r in rows:
             f.write(struct.pack("<7f", *r))
     assert np.allclose(RM.splat_points(str(tmp_path / "s.ply"), 3.0), [[0, 0, 0]])
+
+
+def test_pictures_along_a_flight_are_drawn_from_where_its_camera_was(tmp_path):
+    """The camera's log of the closed loop (position and rotation in the gate frame) -> a dataset to render."""
+    a = np.radians(30.0)
+    Rz = np.array([[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1.0]])
+    axes = np.array([[0, 0, 1.0], [1, 0, 0], [0, 1, 0]])               # camera (right, down, ahead) in body axes, as columns
+    log = np.array([[k * 0.02, -1.0 + 0.01 * k, 0.2, -0.1, *(Rz @ axes).ravel()] for k in range(100)])
+    np.savetxt(tmp_path / "000_camera.csv", log, delimiter=",")
+    gate = dict(R=np.eye(3).tolist(), t=[1.0, 2.0, 3.0], units_per_m=2.0)
+    (tmp_path / "gate.json").write_text(json.dumps(gate))
+    RM.seen(SimpleNamespace(gate_pose=str(tmp_path / "gate.json"), cameras=[str(tmp_path / "000_camera.csv")], rate=10.0,
+                                  out=str(tmp_path / "set")))
+    rows = [line.split() for line in (tmp_path / "set" / "seen.txt").read_text().splitlines()]
+    assert len(rows) == 20
+    R, t = RM.quat_to_rot([float(x) for x in rows[0][5:9]]), np.array([float(x) for x in rows[0][9:12]])
+    assert np.allclose(-R.T @ t, [1.0 - 2.0, 2.0 + 0.4, 3.0 - 0.2], atol=1e-4)       # where it was, in the splat's units
+    assert np.allclose(R[2], [np.cos(a), np.sin(a), 0], atol=1e-4)                    # and it looks 30 deg to the right

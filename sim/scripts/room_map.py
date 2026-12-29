@@ -75,6 +75,29 @@ def views(a):
     print(f"{len(index)} views; add cameras.txt (the camera the vehicle carries) and placeholder images, then render")
 
 
+def seen(a):
+    """The pictures the camera of simulated flights took, to be drawn from the splat: from the logs of
+    closed_loop_gate.py --log-camera (t, position, rotation camera -> gate frame) a dataset like that of the map's views."""
+    g = json.load(open(a.gate_pose))
+    R, t, s = np.array(g["R"]), np.array(g["t"]), g["units_per_m"]
+    out = Path(a.out)
+    (out / "sparse" / "0").mkdir(parents=True, exist_ok=True)
+    rows, index = [], []
+    for path in a.cameras:
+        log = np.loadtxt(path, delimiter=",", ndmin=2)
+        ticks = np.arange(log[0, 0], log[-1, 0] + 1e-6, 1.0 / a.rate)
+        for r in log[np.clip(np.searchsorted(log[:, 0], ticks - 1e-6), 0, len(log) - 1)]:
+            Rm = (R @ r[4:13].reshape(3, 3)).T
+            pose = " ".join(f"{x:.9f}" for x in (*rot_to_quat(Rm), *(-Rm @ (t + s * R @ r[1:4]))))
+            n = len(rows)
+            rows.append(f"{n + 1} {pose} 1 s{n:05d}.jpg\n\n")
+            index.append(f"s{n:05d} {r[1]:.4f} {r[2]:.4f} {r[3]:.4f} {Path(path).stem.split('_')[0]}:{r[0]:.2f} {pose}\n")
+    (out / "sparse" / "0" / "images.txt").write_text("".join(rows))
+    (out / "sparse" / "0" / "points3D.txt").write_text("")
+    (out / "seen.txt").write_text("".join(index))
+    print(f"{len(index)} pictures; add cameras.txt and placeholder images, then render")
+
+
 def splat_points(path, units_per_m, min_opacity=0.6, max_size=0.05):
     """Centres of the splats that are a surface: opaque and small [m]."""
     with open(path, "rb") as f:
@@ -216,6 +239,11 @@ def main():
     v.add_argument("--out", required=True)
     for k, d in (("front", 1.6), ("back", 1.0), ("left", 0.1), ("right", 1.01), ("step", 0.4)):
         v.add_argument(f"--{k}", type=float, default=d, help="[m]")
+    w = sub.add_parser("seen")
+    w.add_argument("--gate-pose", required=True)
+    w.add_argument("--cameras", nargs="+", required=True, help="NNN_camera.csv of closed_loop_gate.py --log-camera")
+    w.add_argument("--rate", type=float, default=8.0, help="[1/s]")
+    w.add_argument("--out", required=True)
     q = sub.add_parser("locate")
     for k in ("gate-pose", "splat", "views", "view-images", "intrinsics", "xfeat", "pictures", "out"):
         q.add_argument(f"--{k}", required=True)
@@ -225,7 +253,7 @@ def main():
     q.add_argument("--min-inliers", type=int, default=30)
     q.add_argument("--threads", type=int, default=4)
     a = ap.parse_args()
-    views(a) if a.cmd == "views" else locate(a)
+    dict(views=views, seen=seen, locate=locate)[a.cmd](a)
 
 
 if __name__ == "__main__":
