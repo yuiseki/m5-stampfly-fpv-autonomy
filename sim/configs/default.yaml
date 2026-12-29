@@ -93,6 +93,9 @@ estimator:                      # errors of the estimated state a state policy s
   edge_deg: 0.0                 # [deg] in a loop: seen from farther than this off its axis the gate gives no corners; 0: always does
   coast_from: 0.30              # [m] in front of the gate: nearer than this its corners leave the view
   min_corners: 0                # in a loop, above 0: in view while this many of the 8 corners are inside the picture (replaces see_deg, coast_from, rear_from)
+  background: false             # with min_corners: pictures matched against a map of the room give a position whatever the camera sees ...
+  background_miss: 0.1          # ... except in this share of the stretches ...
+  background_gap: 0.3           # [s] ... of this length
   tell_blind: false             # true: the policy is told for how long the gate has been out of view (up to 2 s)
 
 randomize:                      # ranges (uniform) used when domain randomisation is on

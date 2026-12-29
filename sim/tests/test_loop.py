@@ -335,3 +335,21 @@ def test_in_view_can_be_counted_corner_by_corner():
     assert not out((1.0, 0.0, 0.0), np.pi)                                              # from behind, looking back at it
     assert out((0.0, 1.0, 0.0), -np.pi / 2)                                             # edge-on
     assert not out((-0.7, 0.7, 0.0), -np.pi / 4)                                        # 45 deg from the side, looking at it
+
+
+def test_a_map_of_the_room_gives_a_position_where_the_gate_does_not():
+    """estimator.background: pictures matched against a map of the room place the vehicle whatever it looks at, except
+    in stretches of background_gap seconds that fail with probability background_miss."""
+    base = ["setup=loop_one_gate", "estimator.min_corners=4", "estimator.background=true", "estimator.background_gap=0.3"]
+    s0 = None
+    for miss, want in ((0.0, 0.0), (1.0, 1.0), (0.3, 0.3)):
+        env = Env(config.load(overrides=base + [f"estimator.background_miss={miss}"]), randomize=True)
+        s0 = env.reset(jax.random.PRNGKey(1))
+        away = put(env, s0, (-1.0, 0.7, 0.0), yaw=np.pi)                    # the gate behind its back
+        n = int(0.3 / (env.n_ctrl * env.ctrl_dt))
+        out = [bool(env._out_of_view(away.replace(tick=jnp.asarray(k * n)))) for k in range(200)]
+        assert np.mean(out) == pytest.approx(want, abs=0.1)
+        same = [bool(env._out_of_view(away.replace(tick=jnp.asarray(5 * n + j)))) for j in range(n)]
+        assert len(set(same)) == 1                                          # a failure lasts its whole stretch
+    seen = put(env, s0, (-1.0, 0.0, 0.0), yaw=0.0)
+    assert not any(bool(env._out_of_view(seen.replace(tick=jnp.asarray(k * 15)))) for k in range(50))

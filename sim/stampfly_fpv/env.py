@@ -422,6 +422,10 @@ class Env:
             if ec.get("edge_deg"):
                 to = (s.course.pos[g] - s.body.pos)[:2]
                 coast = coast | (jnp.abs(to @ Rg[:2, 0]) < jnp.cos(jnp.radians(ec["edge_deg"])) * jnp.linalg.norm(to))
+            if ec.get("background"):                  # a map of the room places it too, but for stretches that fail
+                n = max(1, round(ec.get("background_gap", 0.3) / (self.n_ctrl * self.ctrl_dt)))
+                u = jax.random.uniform(jax.random.fold_in(jax.random.fold_in(s.key, 4242), s.tick // n))
+                coast = coast & (u < ec.get("background_miss", 0.1))
             return coast
         if self.loop:                                 # nor is there a position while the camera looks elsewhere
             to = s.course.pos[g] - s.body.pos
