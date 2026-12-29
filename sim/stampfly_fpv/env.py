@@ -685,6 +685,9 @@ class Env:
         to_gate = crs.pos[gn] - s1.body.pos
         cosang = axis @ to_gate / (jnp.linalg.norm(to_gate) + 1e-6)
         hover = jnp.array([self.neutral(s1.domain), 0.0, 0.0, 0.0])
+        lat = jnp.linalg.norm(p1[1:])                 # off the gate's axis, close in front of it: a path along the frame
+        cone = (jnp.where((p1[0] < 0) & (p1[0] > -rw.get("cone_len", 0.6)) & (lat < rw.get("cone_wide", 0.5)) & ~through,
+                          jnp.clip((lat / (0.15 - p1[0])) ** 2, 0.0, 1.0), 0.0) if rw.get("cone", 0.0) else 0.0)
         r = (rw["progress"] * (prev_d - dist)
              + rw["gate_pass"] * passed * (1.0 - err / self.half)
              - rw["crash"] * ((outcome >= 2) & (outcome <= 4))
@@ -695,6 +698,7 @@ class Env:
              - rw["speed"] * jnp.maximum(jnp.linalg.norm(s1.body.vel) - rw["speed_limit"], 0.0) ** 2
              - rw.get("stop", 0.0) * stopping * jnp.sum(s1.body.vel ** 2)
              - rw.get("time", 0.0) * ~through
+             - rw.get("cone", 0.0) * cone
              - (rw.get("wrong_turn", 0.0) * self.wrong_turn(p1, e[2] - gy) if self.loop else 0.0)
              + rw.get("pass_speed", 0.0) * passed * jnp.clip((Rg.T @ s1.body.vel)[0], 0.0, rw.get("pass_speed_cap", 0.4)))
         new = s1.replace(gate=gate, prev_action=sticks,

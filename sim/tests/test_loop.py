@@ -365,3 +365,18 @@ def test_the_policy_can_be_told_how_much_throttle_it_takes_to_hover():
         assert float(env.state_obs(q)[-4]) == pytest.approx(h - 0.55)
     off = Env(config.load(overrides=["setup=loop_one_gate"]), randomize=True)
     assert float(off.state_obs(off.reset(jax.random.PRNGKey(1)))[-4]) == pytest.approx(Env.STATE_HOVER - 0.55)
+
+
+def test_coming_at_the_gate_from_the_side_costs_and_from_straight_ahead_does_not():
+    """reward.cone: close in front of the gate (within cone_len, less than cone_wide off its axis) each step costs by how
+    far off the axis the vehicle is for its distance; a path that slides in along the frame has no room for an error."""
+    def r_at(cone, rel):
+        env = Env(config.load(overrides=["setup=loop_one_gate", f"reward.cone={cone}"]), randomize=False)
+        s0 = env.reset(jax.random.PRNGKey(0))
+        return float(env.step(put(env, s0, rel), hover(env, s0))[1])
+    for rel, costs in (((-0.5, 0.0, 0.0), False), ((-0.3, 0.04, 0.0), False), ((-0.1, 0.4, 0.0), True),
+                       ((-0.1, 0.0, 0.3), True), ((-0.1, 0.75, 0.0), False), ((-0.9, 0.45, 0.0), False),
+                       ((0.3, 0.4, 0.0), False)):
+        d = r_at(0.0, rel) - r_at(0.2, rel)
+        assert (d > 0.1) == costs and d > -1e-4, (rel, d)
+    assert r_at(0.0, (-0.1, 0.4, 0.0)) - r_at(0.2, (-0.1, 0.4, 0.0)) == pytest.approx(0.2, abs=0.02)   # at most cone

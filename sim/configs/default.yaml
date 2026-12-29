@@ -78,6 +78,9 @@ reward:
   time: 0.0                     # per step before the last gate; 0 = waiting in front of a gate costs nothing
   pass_speed: 0.0               # on passing, per m/s along the gate normal (capped below); 0 = creeping through is as good
   pass_speed_cap: 0.4           # [m/s]
+  cone: 0.0                     # per step close in front of the gate, times min(1, (off axis / (0.15 m + distance))^2): 0 = any way in
+  cone_len: 0.6                 # [m] "close in front"
+  cone_wide: 0.5                # [m] ... and no farther than this off the axis (the way round passes outside)
 
 estimator:                      # errors of the estimated state a state policy sees (Env.state_obs), when randomised
   # Against photogrammetry on two real flights the filter's position was off by 5 to 9 cm (median), of which the
