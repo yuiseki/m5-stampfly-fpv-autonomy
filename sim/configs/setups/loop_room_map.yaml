@@ -1,0 +1,42 @@
+# Laps round one gate with the vehicle's position from two sources: the gate's corners, and pictures matched against a map of
+# the room (a 3D Gaussian splat of it, views drawn from it, XFeat + LighterGlue, PnP). The policy sets the throttle itself;
+# the range to the floor is not used for the height while the map gives positions.
+#
+# What differs from loop_one_gate.yaml, and why (docs/sim/room-map.md has the measurements):
+#   estimator.background   with the gate's corners alone the gate is out of view from 0.35 m before its plane until the
+#                          vehicle has turned round behind it: 0.7 s and more at 1 m/s
+#   background_gap / miss  a position that fails, fails for the 0.3 s stretch, and arrives 0.2 s late: 0.5 s
+#   reward.cone            a policy paid only for time and passes slides in along the frame (34 deg to the gate's normal
+#                          15 cm before it); with the cone 9 deg
+#   yaw_torque_bias        3e-4 N m gives the diagonal motor pairs the difference seen in 14 real flights (0.00 to 0.15 of
+#                          full duty); with 1e-3 a quarter of the simulated vehicles hover with one motor at full duty
+#   tell_hover, tell_blind what the flight tool knows and the policy may know: the hover throttle measured before it
+#                          starts, and for how long no position has come
+# The room (course.keep) and the gate's size are the author's: measure yours.
+base: loop_one_gate.yaml
+course:
+  gate_inner: 0.425
+  gate_border: 0.0725
+  gate_depth: 0.07
+  loop_radius: 0.75
+  keep: [1.6, 1.1, 1.05, 0.22]  # [m] front, back, left, right of the gate's centre to what stands there
+  start_lateral: 0.12           # inside the narrow side
+action:
+  mixer_priority: true
+reward:
+  perception: 0.0               # nothing for looking at the gate: the map sees for it
+  time: 0.02
+  crash: 80.0
+  cone: 1.0
+randomize:
+  push_rate: 0.4                # not measured: the margin the laps are tested with (and without)
+  max_hover_duty: 0.84
+  yaw_torque_bias: 3.0e-4
+estimator:
+  min_corners: 4
+  edge_deg: 75
+  background: true
+  background_gap: 0.5
+  background_miss: 0.15
+  tell_hover: true
+  tell_blind: true

@@ -122,6 +122,8 @@ class StatePilot:
     """A state policy (train_teacher.py --state-policy) on the ground computer: the estimated state in, sticks out.
     The network is two small layers, so it runs in numpy."""
 
+    tell, blind = {}, 0.0        # what else the policy was told in training; [s] since the last position from the camera
+
     def __init__(self, checkpoint, gate_height, history=4, height_gains=None, mirror=False):
         """height_gains (kz, kvz): the first stick comes from height_throttle() [1/s2, 1/s], or for a guiding policy from
         height_stick() [1/s, 1], instead of from the policy."""
