@@ -174,19 +174,23 @@ class RoomMap:
                 out[j] = X[which[a:y + 3, b:x + 3][np.unravel_index(np.argmin(d), d.shape)]]
         return out
 
-    def locate(self, path):
-        """{pos, fwd (gate frame), matches, inliers, ms}; pos only with at least 6 inliers. Use it from min_inliers on."""
+    def views_near(self, p, heading):
+        turn = np.abs((self.heading - heading + np.pi) % (2 * np.pi) - np.pi)
+        return np.argsort(np.linalg.norm(self.at - np.asarray(p, float), axis=1) + 0.6 * turn)[:self.nearest].tolist()
+
+    def locate(self, path, near=None):
+        """near: (position, heading) where the vehicle's filter has it. Without: where the last picture was.
+        {pos, fwd (gate frame), matches, inliers, ms}; pos only with at least 6 inliers. Use it from min_inliers on."""
         cv2, torch, t0 = self.cv2, self.torch, time.time()
         Fq = self.features(path, self.keypoints)
-        if self.last is None:                                                 # anywhere: the 12 views that share most keypoints
+        near = near or self.last
+        if near is None:                                                 # anywhere: the 12 views that share most keypoints
             dq = Fq["descriptors"]
             score = torch.cat([(torch.einsum("qd,vkd->vqk", dq, self.desc[i:i + 24]).max(2).values > 0.82).sum(1)
                                for i in range(0, len(self.desc), 24)])
             top = torch.argsort(-score)[:12].tolist()
         else:                                                                 # near where it was, looking the way it looked
-            p, ya = self.last
-            turn = np.abs((self.heading - ya + np.pi) % (2 * np.pi) - np.pi)
-            top = np.argsort(np.linalg.norm(self.at - p, axis=1) + 0.6 * turn)[:self.nearest].tolist()
+            top = self.views_near(*near)
         P2, P3 = [], []
         for vi in top:
             F, p3 = self.map[vi]
@@ -210,7 +214,7 @@ class RoomMap:
                 p = self.Rg.T @ (-Rm.T @ tv[:, 0] - self.tg) / self.s
                 fwd = self.Rg.T @ Rm.T @ np.array([0.0, 0.0, 1.0])
                 r.update(inliers=int(len(inl)), pos=[float(x) for x in p], fwd=[float(x) for x in fwd])
-        r["ms"], r["tracked"] = 1e3 * (time.time() - t0), self.last is not None
+        r["ms"], r["tracked"] = 1e3 * (time.time() - t0), near is not None
         if r["inliers"] >= self.min_inliers:
             self.last, self.lost = (np.array(r["pos"]), float(np.arctan2(r["fwd"][1], r["fwd"][0]))), 0
         else:
@@ -223,8 +227,9 @@ class RoomMap:
 def locate(a):
     m, out = RoomMap(a), {}
     base = Path(a.pictures).parent if a.picture_dir is None else Path(a.picture_dir)
+    near = json.load(open(a.near)) if a.near else {}
     for name in open(a.pictures).read().split():
-        out[name] = r = m.locate(str(base / name))
+        out[name] = r = m.locate(str(base / name), near=(near[name][:3], near[name][3]) if name in near else None)
         print(name, r["matches"], r["inliers"], np.round(r.get("pos", []), 2), f"{r['ms']:.0f} ms", flush=True)
     json.dump(out, open(a.out, "w"))
     used = [r for r in out.values() if r["inliers"] >= a.min_inliers]
@@ -251,6 +256,7 @@ def main():
     q.add_argument("--keypoints", type=int, default=500)
     q.add_argument("--nearest", type=int, default=3, help="map views matched once a position is known")
     q.add_argument("--min-inliers", type=int, default=30)
+    q.add_argument("--near", help="json: name -> [u, v, w, heading], where the vehicle's filter had it then")
     q.add_argument("--threads", type=int, default=4)
     a = ap.parse_args()
     dict(views=views, seen=seen, locate=locate)[a.cmd](a)
