@@ -779,8 +779,8 @@ def test_a_gate_that_is_not_where_the_map_has_it_is_where_its_corners_are():
     """The gate was moved by 6 cm after the map was made: positions from the map are all 6 cm off. While the corners
     are in view the difference shows, and is taken off when they are not."""
     off = np.array([0.06, -0.06, 0.05])
-    e = with_fixes(8.0, (4.5, 9.0), offset=off)
-    end = e[e[:, 0] > 5.0]
+    e = with_fixes(8.0, (5.7, 9.0), offset=off)                 # in view until it has come half a metre nearer, as in a lap
+    end = e[e[:, 0] > 6.0]
     assert np.sqrt((end[:, 1:4] ** 2).mean(0)).max() < 0.03
     assert np.abs(end[:, 1:4].mean(0)).max() < 0.02
 
@@ -888,14 +888,37 @@ def test_a_gate_does_not_stand_a_quarter_of_a_metre_from_where_the_map_has_it():
     """From afar a frame says little about the heading, and with a heading wrong the place beside it is wrong: the filter began 0.3 m off,
     took the difference for the gate's having been moved, and at the gate, on the map's positions alone, went over there. So much is not a
     moved gate but a wrong start: the map is right."""
-    at, true = np.array([-1.0, 0.0, 0.0]), np.array([-1.18, -0.26, 0.0])
+    at, true = np.array([-0.8, 0.0, 0.0]), np.array([-0.98, -0.26, 0.0])
     f = hovering(at, sd=0.05)
     f.used, f.last_corners = 8, 0.0
     for _ in range(4):
         f.position(0.0, true + body_rot(0, 0, 0) @ f.off)
     assert np.abs(f.map_off).max() < 0.02 and np.abs(f.x[:2] - true[:2]).max() < 0.05
     f = hovering(at, sd=0.02)                                        # moved by a few centimetres: learned, as before
-    f.used, f.last_corners = 8, 0.0
+    f.used, f.last_corners, f.began = 8, 0.0, at[:2] - [0.5, 0.0]
     for _ in range(12):
         f.position(0.0, at + [0.06, -0.05, 0.0] + body_rot(0, 0, 0) @ f.off)
     assert np.abs(f.map_off - [0.06, -0.05, 0.0]).max() < 0.02 and np.abs(f.x[:3] - at).max() < 0.01
+
+
+def test_an_accepted_position_leaves_less_than_the_opening_has_room_for():
+    """What is left after the first position taken again is up to sqrt(gamma R) (Lean: Kalman/Recovery, residual_le). With gamma = 48 that
+    was 21 cm, and the opening has 15 on each side."""
+    worst = 0.0
+    for d in np.linspace(0.02, 0.60, 59):
+        f = hovering([-0.40, 0.0, 0.0])
+        for _ in range(6):
+            if f.position(0.0, np.array([-0.40, d, 0.0]) + body_rot(0, 0, 0) @ f.off):
+                break
+        worst = max(worst, abs(f.x[1] - d))
+    assert worst < 0.10
+
+
+def test_where_the_gate_stands_in_the_map_is_not_learned_standing_still():
+    """A heading wrong by e puts the gate wrong by e times the distance, and the vehicle wrong by as much the other way: nothing looks
+    wrong (Lean: MapOffset, error_opposite), unless the vehicle has moved (offset_determined_iff_of_views). In the hover before the start, 1.3 m away, it learned just that."""
+    f = hovering([-1.3, 0.0, 0.0])
+    f.used, f.last_corners = 8, 0.0
+    for _ in range(12):
+        f.position(0.0, np.array([-1.3, 0.08, 0.0]) + body_rot(0, 0, 0) @ f.off)
+    assert np.abs(f.map_off).max() < 0.001

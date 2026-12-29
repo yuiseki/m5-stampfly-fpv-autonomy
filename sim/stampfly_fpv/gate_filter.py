@@ -58,6 +58,8 @@ STEP_WINDOW, STEP_OVER, CLIMB_WRONG = 0.10, 0.08, 0.6     # [s] ... the change t
 SAME = 0.20                  # [m] near the gate's stand: a range that fits neither the floor nor its top this well is an edge
 SAME_STEADY = 0.08           # [m] ... for a vehicle whose climb rate can be believed over edges
 LIFTS = 0.04                # [s] the motors follow a new throttle
+MAP_MOVED = 0.3             # [m] ... and has moved so far: from one place a wrong heading and a moved gate look the same
+MAP_CHI2 = 16.0             # a position this unlikely (3 components: 0.1 %) is refused; what an accepted one leaves is < sqrt(this) sd
 MOVED = 0.15                # [m] a gate farther than this from its place in the map has not been moved: the filter is wrong
 MAP_SAME = 0.5              # [m] farther than this in front of the gate its corners say where the gate is in the map
 MAP_FRESH = 3.0             # [s] ... nor moves for the stand's edge below or for a gate seen from its side:
@@ -190,7 +192,7 @@ class GateFilter:
         self.last_fix = self.found_again = -np.inf
         self.map_until = -np.inf
         self.map_off, self.map_n, self.last_corners = np.zeros(3), 0, -np.inf
-        self.apart = -np.inf
+        self.apart, self.began = -np.inf, None
         self.last_map, self.no_map = -np.inf, []        # no_map: the differences refused since the last one taken
         self.went = deque(maxlen=100)       # (t, velocity) at each of its times: the way back to a late position
         self.fixes = deque(maxlen=400)      # (t, chi2, taken) of every position from the map, for the log
@@ -383,11 +385,13 @@ class GateFilter:
         r = p - (self.x[:3] - self._way_since(t))
         if np.linalg.norm(r) > MOVED:
             self.apart = t                                     # and what is left of it on the way there is no offset either
+        self.began = self.x[:2].copy() if self.began is None else self.began
         if self.used >= 6 and self.last_corners > t - 0.1 and self.x[PU] < -MAP_SAME and t > self.apart + 1.0:
             # the gate's corners are in view and well in front: where they put the vehicle is where the gate is. What the map says
             # differently is the gate's place in the map (it was moved, or measured wrongly there), and is remembered
-            self.map_off += (r - self.map_off) * (0.5 if self.map_n < 2 else 0.08)
-            self.map_n += 1
+            if np.linalg.norm(self.x[:2] - self.began) > MAP_MOVED:
+                self.map_off += (r - self.map_off) * max(1.0 / (self.map_n + 1), 0.05)
+                self.map_n += 1
             self.map_until, self.last_map = t + MAP_HEIGHT, t
             return True
         r = r - self.map_off
@@ -395,8 +399,8 @@ class GateFilter:
         H[range(3), range(3)], H[range(3), range(3, 6)] = 1.0, -back
         S = H @ self.C @ H.T + sd ** 2 * np.eye(3)
         chi2 = float(r @ np.linalg.solve(S, r))
-        self.fixes.append((t, chi2, chi2 <= 3 * self.gate_sigma ** 2))
-        if chi2 > 3 * self.gate_sigma ** 2:                    # a wrong one, or the filter is (both rules: tAInyPilot, 2026-12-30)
+        self.fixes.append((t, chi2, chi2 <= MAP_CHI2))
+        if chi2 > MAP_CHI2:                    # a wrong one, or the filter is (both rules: tAInyPilot, 2026-12-30)
             self.no_map = [*(q for q in self.no_map if q[0] > t - 0.6), (t, r)][-3:]
             if len(self.no_map) == 3 and np.linalg.norm(r) < 0.5 and max(np.linalg.norm(q[1] - r) for q in self.no_map) < 0.10:
                 self.x = self.x.copy()                           # three that say the same: over to there. What is learned slowly stays
