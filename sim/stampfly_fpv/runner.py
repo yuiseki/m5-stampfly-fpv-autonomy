@@ -314,6 +314,15 @@ class BackPhase:
 
     SEEN = 0.3                    # [s] corners used no longer ago than this: the position is a measured one
     IN = 0.6                      # [m/s] at most, onto the gate's axis: with 1 m/s it went 14 cm past it, to where the curtain hangs
+    # Near its resting point no faster than NEAR [1/s] times what is left, and HOLD [1/s] against a velocity that is not the one wanted.
+    # Flights 13 and 14 hung in front of the gate for 12 and 10 s, swinging 0.14 m to either side every 1.4 s and never still: the
+    # square root above asks 0.35 m/s at 0.1 m, and with 4 /s that is more than a vehicle answering 0.2 s late can follow.
+    NEAR, HOLD = 1.2, 3.5
+    # Handed over within OFF [m] of its resting point and slower than SLOW [m/s]; after WAIT s there, by 2 s later, within the second
+    # values. In front of the gate it is hardly ever that still (14 % of the time on the firmware in the simulator, 4 to 7 % in flights
+    # 13 and 14, which waited 10 s and more and drifted to the curtain). Looser from the start it waits 1.7 s instead of 2.9 s (median),
+    # but comes out of the gate less straight: 40 of 60 came home instead of 47.
+    OFF, SLOW, WAIT = (0.08, 0.15), (0.25, 0.35), 2.0
     ASIDE = 0.15                  # [m] it comes to rest this far to the side it came from: 0.28 m from what hangs on the other
     ACROSS = (6.0, 4.0)           # [1/s2], [1/s] back to the line beside the gate, and against moving across it
     LATE = 0.08                   # [s] it does not begin a pass while the telemetry comes later than this
@@ -326,6 +335,7 @@ class BackPhase:
         self.send, self.t0, self.n0, self.sure, self.at = True, None, tracker.n, None, 0
         self.trim = 0.0               # [rad/s]
         self.push = np.zeros(2)       # [m/s2] what it takes to stay in place
+        self.there = None             # since when it has been on the last stretch, in front of the gate
 
     @property
     def n_frames(self):
@@ -349,8 +359,11 @@ class BackPhase:
         if (a == 0 and p[0] > self.way[0][0] - 0.12 or a == 1 and abs(p[1]) > abs(self.way[1][1]) - 0.15
                 or a == 2 and seen and p[0] < self.way[2][0] + 0.25):
             self.at = a = a + 1
+        self.there = (now if self.there is None else self.there) if a == 3 else None
+        long = 0.0 if self.there is None else float(np.clip((now - self.there - self.WAIT) / 2.0, 0.0, 1.0))
+        off, slow = (lo + long * (hi - lo) for lo, hi in (self.OFF, self.SLOW))
         # on the axis to 0.10 m and slow: from 0.15 m beside it and 0.35 m/s the third pass in a row touched a post
-        ready = a == 3 and gate_ready(s, 0.0) and abs(p[1] - self.way[3][1]) < 0.08 and p[0] < -0.7 and np.hypot(*v) < 0.25 and abs(s.yaw) < 0.2
+        ready = a == 3 and gate_ready(s, 0.0) and abs(p[1] - self.way[3][1]) < off and p[0] < -0.7 and np.hypot(*v) < slow and abs(s.yaw) < 0.2
         # and at the gate's height: from 0.2 m below it the upper corners are out of the picture, and what is left decides little
         ready = ready and getattr(telem, "late", 0.0) < self.LATE and abs(s.p[2]) < 0.10
         self.sure = (now if self.sure is None else self.sure) if ready else None
@@ -363,11 +376,11 @@ class BackPhase:
             # onto the axis no faster than it can stop from, 0.25 s late: coming in at 0.7 m/s it swung 0.18 m past, where a curtain hangs.
             # (The last 0.4 m as a damped spring instead: 8 of 60 into the curtain, the firmware in the simulator.)
             far = float(np.hypot(*(to - p)))
-            want = (to - p) / max(far, 1e-6) * min(self.IN, np.sqrt(2 * 0.6 * max(far - 0.25 * float(np.hypot(*v)), 0.0)))
+            want = (to - p) / max(far, 1e-6) * min(self.IN, np.sqrt(2 * 0.6 * max(far - 0.25 * float(np.hypot(*v)), 0.0)), self.NEAR * far)
         if a == 3 and np.hypot(*(to - p)) < 0.3:                 # a vehicle that hangs to one side (its balance, a draught) gets there too
-            self.push = np.clip(self.push + 0.02 * 1.5 * (to - p), -1.0, 1.0)
+            self.push = np.clip(self.push + 0.02 * 3.0 * (to - p), -1.0, 1.0)
         # (Leaning against whatever the velocity does not do that it was told to, an integral of it: 1 of 60 came home; it swings.)
-        acc = 4.0 * (want - v) + self.push
+        acc = (self.HOLD if a == 3 else 4.0) * (want - v) + self.push
         if a == 2:
             # beside the gate it keeps to its line, not to a point a metre away: between the gate's post and a bed there is 0.3 m to
             # either side, and aiming at the far end let it wander by 0.16 m (sd, the firmware in the simulator)

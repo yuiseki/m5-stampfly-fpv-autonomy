@@ -173,7 +173,8 @@ def test_a_vehicle_that_pulls_to_one_side_is_handed_over_too(pull):
         w.fly(out)
         w.yaw += 0.02 * pull                       # [rad/s] that its yaw loop leaves standing
         w.v[1] -= 0.02 * 2.0 * pull                # and a tilt it does not know of: it hangs 7 cm to the side, and looks at the gate from there
-    assert out == "in front again" and w.t < 7 and abs(w.yaw) < 0.2
+    # (5.2 s with the stiffer approach that swung in flights 13 and 14; pulled like this it now takes up to 7.4 s)
+    assert out == "in front again" and w.t < 8 and abs(w.yaw) < 0.2
 
 
 def test_a_moment_outside_the_free_space_is_no_reason_to_land():
@@ -337,6 +338,41 @@ def test_a_vehicle_pushed_sideways_on_the_way_back_does_not_swing_past_the_axis(
         w.v[1] -= 0.02 * 0.9 * np.exp(-w.t / 6.0)              # [m/s2] to the left, fading slowly
         least = min(least, w.p[1]) if back.at == 3 else least         # coming onto the axis
     assert out == "in front again" and least > -0.03, least
+
+
+@pytest.mark.parametrize("lag,dead", [(0.12, 0.06), (0.2, 0.1), (0.2, 0.2), (0.25, 0.25)])
+def test_in_front_of_the_gate_it_comes_to_rest_however_late_the_vehicle_answers(lag, dead):
+    """Flights 13 and 14: in front again it swung 0.14 m to either side for 10 s and more, and was never still enough to go on. The
+    vehicle answered later that morning than the night before (a weaker battery)."""
+    w = World((-1.05, 0.45))
+    w.lag, w.dead, w.v[1] = lag, dead, -0.5                    # coming onto the axis from the side
+    back = BackPhase(SimpleNamespace(guide=True), w, 1)
+    back.at = 3
+    for _ in range(500):
+        kind, out, _ = back.step(w.t, w.telem())
+        if kind == "end":
+            break
+        w.fly(out)
+    assert out == "in front again" and w.t < 2.0 and np.array(w.path)[:, 1].min() > 0.0, (w.t, np.array(w.path)[:, 1].min())
+
+
+def test_in_front_of_the_gate_it_does_not_wait_for_ever_to_be_quite_still():
+    """Flights 13 and 14 waited 10 s and more in front of the gate for a stillness that hardly comes, and drifted to the curtain.
+    Strict at first, as flown; what it asks for loosens between 2 and 4 s."""
+    at = State(np.array([-1.05, 0.15 + 0.12, 0.0]), np.array([0.2, 0.2, 0.0]), 0.0, np.full(12, 0.01), 0.05)   # 0.12 m off, 0.28 m/s
+    tracker = SimpleNamespace(state=lambda now: at, n=0, filter=SimpleNamespace(used=8, _on_flat_floor=lambda: True))
+    tel = SimpleNamespace(state_name="FLYING", stick_inhibit=False, late=0.0)
+    back = BackPhase(SimpleNamespace(guide=True), tracker, 1)
+    back.at, ended = 3, None
+    for i in range(300):
+        if back.step(0.02 * i, tel)[0] == "end":
+            ended = 0.02 * i
+            break
+    assert ended is not None and 3.0 < ended < 4.5, ended
+    wild = at._replace(v=np.array([0.3, 0.3, 0.0]))                       # 0.42 m/s: never
+    back = BackPhase(SimpleNamespace(guide=True), SimpleNamespace(state=lambda now: wild, n=0, filter=tracker.filter), 1, timeout=8.0)
+    back.at = 3
+    assert [back.step(0.02 * i, tel)[1] for i in range(420)][-1] == "did not find the gate again"
 
 
 def test_a_speed_that_reads_high_over_the_stool_does_not_tighten_the_half_circle():
