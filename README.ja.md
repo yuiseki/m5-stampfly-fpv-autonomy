@@ -139,6 +139,7 @@ scripts/build.sh xiao    && scripts/flash.sh xiao
 | [docs/flying.ja.md](docs/flying.ja.md) | ESP-NOW での飛ばし方、操縦の方式、安全の仕組み、作者が変えた設定 |
 | [docs/field.ja.md](docs/field.ja.md) | Raspberry Pi で場所を選ばず飛ばす構成、出先での書き込み、無線の問題 |
 | [docs/sim/gate-state.ja.md](docs/sim/gate-state.ja.md) | 方式 (角の検出、状態推定、方策) と、訓練と飛行の手順 |
+| [docs/sim/room-map.ja.md](docs/sim/room-map.ja.md) | 部屋の地図 (3D Gaussian Splatting) から位置を求めて周回する方式。角だけでは足りない理由、測った値、まだしていないこと。いまはシミュレーターの中だけ |
 | [docs/sim/flight-log.ja.md](docs/sim/flight-log.ja.md) | 方策で実機を飛ばした全記録。失敗と原因 |
 | [docs/sim/setup.ja.md](docs/sim/setup.ja.md) | シミュレーターの準備とコマンド |
 | [docs/sim/environment.ja.md](docs/sim/environment.ja.md) | 環境の設計 (機体モデル、時間、カメラ、コース、報酬) |
