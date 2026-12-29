@@ -387,8 +387,10 @@ class GateFilter:
             self.map_until, self.last_map = t + MAP_HEIGHT, t
             return True
         r = r - self.map_off
-        C0 = self.C[:3, :3] + back ** 2 * self.C[3:6, 3:6]
-        chi2 = float(r @ np.linalg.solve(C0 + sd ** 2 * np.eye(3), r))
+        H = np.zeros((3, N))                                   # where it was then: its place now less the way since
+        H[range(3), range(3)], H[range(3), range(3, 6)] = 1.0, -back
+        S = H @ self.C @ H.T + sd ** 2 * np.eye(3)
+        chi2 = float(r @ np.linalg.solve(S, r))
         self.fixes.append((t, chi2, chi2 <= 3 * self.gate_sigma ** 2))
         if chi2 > 3 * self.gate_sigma ** 2:                    # a wrong one, or the filter is (both rules: tAInyPilot, 2026-12-30)
             self.no_map = [*(q for q in self.no_map if q[0] > t - 0.6), (t, r)][-3:]
@@ -405,9 +407,7 @@ class GateFilter:
                 self.C = D[:, None] * self.C * D
             return False
         self.no_map = []
-        H = np.zeros((3, N))                                   # all three at once: accepted together, used together
-        H[range(3), range(3)], H[range(3), range(3, 6)] = 1.0, -back
-        K = np.linalg.solve(H @ self.C @ H.T + sd ** 2 * np.eye(3), H @ self.C).T
+        K = np.linalg.solve(S, H @ self.C).T                   # all three at once: accepted together, used together
         self.x = self.x + K @ r
         C = self.C - K @ H @ self.C
         self.C = 0.5 * (C + C.T)

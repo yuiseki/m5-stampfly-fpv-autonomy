@@ -867,3 +867,18 @@ def test_three_positions_that_agree_with_each_other_and_not_with_it_are_right():
         f.C = np.diag(np.full(N, 0.003)) ** 2
         f.position(0.0, f.x[:3] + np.roll(wrong, i) + body_rot(0, 0, 0) @ f.off)
     assert np.abs(f.x[:3] - [-0.40, 0.0, 0.0]).max() < 0.02
+
+
+def test_how_far_a_late_position_may_be_off_counts_that_position_and_speed_err_together():
+    """After a second without positions the errors of place and speed go together: where it was 0.2 s ago is known better than the two
+    apart would have it, and a wrong position is told sooner."""
+    f = hovering([-0.60, 0.0, 0.0])
+    A = np.eye(N)
+    A[range(3), range(3, 6)] = 1.0                                 # a second with a speed wrong by 0.15 m/s
+    f.C = A @ np.diag(np.r_[np.full(3, 0.03), np.full(3, 0.15), np.full(N - 6, 0.01)]) ** 2 @ A.T
+    f.t, C, late = 0.2, f.C.copy(), 0.2
+    r = np.array([0.30, 0.0, 0.0])
+    f.position(0.0, f.x[:3] + r + body_rot(0, 0, 0) @ f.off, sd=0.03)
+    H = np.zeros((3, N))
+    H[range(3), range(3)], H[range(3), range(3, 6)] = 1.0, -late
+    assert f.fixes[-1][1] == pytest.approx(r @ np.linalg.solve(H @ C @ H.T + 0.03 ** 2 * np.eye(3), r), rel=1e-3)

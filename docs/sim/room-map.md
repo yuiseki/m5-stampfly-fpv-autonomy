@@ -78,6 +78,21 @@ to know the throttle. Where the gate stands in the map is learned while its corn
 moved since the photos; on the real flight the two sources differed by 5 to 10 cm, constantly): with the gate 6 cm off
 its place in the map the laps are as good as with none.
 
+After those changes flights still ended with the estimate 28 to 40 cm off. It had not drifted there: it jumped, from one
+tick to the next (853 jumps of more than 8 cm in four evaluations), and then refused the right positions, sure of itself.
+
+| What moved it | Now |
+|---|---|
+| The range sensor took something for the edge of the gate's stand | Not used while the map gives positions |
+| Two to four corners of a gate seen from its side | Not used beside the gate while the map gives positions |
+| Corners that were none, image after image | No reason to doubt itself while the map gives positions |
+| A late position was compared along a straight line of the velocity now | Along the velocities since then |
+| The outlier check left out that errors of place and speed go together | The full covariance, as in the correction |
+| Nothing brought it back | Refused twice in a row: variance x 3. Three refusals that agree within 10 cm: over to there |
+
+Jumps went from 7.5 to between 1.2 and 2.0 a minute. They are not gone: some come when no position arrived for 0.8 s and
+the old sources are used again.
+
 ## What the policy needed
 
 Setup [`loop_room_map.yaml`](../../sim/configs/setups/loop_room_map.yaml).
@@ -110,13 +125,44 @@ Training environment, 256 flights of 20 laps (about 90 s each), errors as above:
 The pushes are not measured: they are the margin. An attempt to measure them on a recording failed (the tilt explained
 less than half of the velocity changes seen by the map, so the attempt itself is in doubt).
 
-Closed loop, five laps, 24 flights each, the gate 3 cm off its place in the map: 21, 24, 21 and 21 of 24 for four
-policies trained with gaps of 0.5 to 0.6 s; 18 of 24 for the one trained with gaps of 0.3 s.
+Closed loop, ten laps, 48 flights each, no pushes, the gate 3 cm off its place in the map: 48, 46, 46 and 45 of 48 for four
+policies. One seed, and the flights a fault of the filter was found on are among them. For the best of the four, as laps
+completed (a flight that failed earlier counts against every larger number):
+
+| Laps | Pushes off, left round, before the jumps were dealt with (80 flights) | Pushes on, right round, in the measured room, after (35 flights) |
+|---|---|---|
+| 3 | 80 of 80 | 26 of 35 |
+| 5 | 79 of 80 | 24 of 35 |
+| 10 | 78 of 80 | 17 of 35 |
+
+Without pushes, right round in the measured room, 11 of 13 flights made 20 laps so far (the evaluation was still running when
+this was written). **These laps end at the last pass: braking and landing are not in them**, nor is a battery that runs down.
+
+The author's gate has its free side on the right, the policy was trained round the left and is flown mirrored
+(`--mirror`, `course.loop_side=1`). Evaluations before 2026-12-30 went round the left, where the real room has a curtain.
+
+### Positions along the laps, drawn and matched
+
+The pictures of twelve simulated flights were drawn from the splat (`closed_loop_gate.py --log-camera`, `room_map.py seen`),
+blurred, given noise, and placed in the map (3,806 pictures at 8 Hz):
+
+| Pictures | Placed | Error median | 90 % | 99 % |
+|---|---|---|---|---|
+| As drawn | 97 % | 1.3 cm | 3.8 cm | 10 cm |
+| Some blur and noise | 94 % | 1.3 cm | 4.4 cm | 10 cm |
+| More | 82 % | 1.6 cm | 5.7 cm | 12 cm |
+
+Both are drawn from the same splat, which is kinder than a real camera: no change of light, nothing moved. The errors have a
+longer tail than the 2 cm the closed loop assumes. Choosing the views by a position 10 cm off, as the filter would give it,
+placed no more pictures (92 % instead of 94 %).
 
 ## Not done
 
 - No flight. The splat is of the room as it was photographed: moving the gate needs new photos.
-- In the closed loop the map's positions are modelled, not drawn from the splat and matched.
+- In the closed loop the map's positions are modelled, not drawn from the splat and matched: the drawing and matching above
+  ran afterwards, on the paths flown.
+- Laps that end with a landing, and a battery that runs down on the way.
+- The flight tool (`scripts/fly_policy.py`) does not take positions from the map yet.
 - The matching runs offline here; it has to run on the ground computer at 6 Hz or more, and the delay of its pictures
   over the network is not measured.
 - Whether the difference between corners and map on the real flight is a moved gate or a camera mounting angle is
