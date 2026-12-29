@@ -76,7 +76,9 @@ def main():
         if (c + 1) % 10 == 0 or c == calls - 1:
             with open(out / "teacher.pkl", "wb") as fp:
                 pickle.dump(dict(params=jax.device_get(r.ts.params), norm=jax.device_get(r.norm),
-                                 norm_c=jax.device_get(r.norm_c), guide=env.guide, state_policy=args.state_policy), fp)
+                                 norm_c=jax.device_get(r.norm_c), guide=env.guide, state_policy=args.state_policy,
+                                 tell=dict(hover=bool(cfg.get("estimator", {}).get("tell_hover")),
+                                           blind=bool(cfg.get("estimator", {}).get("tell_blind")))), fp)
     print("== done ==", flush=True)
 
 

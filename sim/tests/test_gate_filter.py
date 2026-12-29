@@ -694,14 +694,16 @@ def test_one_wild_picture_does_not_move_a_filter_that_sees_the_gate():
     assert wild == 1
 
 
-def with_fixes(end, blind, rate=8.0, late=0.15, noise=0.02, wrong=None, seed=3):
+def with_fixes(end, blind, rate=8.0, late=0.15, noise=0.02, wrong=None, seed=3, floor=0.0):
     """Flight.run with the corners gone in `blind` and, there, the camera's position from somewhere else (pictures
     matched against a map of the room): `rate` a second, `late` s after they were true."""
     fl = Flight(seed=seed)
     f, err, t, k, j = GateFilter(CFG), [], 0.0, 0, 0
     rng = np.random.default_rng(seed)
     while t < end:
-        f.telemetry(**fl.telemetry(t))
+        tel = fl.telemetry(t)
+        tel["height"] -= floor * (blind[0] < t < blind[1])          # something stands under it there
+        f.telemetry(**tel)
         while (k + 1) / 41 + fl.latency <= t:
             k += 1
             uv, use = fl.corners(k / 41)
@@ -736,3 +738,10 @@ def test_positions_from_a_map_of_the_room_keep_it_right_where_the_gate_is_out_of
 def test_a_wrong_position_from_the_map_does_not_move_it():
     e = with_fixes(8.0, (4.5, 9.0), wrong=np.array([0.5, -0.4, 0.2]))
     assert np.sqrt((e[e[:, 0] > 6.0][:, 1:4] ** 2).mean(0)).max() < 0.04      # 0.64 m off would show
+
+
+def test_with_positions_from_the_map_the_height_is_the_cameras_not_the_range_to_whatever_lies_below():
+    alone = with_fixes(8.0, (4.5, 9.0), rate=0, floor=0.25)
+    e = with_fixes(8.0, (4.5, 9.0), floor=0.25)
+    assert np.abs(alone[-1, 3]) > 0.15                          # the range alone: wrong by what lies below
+    assert np.abs(e[e[:, 0] > 5.0][:, 3]).max() < 0.08

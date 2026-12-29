@@ -233,6 +233,7 @@ class GatePhase:
         if self.back_lift:
             back = self.passes and self.passes < self.laps and (s.p[0] > 0.3 or abs(s.p[1]) > 0.35)
             self.pilot.lift = self.back_lift if back else 0.0
+        self.pilot.blind = max(float(s.age), 0.0)
         sticks = list(self.pilot.act(s.p, s.v, R, gyro))
         # in a loop only in the opening itself: behind it the way back begins with a brake, and without one it drifted off for good
         opening = self.laps == 1 or (s.p[0] < 0.25 and coming)

@@ -135,6 +135,8 @@ class StatePilot:
         self.layers = [(np.asarray(p[f"Dense_{i}"]["kernel"]), np.asarray(p[f"Dense_{i}"]["bias"])) for i in range(3)]
         self.mean, self.std = np.asarray(d["norm"].mean), np.sqrt(np.asarray(d["norm"].var) + 1e-8)
         self.guide = bool(d.get("guide"))        # its first stick is a climb rate (GUIDE frames), 0.5 = level
+        self.tell = dict(d.get("tell") or {})    # what else it was told in training: hover (its hover throttle), blind
+        self.blind = 0.0                         # [s] since the last position from the camera (the caller keeps it)
         self.gate_z, self.H = -gate_height, history
         self.reset(0.5)
 
@@ -149,8 +151,10 @@ class StatePilot:
         """p, v (3,) and R (body -> gate) in the gate frame, omega (3,) body rates [rad/s]: as Env.assemble_state_obs."""
         a = self.act_hist.copy()
         a[:, 0] = (a[:, 0] - self.shift) * 2.0 - 1.0
+        known = [self.hover - 0.55 if self.tell.get("hover") else 0.05, 0.15,
+                 min(self.blind, 2.0) * 0.5 if self.tell.get("blind") else 0.0, -0.1]
         return np.concatenate([p, v, R[:, :2].reshape(-1), np.asarray(omega) * 0.2, [0.0, 0.0, 0.0, 0.0, 1.0, 1.0],
-                               [self.gate_z + p[2]], a.reshape(-1), [0.05, 0.15, 0.0, -0.1]])
+                               [self.gate_z + p[2]], a.reshape(-1), known])
 
     def act(self, p, v, R, omega):
         """The stick history is the policy's own, that is mirrored with it."""

@@ -57,6 +57,8 @@ STEP = 0.07                  # [m] a range to the floor that changes by this muc
 STEP_WINDOW, STEP_OVER, CLIMB_WRONG = 0.10, 0.08, 0.6     # [s] ... the change takes, the vehicle's climb rate is wrong for
 SAME = 0.20                  # [m] near the gate's stand: a range that fits neither the floor nor its top this well is an edge
 SAME_STEADY = 0.08           # [m] ... for a vehicle whose climb rate can be believed over edges
+MAP_HEIGHT = 0.8            # [s] after a position from a map of the room the range to the floor does not correct the height: what lies
+                            #   under the vehicle is not known everywhere, the camera's height is
 KNOWN = 0.08                 # [m] ... and a step that ends this near to a height known there ends on it
 EDGE = 8.0                   # [px] nearer than this to the picture's edge a corner is as often a bar that the edge cuts off
 NEW, NEW_TIME = 3.0, 0.3     # so many times the usual pixel error for so long [s] after such a spell: the first image may be wrong
@@ -180,6 +182,7 @@ class GateFilter:
         self.starts = []
         self.elsewhere = 0           # images in a row that disagree with the filter
         self.last_fix = self.found_again = -np.inf
+        self.map_until = -np.inf
         self.refused = 0             # images in a row with four corners or more of which it could use less than half
         self.used = 0                # corners used in the last frame
         self.agree = deque(maxlen=20)    # share of the detected corners the filter could use, frame by frame
@@ -358,6 +361,7 @@ class GateFilter:
             H[i], H[3 + i] = 1.0, -back
             self.x, self.C = self._scalar(self.x, self.C, H, r[i], sd)
         self.last_fix = max(self.last_fix, t)
+        self.map_until = t + MAP_HEIGHT              # meanwhile the height is the camera's
         return True
 
     def attitude(self, t):
@@ -453,7 +457,7 @@ class GateFilter:
                         continue
                     if j != 2 and not self.use_velocity or near and (j == 3 and not self.steady_climb or j == 2 and down_range is None):
                         continue
-                    if j == 2 and not trust_h or j == 3 and not trust_climb:
+                    if j == 2 and (not trust_h or t0 + i * dt < self.map_until) or j == 3 and not trust_climb:
                         continue
                     x, C = self._scalar(x, C, H[j], r[j], sd)
                 x[K] = np.clip(x[K], *K_RANGE)

@@ -33,6 +33,10 @@ def main():
     ap.add_argument("--conf", type=float, default=0.4)
     ap.add_argument("--camera-latency", type=float, default=0.040, help="[s] arrival minus capture, relative to telemetry")
     ap.add_argument("--out-csv")
+    ap.add_argument("--map-positions", help="JSON lines {wall, p}: the camera's position in the gate frame from pictures "
+                    "matched against a map of the room, wall = when the picture arrived")
+    ap.add_argument("--map-late", type=float, default=0.2, help="[s] the matching takes")
+    ap.add_argument("--no-corners", action="store_true", help="after the start, as if the gate's corners were never found")
     ap.add_argument("--override", action="append", default=["setup=cardboard_table_short_measured"])
     a = ap.parse_args()
     cfg = config.load(overrides=a.override)
@@ -53,6 +57,8 @@ def main():
             if t0 < w < t1:
                 ev.append((w, 1, q))
     ev += [(float(r["wall"]), 0, r) for r in tel]
+    if a.map_positions:
+        ev += [(q["wall"] + a.map_late, 2, q) for q in map(json.loads, open(a.map_positions)) if t0 < q["wall"] < t1]
     truth = []
     if a.frames:
         truth = [f for f in map(json.loads, open(a.frames)) if f["set"] == a.set and t0 < f.get("wall", 0) < t1]
@@ -61,6 +67,9 @@ def main():
         if kind == 0:
             f.telemetry(w, num(d, "roll", "pitch", "yaw"), num(d, "vx", "vy", "vz"), -float(d["z"]),
                         tof=float(d["tof_mm"]) / 1000.0)
+            continue
+        if kind == 2:
+            f.position(d["wall"] - a.camera_latency, d["p"])
             continue
         mj.seek(int(d[0]))
         bgr = jpeg_strict.decode_bgr(mj.read(int(d[1])))
@@ -71,7 +80,7 @@ def main():
         x = cv2.resize(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB), (320, 240), interpolation=cv2.INTER_AREA).astype(np.float32) / 255
         uv, conf = (np.asarray(v) for v in find(jnp.asarray(x)))
         tc = w - a.camera_latency
-        f.frame(tc, uv, conf > a.conf)
+        f.frame(tc, uv, (conf > a.conf) & (not (a.no_corners and f.ready and w > pol)))
         if f.ready:
             used.append(f.used)
             s = f.state(tc)

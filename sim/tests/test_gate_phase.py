@@ -194,3 +194,22 @@ def test_it_leaves_the_gate_along_its_normal_before_it_stops():
     t.vel = [0.1, 0.0, 0.0]
     kind, why, _ = leave.step(1.0, t)
     assert kind == "end" and why.startswith("clear of the gate")
+
+
+def test_a_policy_told_its_hover_throttle_and_how_long_it_is_blind_is_told_so_in_flight(checkpoint, tmp_path):
+    """estimator.tell_hover and tell_blind: a checkpoint remembers them, and the flight tool fills the same two places."""
+    env = Env(config.load(overrides=["setup=loop_one_gate", "estimator.tell_hover=true", "estimator.tell_blind=true"]), randomize=True)
+    d = dict(pickle.load(open(checkpoint, "rb")), tell=dict(hover=True, blind=True))
+    pickle.dump(d, open(tmp_path / "t.pkl", "wb"))
+    fly = ppo.state_policy_fn(env, d)
+    s = env.reset(jax.random.PRNGKey(4))
+    s = s.replace(est=jnp.zeros_like(s.est), blind=jnp.asarray(0.36), domain=s.domain.replace(vp=s.domain.vp.replace(att_bias=jnp.zeros(2))))
+    want = np.asarray(env.action_to_sticks(fly(s)))
+    pl = StatePilot(str(tmp_path / "t.pkl"), -float(s.course.pos[0][2]))
+    pl.reset(float(s.domain.hover_thr))
+    pl.act_hist, pl.blind = np.asarray(s.act_hist), 0.36
+    Rg = np.asarray(C.gate_rot(s.course.yaw[0]))
+    args = (Rg.T @ np.asarray(s.body.pos - s.course.pos[0]), Rg.T @ np.asarray(s.body.vel),
+            Rg.T @ np.asarray(V.quat_to_rot(s.body.quat)), np.asarray(s.body.omega))
+    assert np.allclose(pl.observe(*args), np.asarray(env.state_obs(s)), atol=1e-4)
+    assert np.allclose(pl.act(*args), want, atol=2e-3)

@@ -92,6 +92,9 @@ def main():
                     "its own (firmware/app/floor_step.hpp), with this error of its height over the new floor. Default: the firmware before")
     ap.add_argument("--flow-drift", type=float, default=0.0, help="[m/s] std of a slow error (3 s) of the vehicle's horizontal velocity. 0.10 gives 0.5 m (std) "
                     "in 8 s without the gate; the one real flight that shows it was off by 0.7 m (2026-12-27 18:52)")
+    ap.add_argument("--map-fix", type=float, nargs=4, metavar=("RATE", "LATE", "SD", "MISS"), help="[1/s] [s] [m] [share] the camera's position from "
+                    "pictures matched against a map of the room, as measured on recordings: so often, so late, so wrong, and failing in this share "
+                    "of 0.3 s stretches. Not drawn and matched here: the true position with those errors")
     ap.add_argument("--mirror", action="store_true", help="fly the policy left for right (with course.loop_side the other way)")
     ap.add_argument("--back-lift", type=float, default=0.0, help="[m] a loop's way back is this much higher")
     ap.add_argument("--out", help="directory for one .csv per episode and summary.json")
@@ -138,6 +141,7 @@ def main():
             if a.floor_step_ahead:
                 lump = np.array([-0.55, step_rng.uniform(-0.3, 0.3)]), np.array([0.2, 0.7]), lump[2]
         poses, k, phase, rows, why = [], 0, None, [], "not ready"
+        fixes, fix_rng = [0], np.random.default_rng([a.seed, ep, 12])
         sticks = np.array([float(env.neutral(dom)), 0.0, 0.0, 0.0])
 
         def look_and_listen():
@@ -145,6 +149,16 @@ def main():
             nonlocal k
             p, q = np.asarray(s.body.pos), np.asarray(s.body.quat)
             poses.append((now[0], p, q))
+            if a.map_fix:
+                rate, late, sd, miss = a.map_fix
+                while (fixes[0] + 1) / rate <= now[0]:
+                    fixes[0] += 1
+                    if np.random.default_rng([a.seed, ep, 11, int(fixes[0] / rate / 0.3)]).random() >= miss:
+                        cam = p + np.asarray(V.quat_to_rot(s.body.quat)) @ np.asarray(cfg["vehicle"]["camera"]["position"])
+                        fixes.append((now[0] + late, now[0], Rg.T @ (cam - gp) + fix_rng.normal(0, sd, 3)))
+                while len(fixes) > 1 and fixes[1][0] <= now[0]:
+                    _, t_fix, where = fixes.pop(1)
+                    tr.filter.position(t_fix, where)
             e = np.asarray(V.quat_to_euler(s.body.quat))
             c_, s_ = np.cos(yaw0), np.sin(yaw0)
             v = np.asarray(s.body.vel)
