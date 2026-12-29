@@ -59,6 +59,8 @@ SAME = 0.20                  # [m] near the gate's stand: a range that fits neit
 SAME_STEADY = 0.08           # [m] ... for a vehicle whose climb rate can be believed over edges
 LIFTS = 0.04                # [s] the motors follow a new throttle
 MAP_SAME = 0.5              # [m] farther than this in front of the gate its corners say where the gate is in the map
+MAP_FRESH = 0.8             # [s] ... nor moves for the stand's edge below or for a gate seen from its side:
+BESIDE = 0.5                # ... |u| below so many |v|
 MAP_KNOWS = 0.6             # [s] so long after a position from the map the filter does not doubt itself over corners
 MAP_HEIGHT = 0.8            # [s] after a position from a map of the room the range to the floor does not correct the height: what lies
                             #   under the vehicle is not known everywhere, the camera's height is
@@ -187,7 +189,7 @@ class GateFilter:
         self.last_fix = self.found_again = -np.inf
         self.map_until = -np.inf
         self.map_off, self.map_n, self.last_corners = np.zeros(3), 0, -np.inf
-        self.last_map = -np.inf
+        self.last_map, self.no_map = -np.inf, 0
         self.refused = 0             # images in a row with four corners or more of which it could use less than half
         self.used = 0                # corners used in the last frame
         self.agree = deque(maxlen=20)    # share of the detected corners the filter could use, frame by frame
@@ -311,6 +313,8 @@ class GateFilter:
     def _put(self, now, r, what=""):
         """The vehicle is r [m] farther behind the gate's plane at `now` than the filter has it."""
         self.events.append((what, now, float(r)))
+        if now - self.last_map < MAP_FRESH:                    # the map knows better than an edge below, that may be another's
+            return
         H = np.zeros(N)
         H[PU], H[VU] = 1.0, max(now - self.t, 0.0)
         if what == "on":
@@ -381,12 +385,19 @@ class GateFilter:
             return True
         r = r - self.map_off
         C0 = self.C[:3, :3] + back ** 2 * self.C[3:6, 3:6]
-        if r @ np.linalg.solve(C0 + sd ** 2 * np.eye(3), r) > 3 * self.gate_sigma ** 2:      # nowhere near: not this room's
+        if r @ np.linalg.solve(C0 + sd ** 2 * np.eye(3), r) > 3 * self.gate_sigma ** 2:      # nowhere near: a wrong one, or the
+            self.no_map += 1                                                                  # filter is. The more in a row, the more it
+            if self.no_map >= 2:                                                              # doubts itself (tAInyPilot: variance x 3)
+                D = np.r_[np.full(6, np.sqrt(3.0)), np.ones(N - 6)]
+                self.C = D[:, None] * self.C * D
             return False
-        for i in range(3):
-            H = np.zeros(N)
-            H[i], H[3 + i] = 1.0, -back
-            self.x, self.C = self._scalar(self.x, self.C, H, r[i], sd)
+        self.no_map = 0
+        H = np.zeros((3, N))                                   # all three at once: accepted together, used together
+        H[range(3), range(3)], H[range(3), range(3, 6)] = 1.0, -back
+        K = np.linalg.solve(H @ self.C @ H.T + sd ** 2 * np.eye(3), H @ self.C).T
+        self.x = self.x + K @ r
+        C = self.C - K @ H @ self.C
+        self.C = 0.5 * (C + C.T)
         self.last_fix = max(self.last_fix, t)
         self.map_until, self.last_map = t + MAP_HEIGHT, t              # meanwhile the height is the camera's
         return True
@@ -527,6 +538,8 @@ class GateFilter:
                 S = J[i] @ self.C @ J[i].T + np.eye(2) * px ** 2
                 ok[i] = r[i] @ np.linalg.solve(S, r[i]) < self.gate_sigma ** 2
             if t - self.last_fix > AGAIN and abs(self.x[PU]) < EDGE_ON * abs(self.x[PV]):
+                return
+            if t - self.last_map < MAP_FRESH and abs(self.x[PU]) < BESIDE * abs(self.x[PV]):     # its corners lie on two lines there
                 return
             if ok.sum() < 2:                                             # one corner alone can be anything
                 return

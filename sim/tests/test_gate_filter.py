@@ -791,3 +791,52 @@ def test_what_looks_like_corners_does_not_move_it_while_the_map_says_where_it_is
     lap 2 of a flight, 2026-12-30)."""
     e = with_fixes(8.0, (4.5, 9.0), false=np.array([150.0, -60.0]))
     assert np.abs(e[e[:, 0] > 4.5][:, 1:4]).max() < 0.08
+
+
+def hovering(at, sd=0.02):
+    """A filter that is sure to hover at `at`, and what goes on there: telemetry and orders up to t = 0."""
+    f = GateFilter(CFG)
+    f.telemetry(-0.02, np.zeros(3), np.zeros(3), f.hgate - at[2])
+    f.telemetry(0.0, np.zeros(3), np.zeros(3), f.hgate - at[2])
+    f.x, f.C, f.t, f.last_fix = np.zeros(N), np.diag(np.full(N, sd)) ** 2, 0.0, 0.0
+    f.x[:3], f.x[9] = at, 1.0
+    return f
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_the_stands_edge_does_not_move_it_while_the_map_says_where_it_is(known):
+    """0.4 m before the gate the range sensor saw what it took for the stand's edge: 28 and 34 cm forward at once, and into the post
+    (closed loop in the measured room, 2026-12-30)."""
+    f = hovering([-0.40, 0.0, 0.0])
+    f.last_map = -0.3 if known else -np.inf
+    f._put(0.0, 0.30, "on")
+    assert (abs(f.x[0] + 0.40) < 0.01) == known
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_a_gate_seen_from_its_side_does_not_move_it_while_the_map_says_where_it_is(known):
+    """Beside the gate its corners lie on two lines: two of them, a little wrong, moved the filter by 12 cm in every other lap."""
+    at = np.array([-0.05, 0.62, 0.0])
+    f = hovering(at, sd=0.08)
+    f.x[6] = np.radians(-90)
+    f.C[6:9, 6:9] = np.eye(3) * 0.01 ** 2                         # its heading and its camera's mount are known
+    f.last_map = -0.1 if known else -np.inf
+    uv, z = f._predict_uv(f.x, np.zeros(3))
+    see = (z > 0.03) & (uv > 10).all(1) & (uv < [630, 470]).all(1)
+    assert see.sum() >= 2
+    f.t = -0.02
+    f._corners(0.0, uv + np.array([50.0, 10.0]), see)
+    assert (np.abs(f.x[:3] - at).max() < 0.02) == known
+
+
+def test_a_filter_that_is_sure_and_wrong_comes_back_to_the_map():
+    """It refused one position from the map after the other, because it was sure of itself, until it hit the post."""
+    f, true = hovering([-0.40, 0.0, 0.0]), np.array([-0.70, 0.05, 0.0])
+    for i in range(1, 60):
+        t = 0.02 * i
+        f.telemetry(t, np.zeros(3), np.zeros(3), f.hgate)
+        f.frame(t - 0.02, np.zeros((8, 2)), np.zeros(8, bool))
+        if i % 6 == 0:
+            f.position(t - 0.12, true + body_rot(0, 0, 0) @ f.off)
+        if t > 0.62:                                              # five positions
+            assert np.abs(f.state(t).p[:2] - true[:2]).max() < 0.08, t
