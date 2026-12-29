@@ -353,3 +353,15 @@ def test_a_map_of_the_room_gives_a_position_where_the_gate_does_not():
         assert len(set(same)) == 1                                          # a failure lasts its whole stretch
     seen = put(env, s0, (-1.0, 0.0, 0.0), yaw=0.0)
     assert not any(bool(env._out_of_view(seen.replace(tick=jnp.asarray(k * 15)))) for k in range(50))
+
+
+def test_the_policy_can_be_told_how_much_throttle_it_takes_to_hover():
+    """estimator.tell_hover: a vehicle that hovers near full throttle has no thrust to spare for hard turns; the
+    flight tool measures the hover throttle before the policy starts, so the policy may know it."""
+    env = Env(config.load(overrides=["setup=loop_one_gate", "estimator.tell_hover=true"]), randomize=True)
+    s = env.reset(jax.random.PRNGKey(1))
+    for h in (0.55, 0.70):
+        q = s.replace(domain=s.domain.replace(hover_thr=jnp.asarray(h)))
+        assert float(env.state_obs(q)[-4]) == pytest.approx(h - 0.55)
+    off = Env(config.load(overrides=["setup=loop_one_gate"]), randomize=True)
+    assert float(off.state_obs(off.reset(jax.random.PRNGKey(1)))[-4]) == pytest.approx(Env.STATE_HOVER - 0.55)

@@ -96,6 +96,7 @@ estimator:                      # errors of the estimated state a state policy s
   background: false             # with min_corners: pictures matched against a map of the room give a position whatever the camera sees ...
   background_miss: 0.1          # ... except in this share of the stretches ...
   background_gap: 0.3           # [s] ... of this length
+  tell_hover: false             # true: the policy is told the hover throttle measured before it starts (thrust to spare)
   tell_blind: false             # true: the policy is told for how long the gate has been out of view (up to 2 s)
 
 randomize:                      # ranges (uniform) used when domain randomisation is on

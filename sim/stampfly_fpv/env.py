@@ -505,6 +505,8 @@ class Env:
                                     s.act_hist.at[:, 0].add(self.STATE_HOVER - self.neutral(s.domain)), nxt, dyaw, last)
         if self.cfg.get("estimator", {}).get("tell_blind"):          # in a slot that held a constant 0
             o = o.at[-2].set(jnp.minimum(s.blind, 2.0) * 0.5)
+        if self.cfg.get("estimator", {}).get("tell_hover"):          # measured before the policy starts
+            o = o.at[-4].set(s.domain.hover_thr - 0.55)
         return o
 
     @staticmethod
