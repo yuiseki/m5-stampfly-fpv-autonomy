@@ -341,6 +341,25 @@ class GateFilter:
             self.floor += 0.05 * (self.hgate - self.x[PW] - self.ranges[-1][1] - self.floor) if self.tel[-1][4] else 0.0
         self._check(t, uv, use)
 
+    def position(self, t, cam, sd=0.03):
+        """Where the camera was at t in the gate frame, from something other than the gate (pictures matched against a
+        map of the room). It may be older than the filter's time: the filter's velocity carries the difference."""
+        if self.x is None or len(self.tel) < 2:
+            return False
+        att = self._at(t)[1]
+        p = np.asarray(cam, float) - body_rot(att[0], att[1], att[2] + self.x[PSI]) @ self.off
+        back = self.t - t
+        r = p - (self.x[:3] - back * self.x[3:6])
+        C0 = self.C[:3, :3] + back ** 2 * self.C[3:6, 3:6]
+        if r @ np.linalg.solve(C0 + sd ** 2 * np.eye(3), r) > 3 * self.gate_sigma ** 2:      # nowhere near: not this room's
+            return False
+        for i in range(3):
+            H = np.zeros(N)
+            H[i], H[3 + i] = 1.0, -back
+            self.x, self.C = self._scalar(self.x, self.C, H, r[i], sd)
+        self.last_fix = max(self.last_fix, t)
+        return True
+
     def attitude(self, t):
         """Roll, pitch, yaw at t, as measured or, while the telemetry is late, as ordered."""
         return self._at(t)[1]

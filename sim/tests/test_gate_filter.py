@@ -692,3 +692,47 @@ def test_one_wild_picture_does_not_move_a_filter_that_sees_the_gate():
             assert np.linalg.norm(f.state(t).p[:2] - fl.truth(t)[0][:2]) < 0.08, t
         t += 0.02
     assert wild == 1
+
+
+def with_fixes(end, blind, rate=8.0, late=0.15, noise=0.02, wrong=None, seed=3):
+    """Flight.run with the corners gone in `blind` and, there, the camera's position from somewhere else (pictures
+    matched against a map of the room): `rate` a second, `late` s after they were true."""
+    fl = Flight(seed=seed)
+    f, err, t, k, j = GateFilter(CFG), [], 0.0, 0, 0
+    rng = np.random.default_rng(seed)
+    while t < end:
+        f.telemetry(**fl.telemetry(t))
+        while (k + 1) / 41 + fl.latency <= t:
+            k += 1
+            uv, use = fl.corners(k / 41)
+            if blind[0] < k / 41 < blind[1]:
+                use[:] = False
+            f.frame(k / 41, uv, use)
+        while rate and (j + 1) / rate + late <= t:
+            j += 1
+            tc = j / rate
+            if blind[0] < tc < blind[1]:
+                p, _, a = fl.truth(tc)
+                cam = p + body_rot(a[0], a[1], a[2] + fl.psi) @ np.array(CFG["vehicle"]["camera"]["position"])
+                f.position(tc, cam + rng.normal(0, noise, 3) + (wrong if wrong is not None and j % 5 == 0 else 0.0))
+        if f.ready:
+            s = f.state(t)
+            p, v, _ = fl.truth(t)
+            err.append(np.r_[t, s.p - p, s.v - v, s.age])
+        t += 0.02
+    return np.array(err)
+
+
+def test_positions_from_a_map_of_the_room_keep_it_right_where_the_gate_is_out_of_view():
+    alone = with_fixes(8.0, (4.5, 9.0), rate=0)
+    e = with_fixes(8.0, (4.5, 9.0))
+    end = e[e[:, 0] > 6.0]
+    assert np.abs(alone[-1, 1:4]).max() > 0.10                 # 3.5 s without anything: it has drifted
+    assert np.sqrt((end[:, 1:4] ** 2).mean(0)).max() < 0.03    # as good as the positions it is given (2 cm)
+    assert np.sqrt((end[:, 4:7] ** 2).mean(0)).max() < 0.08
+    assert end[:, 7].max() < 0.5                               # and says how old its last position is
+
+
+def test_a_wrong_position_from_the_map_does_not_move_it():
+    e = with_fixes(8.0, (4.5, 9.0), wrong=np.array([0.5, -0.4, 0.2]))
+    assert np.sqrt((e[e[:, 0] > 6.0][:, 1:4] ** 2).mean(0)).max() < 0.04      # 0.64 m off would show
