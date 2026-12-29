@@ -88,6 +88,8 @@ tick to the next (853 jumps of more than 8 cm in four evaluations), and then ref
 | Corners that were none, image after image | No reason to doubt itself while the map gives positions |
 | A late position was compared along a straight line of the velocity now | Along the velocities since then |
 | The outlier check left out that errors of place and speed go together | The full covariance, as in the correction |
+| It accepted positions up to chi2 = 48, and one just accepted can leave an error of sqrt(48) x 3 cm = 21 cm | Up to 16 (12 cm) |
+| Standing still before the start, it took its own wrong heading for a gate that had been moved: 18 and 26 cm | Learned only once the vehicle has moved 0.3 m, and never from a difference of more than 15 cm |
 | Nothing brought it back | Refused twice in a row: variance x 3. Three refusals that agree within 10 cm: over to there |
 
 Jumps went from 7.5 to between 1.2 and 2.0 a minute. They are not gone: some come when no position arrived for 0.8 s and
@@ -136,7 +138,18 @@ completed (a flight that failed earlier counts against every larger number):
 | 10 | 78 of 80 | 17 of 35 |
 
 Without pushes, right round in the measured room, 11 of 13 flights made 20 laps so far (the evaluation was still running when
-this was written). **These laps end at the last pass: braking and landing are not in them**, nor is a battery that runs down.
+this was written). These laps end at the last pass.
+
+**With a landing** ([`landing.py`](../../sim/stampfly_fpv/landing.py), `--land 0.45 0.6 --drain 0.0054`): after the last pass to
+a place beside the gate and down to 15 cm above the floor (stopping the motors is not simulated); the battery falls by 5.4 mV/s, the median
+of five real flights. Right round, in the measured room, before the corrections of chi2 and of standing still in the table above:
+
+| Laps, then the landing | Succeeded |
+|---|---|
+| 2 | 47 of 48 |
+| 3 | 47 of 48 |
+| 5 | 46 of 48 |
+| 3, with pushes | 32 of 48 |
 
 The author's gate has its free side on the right, the policy was trained round the left and is flown mirrored
 (`--mirror`, `course.loop_side=1`). Evaluations before 2026-12-30 went round the left, where the real room has a curtain.
@@ -161,7 +174,7 @@ placed no more pictures (92 % instead of 94 %).
 - No flight. The splat is of the room as it was photographed: moving the gate needs new photos.
 - In the closed loop the map's positions are modelled, not drawn from the splat and matched: the drawing and matching above
   ran afterwards, on the paths flown.
-- Laps that end with a landing, and a battery that runs down on the way.
+- The last 15 cm of the landing.
 - The flight tool (`scripts/fly_policy.py`) does not take positions from the map yet.
 - The matching runs offline here; it has to run on the ground computer at 6 Hz or more, and the delay of its pictures
   over the network is not measured.
