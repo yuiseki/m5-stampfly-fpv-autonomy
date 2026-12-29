@@ -1,0 +1,49 @@
+"""Down to the floor after the laps, for a policy that works the throttle itself: the ground does too, on the filter's position."""
+import numpy as np
+
+G = 9.81
+
+
+class LandPhase:
+    """From wherever the last pass left the vehicle to `home` (u, v) beside the gate at the height it has, then down over it to `low` m
+    above the floor; the motors' stop is the caller's. The same protocol as GatePhase; "end" with "down at home". The way there leads
+    round the gate's post: behind the gate the vehicle first gets clear of it."""
+
+    def __init__(self, tracker, hover, home, hgate, floor=0.0, rate=0.3, low=0.15, near=0.12, slow=0.25, timeout=12.0, clear=0.30):
+        self.tracker, self.hover, self.home, self.hgate = tracker, hover, np.asarray(home, float), hgate
+        self.floor, self.rate, self.low, self.near, self.slow, self.timeout, self.clear = floor, rate, low, near, slow, timeout, clear
+        self.send, self.t0, self.n0, self.down, self.sum = True, None, tracker.n, None, np.zeros(3)
+
+    @property
+    def n_frames(self):
+        return self.tracker.n - self.n0
+
+    def step(self, now, telem):
+        s = self.tracker.state(now)
+        self.t0 = now if self.t0 is None else self.t0
+        if s is None:
+            return "end", "lost its position on the way down", {}
+        info = dict(frame_id=self.tracker.n, frame_age=s.age, est=s, used=self.tracker.filter.used)
+        p, v = np.asarray(s.p, float), np.asarray(s.v, float)
+        up = self.hgate - p[2] - self.floor
+        if self.down is None:
+            self.level = p[2] if self.t0 == now else self.level
+            off = self.home - p[:2]
+            if np.hypot(*off) < self.near and np.hypot(*v[:2]) < self.slow:
+                self.down = now
+        if self.down is not None and up <= self.low:
+            return "end", "down at home", info
+        if now - self.t0 >= self.timeout:
+            return "end", "still on the way down", info
+        aim = self.home.copy()
+        if self.down is None and p[0] < self.clear and abs(p[1]) < 0.35:           # beside its post, not into it
+            aim = np.array([max(self.clear + 0.1, self.home[0]), np.clip(p[1], -0.1, 0.1)])
+        want = 1.6 * (aim - p[:2])
+        want *= min(1.0, 0.6 / max(np.hypot(*want), 1e-6))
+        err = np.r_[want - v[:2], (self.rate if self.down is not None else np.clip(1.5 * (self.level - p[2]), -0.3, 0.3)) - v[2]]
+        self.sum = np.clip(self.sum + 0.02 * err, -0.5, 0.5)                          # a hover throttle a little wrong, a tilt it does not know of
+        acc = np.r_[4.0 * err[:2], 5.0 * err[2]] + np.r_[1.0, 1.0, 3.0] * self.sum
+        fwd, right = np.cos(s.yaw) * acc[0] + np.sin(s.yaw) * acc[1], -np.sin(s.yaw) * acc[0] + np.cos(s.yaw) * acc[1]
+        tilt = [float(np.clip(np.arctan2(x, G), -0.3, 0.3)) for x in (right, -fwd)]
+        thr = self.hover * (1.0 - acc[2] / G) / (np.cos(tilt[0]) * np.cos(tilt[1]))
+        return "sticks", (float(np.clip(thr, 0.25, 1.0)), tilt[0] / np.radians(30.0), tilt[1] / np.radians(30.0), 0.0), info

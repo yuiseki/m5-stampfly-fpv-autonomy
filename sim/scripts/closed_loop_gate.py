@@ -29,6 +29,7 @@ from stampfly_fpv import config, course as C, render as Rn, vehicle as V  # noqa
 from stampfly_fpv.deploy import StatePilot  # noqa: E402
 from stampfly_fpv.env import Env  # noqa: E402
 from stampfly_fpv.gate_tracker import IMAGE, GateTracker, corner_finder  # noqa: E402
+from stampfly_fpv.landing import LandPhase  # noqa: E402
 from stampfly_fpv.room import Room  # noqa: E402
 from stampfly_fpv.runner import GatePhase, LeavePhase, Limits, RoundPhase, gate_ready  # noqa: E402
 
@@ -94,6 +95,9 @@ def main():
                     "in 8 s without the gate; the one real flight that shows it was off by 0.7 m (2026-12-27 18:52)")
     ap.add_argument("--log-camera", action="store_true", help="with --out: also NNN_camera.csv, where the camera truly was (t, position in the "
                     "gate frame [m], its rotation there, row by row), every 0.02 s: to draw the room as seen from there")
+    ap.add_argument("--land", type=float, nargs=2, metavar=("U", "V"), help="[m] with --laps: after the last pass down to the floor at this place "
+                    "beside the gate (stampfly_fpv/landing.py); a flight only counts when it is down there")
+    ap.add_argument("--drain", type=float, default=0.0, help="[V/s] the battery's open-circuit voltage falls by this")
     ap.add_argument("--map-offset", type=float, default=0.0, help="[m] with --map-fix: the gate stands this far (std per axis, another "
                     "offset every episode) from where the map has it: it was moved after the map was made, or measured wrongly in it")
     ap.add_argument("--map-fix", type=float, nargs=4, metavar=("RATE", "LATE", "SD", "MISS"), help="[1/s] [s] [m] [share] the camera's position from "
@@ -105,7 +109,7 @@ def main():
     ap.add_argument("--frames-dir", help="write what the policy flies on here: every second camera image, the corners found marked")
     ap.add_argument("--override", action="append", default=[])
     a = ap.parse_args()
-    cfg = config.load(overrides=a.override + ([f"course.laps={a.laps + bool(a.turn)}"] if a.laps > 1 else []))
+    cfg = config.load(overrides=a.override + ([f"course.laps={a.laps + bool(a.turn) + 2 * bool(a.land)}"] if a.laps > 1 else []))
     env = Env(cfg, randomize=not a.nominal)
     if env.guide != bool(pickle.load(open(a.policy, "rb")).get("guide")):
         raise SystemExit("the policy and --override action.guide=... do not belong together")
@@ -145,7 +149,7 @@ def main():
             if a.floor_step_ahead:
                 lump = np.array([-0.55, step_rng.uniform(-0.3, 0.3)]), np.array([0.2, 0.7]), lump[2]
         poses, k, phase, rows, why = [], 0, None, [], "not ready"
-        views = []
+        views, landed, laps_done = [], None, None
         fixes, fix_rng = [0], np.random.default_rng([a.seed, ep, 12])
         map_off = fix_rng.normal(0, a.map_offset, 3) if a.map_offset else np.zeros(3)
         sticks = np.array([float(env.neutral(dom)), 0.0, 0.0, 0.0])
@@ -281,9 +285,18 @@ def main():
                 est = info.get("est")
                 rows.append([now[0] - found, *rel, *([np.nan] * 3 if est is None else est.p), *(out if kind == "sticks" else [np.nan] * 4),
                              info.get("used", 0), np.nan if est is None else est.age])
+                if kind == "end" and a.land and isinstance(phase, GatePhase) and out.startswith("through the gate"):
+                    phase = LandPhase(tr, float(dom.hover_thr) + a.hover_error, a.land, tr.filter.hgate)
+                    laps_done = int(s.gate)
+                    kind, out, info = phase.step(now[0], m)
                 if kind == "end":
                     why = out
+                    if out == "down at home":
+                        p_, v_ = Rg.T @ (np.asarray(s.body.pos) - gp), np.asarray(s.body.vel)
+                        landed = [round(float(np.hypot(*(p_[:2] - a.land))), 2), round(float(np.hypot(*v_[:2])), 2), round(float(v_[2]), 2)]
                     break
+                if a.drain:
+                    s = s.replace(domain=s.domain.replace(vp=s.domain.vp.replace(v_oc=s.domain.vp.v_oc - 0.02 * a.drain)))
                 s, _, done, _ = step(s, env.sticks_to_action(jnp.asarray(out, jnp.float32)))
                 now[0] += 0.02
                 if bool(done):
@@ -296,8 +309,10 @@ def main():
         rel = Rg.T @ (np.asarray(s.body.pos) - gp)
         passed = int(s.gate) > 0
         ok = passed and int(s.outcome) in (0, 1) and rel[0] > 0.12 if a.laps == 1 else int(s.gate) >= a.laps and (not a.turn or "laps, " in why and "FLYING" not in why and "guidance" not in why)       # and home
+        if a.land:
+            ok = landed is not None and int(s.gate) >= a.laps and landed[0] < 0.3 and landed[1] < 0.4
         E = np.array([[r[1] - r[4], r[2] - r[5], r[3] - r[6]] for r in rows if r[1] > -0.3 and np.isfinite(r[4])]).reshape(-1, 3)
-        results.append(dict(bed_gap_cm=round(100 * float(min(over_bed)), 1) if over_bed else None, stand=None if crs.stand is None else [round(float(x), 2) for x in crs.stand], ok=bool(ok), passed=passed, passes=int(s.gate), why=why, found_s=round(found, 2), flight_s=round(now[0] - found, 2),
+        results.append(dict(landed=landed, laps_done=laps_done, bed_gap_cm=round(100 * float(min(over_bed)), 1) if over_bed else None, stand=None if crs.stand is None else [round(float(x), 2) for x in crs.stand], ok=bool(ok), passed=passed, passes=int(s.gate), why=why, found_s=round(found, 2), flight_s=round(now[0] - found, 2),
                             miss_cm=None if not passed else round(100 * float(s.gate_err[0]), 1),
                             err_cm=None if not len(E) else round(100 * float(np.sqrt((E ** 2).sum(1)).max()), 1),
                             hover_duty=round(float(V.hover_duty(dom.vp, V.hover_voltage(dom.vp))), 2)))
