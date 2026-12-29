@@ -66,3 +66,11 @@ def test_pictures_along_a_flight_are_drawn_from_where_its_camera_was(tmp_path):
     R, t = RM.quat_to_rot([float(x) for x in rows[0][5:9]]), np.array([float(x) for x in rows[0][9:12]])
     assert np.allclose(-R.T @ t, [1.0 - 2.0, 2.0 + 0.4, 3.0 - 0.2], atol=1e-4)       # where it was, in the splat's units
     assert np.allclose(R[2], [np.cos(a), np.sin(a), 0], atol=1e-4)                    # and it looks 30 deg to the right
+
+
+def test_the_views_to_match_are_those_near_where_the_filter_has_the_vehicle():
+    m = RM.RoomMap.__new__(RM.RoomMap)
+    m.at, m.nearest = np.array([[-1.0, 0, 0], [-1.0, 0, 0], [0.6, 0.8, 0], [0.6, 0.8, 0]]), 1
+    m.heading = np.radians([0.0, 180.0, 0.0, 180.0])
+    assert m.views_near([-0.9, 0.1, 0.0], np.radians(10)) == [0]
+    assert m.views_near([0.5, 0.7, 0.0], np.radians(-170)) == [3]

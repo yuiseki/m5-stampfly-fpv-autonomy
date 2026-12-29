@@ -189,7 +189,9 @@ class GateFilter:
         self.last_fix = self.found_again = -np.inf
         self.map_until = -np.inf
         self.map_off, self.map_n, self.last_corners = np.zeros(3), 0, -np.inf
-        self.last_map, self.no_map = -np.inf, 0
+        self.last_map, self.no_map = -np.inf, []        # no_map: the differences refused since the last one taken
+        self.went = deque(maxlen=100)       # (t, velocity) at each of its times: the way back to a late position
+        self.fixes = deque(maxlen=400)      # (t, chi2, taken) of every position from the map, for the log
         self.refused = 0             # images in a row with four corners or more of which it could use less than half
         self.used = 0                # corners used in the last frame
         self.agree = deque(maxlen=20)    # share of the detected corners the filter could use, frame by frame
@@ -360,6 +362,7 @@ class GateFilter:
             return
         self.x, self.C = self._advance(self.x, self.C, self.t, t, correct=True)
         self.t = t
+        self.went.append((t, self.x[3:6].copy()))
         if self.x[PU] > 0 and not (self.rear and self.x[PU] > REAR_FROM):    # in the opening there is nothing to see
             return
         self._corners(t, uv, use)
@@ -375,7 +378,7 @@ class GateFilter:
         att = self._at(t)[1]
         p = np.asarray(cam, float) - body_rot(att[0], att[1], att[2] + self.x[PSI]) @ self.off
         back = self.t - t
-        r = p - (self.x[:3] - back * self.x[3:6])
+        r = p - (self.x[:3] - self._way_since(t))
         if self.used >= 6 and self.last_corners > t - 0.1 and self.x[PU] < -MAP_SAME:
             # the gate's corners are in view and well in front: where they put the vehicle is where the gate is. What the map says
             # differently is the gate's place in the map (it was moved, or measured wrongly there), and is remembered
@@ -385,13 +388,23 @@ class GateFilter:
             return True
         r = r - self.map_off
         C0 = self.C[:3, :3] + back ** 2 * self.C[3:6, 3:6]
-        if r @ np.linalg.solve(C0 + sd ** 2 * np.eye(3), r) > 3 * self.gate_sigma ** 2:      # nowhere near: a wrong one, or the
-            self.no_map += 1                                                                  # filter is. The more in a row, the more it
-            if self.no_map >= 2:                                                              # doubts itself (tAInyPilot: variance x 3)
+        chi2 = float(r @ np.linalg.solve(C0 + sd ** 2 * np.eye(3), r))
+        self.fixes.append((t, chi2, chi2 <= 3 * self.gate_sigma ** 2))
+        if chi2 > 3 * self.gate_sigma ** 2:                    # a wrong one, or the filter is (both rules: tAInyPilot, 2026-12-30)
+            self.no_map = [*(q for q in self.no_map if q[0] > t - 0.6), (t, r)][-3:]
+            if len(self.no_map) == 3 and np.linalg.norm(r) < 0.5 and max(np.linalg.norm(q[1] - r) for q in self.no_map) < 0.10:
+                self.x = self.x.copy()                           # three that say the same: over to there. What is learned slowly stays
+                self.x[:3] += r
+                self.C[:6, :], self.C[:, :6] = 0.0, 0.0
+                self.C[range(6), range(6)] = np.r_[np.full(3, 0.03), np.full(3, 0.5)] ** 2
+                self.no_map, self.last_fix = [], max(self.last_fix, t)
+                self.map_until, self.last_map = t + MAP_HEIGHT, t
+                return True
+            if len(self.no_map) >= 2:                           # refused in a row: less sure of itself every time
                 D = np.r_[np.full(6, np.sqrt(3.0)), np.ones(N - 6)]
                 self.C = D[:, None] * self.C * D
             return False
-        self.no_map = 0
+        self.no_map = []
         H = np.zeros((3, N))                                   # all three at once: accepted together, used together
         H[range(3), range(3)], H[range(3), range(3, 6)] = 1.0, -back
         K = np.linalg.solve(H @ self.C @ H.T + sd ** 2 * np.eye(3), H @ self.C).T
@@ -401,6 +414,20 @@ class GateFilter:
         self.last_fix = max(self.last_fix, t)
         self.map_until, self.last_map = t + MAP_HEIGHT, t              # meanwhile the height is the camera's
         return True
+
+    def _way_since(self, t):
+        """[m] how far it has come since t: along its velocities of then, not straight back along that of now."""
+        way, end, v = np.zeros(3), self.t, self.x[3:6]
+        for tv, vv in reversed(self.went):
+            if tv >= end:
+                v = vv if tv > self.t else v
+                continue
+            if end <= t:
+                break
+            a = max(tv, t)
+            way += (end - a) * 0.5 * (v + vv)
+            end, v = a, vv
+        return way + max(end - t, 0.0) * v
 
     def attitude(self, t):
         """Roll, pitch, yaw at t, as measured or, while the telemetry is late, as ordered."""

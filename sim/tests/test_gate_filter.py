@@ -840,3 +840,30 @@ def test_a_filter_that_is_sure_and_wrong_comes_back_to_the_map():
             f.position(t - 0.12, true + body_rot(0, 0, 0) @ f.off)
         if t > 0.62:                                              # five positions
             assert np.abs(f.state(t).p[:2] - true[:2]).max() < 0.08, t
+
+
+def test_a_late_position_is_held_against_where_it_was_then_though_it_has_turned_since():
+    """0.2 s at 4 m/s2 are 8 cm beside the straight line of its velocity now: a right position moved a right filter."""
+    f, v = hovering([-0.60, 0.0, 0.0], sd=0.05), 0.0
+    p, was = np.array([-0.60, 0.0, 0.0]), []
+    for i in range(1, 21):                                        # a filter that knows exactly what it does: 4 m/s2 to the right
+        p, v = p + [0.0, 0.02 * (v + 0.04), 0.0], v + 0.08
+        f.x[:3], f.x[4], f.t = p, v, 0.02 * i
+        f.went.append((f.t, f.x[3:6].copy()))
+        was.append(p.copy())
+    f.position(0.2, was[9] + body_rot(0, 0, 0) @ f.off)
+    assert np.abs(f.x[:3] - p).max() < 0.01
+
+
+def test_three_positions_that_agree_with_each_other_and_not_with_it_are_right():
+    """The rule of tAInyPilot: refused three times in a row, by the same difference: over to there."""
+    f, wrong = hovering([-0.40, 0.0, 0.0], sd=0.003), np.array([-0.30, 0.05, 0.0])
+    for i in range(3):
+        f.C = np.diag(np.full(N, 0.003)) ** 2                    # however sure of itself it is
+        f.position(0.0, f.x[:3] + (wrong if i < 2 else wrong + 0.02) + body_rot(0, 0, 0) @ f.off)
+    assert np.abs(f.x[:3] - [-0.70, 0.05, 0.0]).max() < 0.04
+    f = hovering([-0.40, 0.0, 0.0], sd=0.003)
+    for i in range(3):                                            # three that do not agree: matched wrongly, each its own way
+        f.C = np.diag(np.full(N, 0.003)) ** 2
+        f.position(0.0, f.x[:3] + np.roll(wrong, i) + body_rot(0, 0, 0) @ f.off)
+    assert np.abs(f.x[:3] - [-0.40, 0.0, 0.0]).max() < 0.02
