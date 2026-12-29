@@ -73,7 +73,7 @@ scripts/field_pi.sh watch               # access point and video, no recording
 scripts/field_pi.sh dashboard           # show it (dashboard off to stop)
 ```
 
-To record as well, use `up 127.0.0.1` instead of `watch`. The dashboard uses the bridge, so stop it before you fly from the same Raspberry Pi. What it shows, the parts of our Raspberry Pi with its display and battery, and how to set the display up: [dashboard/](../dashboard/README.md).
+To record as well, use `up 127.0.0.1` instead of `watch`. The dashboard uses the bridge, so stop it before you fly from the same Raspberry Pi, or show it beside the flight tool: `scripts/field_pi.sh dashboard beside`, with `record.py --forward 127.0.0.1:5611,127.0.0.1:5613` and `fly_policy.py --telem-to`. The flight tool then has the bridge and passes the telemetry on. What it shows, the parts of our Raspberry Pi with its display and battery, and how to set the display up: [dashboard/](../dashboard/README.md).
 
 If services that use Bluetooth or Wi-Fi get in the way, list them in `FIELD_PAUSE` in `local.env`. `up` stops them and `down` starts them again.
 

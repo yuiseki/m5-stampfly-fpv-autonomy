@@ -54,7 +54,7 @@ def main():
                     help="only listen: the XIAO streams by itself from boot (fw 0.6.0 'save'). Nothing is sent to it"
                          " except clock pings, once its hello broadcast gives the address; it is never stopped")
     ap.add_argument("--forward", default="", help="host:port: also send each complete frame there (xcam.forward),"
-                    " for a live consumer (one process only can bind the stream port)")
+                    " for a live consumer (one process only can bind the stream port). More after commas: host:port,host:port")
     a = ap.parse_args()
 
     a.fwd = Forwarder(a.forward) if a.forward else None

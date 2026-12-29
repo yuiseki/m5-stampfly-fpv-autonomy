@@ -162,3 +162,31 @@ def test_the_demo_needs_no_hardware():
         t.join(2)
     assert s.telem.state_name == "DEMO" and s.telem_rate > 20 and s.fps > 2 and s.jpeg[:2] == b"\xff\xd8"
     assert D.draw(s, np.zeros((480, 640, 3), np.uint8)).shape == (D.H, D.W, 3)
+
+
+def test_it_shows_what_a_flight_tool_passes_on_without_the_bridge():
+    """A flight tool on the same computer owns the bridge's serial port. It passes every telemetry frame on as it came, and the
+    dashboard shows that: nobody has to look away from the screen to fly."""
+    import struct
+    from sfa import proto
+    from sfa.passon import pass_on
+    body = proto.MAGIC + bytes([proto.VERSION, proto.T_TELEM]) + proto._TELEM.pack(
+        7, 1000, 5, 3, proto.TF_FLYING | proto.TF_ARMED, 80, 3900, 0, 5, *([0.0] * 15), 640, 0, 0, 0, 0, -50,
+        0, 0, 0, 0.0, 0.0, 0.0, 0.0, 0, 0, 0, 0, 0.0, 0.0, 0, 0.0, 0.0, 0.0, 0.0, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0)[:-2]
+    raw = body + struct.pack("<H", proto.crc16(body))
+    model, stop, seen = D.Model(), threading.Event(), []
+    t = threading.Thread(target=D.read_passed_on, args=(model, "127.0.0.1:45612", stop), daemon=True)
+    t.start()
+    time.sleep(0.2)
+    send = pass_on("127.0.0.1:45612", then=seen.append)
+    for _ in range(5):
+        send(proto.parse(raw))
+        send(SimpleNamespace(raw=b"not a frame"))                      # rubbish on the port is not shown, and stops nothing
+        time.sleep(0.02)
+    time.sleep(0.2)
+    s = model.snapshot()
+    stop.set()
+    t.join(2)
+    assert s.telem.tof_bottom_mm == 640 and s.telem.state_name == proto.FLIGHT_STATES[5] and s.telem_rate >= 2
+    assert len(seen) == 10 and "flight tool" in s.bridge               # and the tool's own listener still gets every frame
+    pass_on("127.0.0.1:9", then=None)(proto.parse(raw))                # nobody listening: the flight goes on

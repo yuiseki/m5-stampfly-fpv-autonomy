@@ -16,6 +16,7 @@ import cv2
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "host"))
 from sfa.link import Link  # noqa: E402
+from sfa import proto  # noqa: E402
 from xcam import forward  # noqa: E402
 
 
@@ -42,6 +43,23 @@ def read_bridge(model, port, stop):
         except Exception as e:                     # pulled out while opening or closing: look again
             model.bridge = str(e)[:30]
             stop.wait(1.0)
+
+
+def read_passed_on(model, bind, stop):
+    """Telemetry a flight tool on this computer passes on (sfa/passon.py): the bridge's serial port is the tool's."""
+    host, port = bind.rsplit(":", 1)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.bind((host, int(port)))
+        sock.settimeout(0.3)
+        model.bridge = "waiting for the flight tool"
+        while not stop.is_set():
+            try:
+                f = proto.parse(sock.recv(4096))
+            except TimeoutError:
+                continue
+            if f is not None and f.type == "telem":
+                model.bridge = "from the flight tool"
+                model.on_telem(f)
 
 
 def touch_devices(root="/sys/class/input"):

@@ -33,3 +33,17 @@ def test_a_frame_held_up_on_the_way_is_not_taken_for_a_new_one():
     assert abs(held - (500.0 + 2.439 + 0.027)) < 0.002                       # as if it had come in 27 ms
     again = c.usual_arrival(1_000_000, 510.0)                                # the camera started again
     assert abs(again - 510.0) < 0.004
+
+
+def test_frames_go_to_every_consumer_named():
+    """A flight tool and a dashboard on one computer each get every frame: --forward host:port,host:port."""
+    rx = [socket.socket(socket.AF_INET, socket.SOCK_DGRAM) for _ in range(2)]
+    for r in rx:
+        r.bind(("127.0.0.1", 0))
+        r.settimeout(1.0)
+    fw = Forwarder(",".join(f"127.0.0.1:{r.getsockname()[1]}" for r in rx))
+    assert fw.send(12.5, 7, b"\xff\xd8jpeg") and fw.sent == 1 and fw.skipped == 0
+    assert [unpack(r.recv(65535)) for r in rx] == [(12.5, 7, b"\xff\xd8jpeg")] * 2
+    rx[1].close()                                     # the second one gone: the first still gets its frames, and it counts as sent
+    assert fw.send(12.6, 8, b"\xff\xd8next") and unpack(rx[0].recv(65535))[1] == 8
+    rx[0].close()

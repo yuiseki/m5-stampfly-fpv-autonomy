@@ -10,7 +10,7 @@
 #   scripts/field_pi.sh status
 #   scripts/field_pi.sh down                               stop, access point off
 #   scripts/field_pi.sh clients                            what has joined the access point
-#   scripts/field_pi.sh dashboard [off]                    video and telemetry on this Pi's own screen (after watch,
+#   scripts/field_pi.sh dashboard [off|beside]             video and telemetry on this Pi's own screen (after watch,
 #                                                          with the ESP-NOW bridge on this Pi's USB)
 #
 # On the policy computer: fly_policy.py --frames 0.0.0.0:5611 --frames-clock arrival ...
@@ -95,7 +95,10 @@ case "${1:-}" in
     systemctl --user stop "$DASH" 2>/dev/null || true
     systemctl --user reset-failed "$DASH" 2>/dev/null || true
     [ "${2:-}" = off ] && exit 0
-    systemd-run --user --unit="$DASH" --collect -q -p Restart=on-failure -p RestartSec=2 --working-directory="$ROOT" "$PY" -m dashboard
+    # beside: a flight tool on this Pi has the bridge and passes the telemetry on (fly_policy.py --telem-to); the frames come on a
+    # port of their own (record.py --forward 127.0.0.1:5611,127.0.0.1:5613). Drawn less often and at low priority: the tool goes first.
+    if [ "${2:-}" = beside ]; then HOW=(-p Nice=15 "$PY" -m dashboard --telem --frames 127.0.0.1:5613 --fps 10); else HOW=("$PY" -m dashboard); fi
+    systemd-run --user --unit="$DASH" --collect -q -p Restart=on-failure -p RestartSec=2 --working-directory="$ROOT" "${HOW[@]}"
     sleep 2; systemctl --user is-active "$DASH" ;;
   *) sed -n '2,22p' "$0"; exit 2 ;;
 esac

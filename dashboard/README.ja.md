@@ -78,7 +78,7 @@ scripts/field_pi.sh dashboard           # 画面に出す (dashboard off で消�
 .venv/bin/python -m dashboard
 ```
 
-中継機を使えるプログラムは一度に 1 つだけです。同じ Raspberry Pi から飛ばすときは、先にダッシュボードを止めてください。
+中継機を使えるプログラムは一度に 1 つだけです。同じ Raspberry Pi から飛ばすときは、先にダッシュボードを止めるか、飛行ツールの横に出します (`scripts/field_pi.sh dashboard beside`、[docs/field.ja.md](../docs/field.ja.md))。横に出すと、中継機は飛行ツールが使い、テレメトリをダッシュボードへ渡します。表示したままの飛行は、まだ試していません。
 
 [カメラ](../firmware/xiao/README.ja.md) だけでも使えます。映像の横には「NO TELEMETRY」と出ます。
 
@@ -137,6 +137,7 @@ scripts/field_pi.sh dashboard           # 画面に出す (dashboard off で消�
 | `--view ファイル` | カメラの代わりに、動画のファイルを流す |
 | `--png ファイル --seconds N` | N 秒後の画面を画像に書く。画面は要らない |
 | `--port`、`--frames` | 中継機のシリアルポートと、映像の届く場所。どちらも普通は指定しなくてよい |
+| `--telem` | 中継機には触らず、飛行ツールが渡すテレメトリを表示する (`fly_policy.py --telem-to`) |
 | `--fps` | 毎秒の描画の回数 (30) |
 | `--fb` | フレームバッファー (`/dev/fb0`) |
 | `--saver N` | なにも届かなくなってから、スクリーンセーバーまでの秒数 (300)。0 なら出さない |

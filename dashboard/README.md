@@ -78,7 +78,7 @@ Without that script, run these two. The first receives the video and hands it on
 .venv/bin/python -m dashboard
 ```
 
-Only one program at a time can use the bridge. Stop the dashboard before you fly from the same Raspberry Pi.
+Only one program at a time can use the bridge. Before you fly from the same Raspberry Pi, stop the dashboard or show it beside the flight tool (`scripts/field_pi.sh dashboard beside`, [docs/field.md](../docs/field.md)): the flight tool then has the bridge and passes the telemetry on. We have not flown with it shown yet.
 
 Only have the [camera](../firmware/xiao/README.md)? The dashboard shows its video too, with "NO TELEMETRY" beside it.
 
@@ -137,6 +137,7 @@ Other displays work too if they show up as `/dev/fb0` with 16 or 32 bits per pix
 | `--view FILE` | A video file in place of the camera |
 | `--png FILE --seconds N` | Write one picture after N seconds, no screen needed |
 | `--port`, `--frames` | The bridge's serial port, and where the video arrives. Both have working defaults |
+| `--telem` | Leave the bridge alone and show the telemetry a flight tool passes on (`fly_policy.py --telem-to`) |
 | `--fps` | Pictures per second (30) |
 | `--fb` | The framebuffer (`/dev/fb0`) |
 | `--saver N` | Seconds without news until the screen saver (300), 0 for never |

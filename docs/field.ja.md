@@ -73,7 +73,7 @@ scripts/field_pi.sh watch               # アクセスポイントと映像の�
 scripts/field_pi.sh dashboard           # 画面に出す (dashboard off で消す)
 ```
 
-録画もするときは、`watch` の代わりに `up 127.0.0.1` を使います。ダッシュボードは中継機を使うので、同じ Raspberry Pi から飛ばすときは先に消してください。画面の見方、画面と電池を付けた Raspberry Pi の部品表、画面の設定は [dashboard/](../dashboard/README.ja.md) にあります。
+録画もするときは、`watch` の代わりに `up 127.0.0.1` を使います。ダッシュボードは中継機を使うので、同じ Raspberry Pi から飛ばすときは先に消すか、飛行ツールの横に出します。横に出すときは `scripts/field_pi.sh dashboard beside` とし、`record.py --forward 127.0.0.1:5611,127.0.0.1:5613` と `fly_policy.py --telem-to` を付けます。中継機は飛行ツールが使い、テレメトリをダッシュボードへ渡します。画面の見方、画面と電池を付けた Raspberry Pi の部品表、画面の設定は [dashboard/](../dashboard/README.ja.md) にあります。
 
 Bluetooth や Wi-Fi を使う常駐サービスが邪魔をするときは、`local.env` の `FIELD_PAUSE` に名前を書くと、`up` で止め、`down` で戻します。
 

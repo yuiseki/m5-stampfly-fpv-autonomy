@@ -5,8 +5,8 @@ no browser. Made for a Raspberry Pi with a 720x480 display and the ESP-NOW bridg
     .venv/bin/python -m dashboard                                     by hand, from the top of the repository. Ctrl-C ends it
     .venv/bin/python -m dashboard --demo --png shot.png --seconds 5   without any hardware
 
-Watch only: the vehicle gets nothing but the link's heartbeat. The dashboard owns the bridge's serial port, so stop it
-before running a flight tool on this computer. The bridge may be plugged in later or pulled out: it is looked for again
+Watch only: the vehicle gets nothing but the link's heartbeat. The dashboard owns the bridge's serial port. Beside a flight
+tool on this computer run it with --telem: the tool has the port and passes the telemetry on (fly_policy.py --telem-to). The bridge may be plugged in later or pulled out: it is looked for again
 every second (by BRIDGE_MAC of local.env, else the first Espressif device). See README.md.
 """
 import argparse
@@ -18,7 +18,7 @@ import cv2
 import numpy as np
 
 from .draw import draw
-from .inputs import ROOT, demo, play, read_bridge, read_frames, read_touch, replay
+from .inputs import ROOT, demo, play, read_bridge, read_frames, read_passed_on, read_touch, replay
 from .model import Model
 from .screen import Framebuffer
 from .screensaver import Saver
@@ -29,6 +29,8 @@ DEMO_VIEW = ROOT / "docs" / "images" / "sim" / "gate-corners.gif"
 def main():
     ap = argparse.ArgumentParser(prog="python -m dashboard", description=__doc__.split("\n\n")[0])
     ap.add_argument("--port", help="the bridge's serial port (default: found by itself)")
+    ap.add_argument("--telem", nargs="?", const="127.0.0.1:5612", metavar="HOST:PORT",
+                    help="leave the bridge alone and show the telemetry a flight tool passes on (fly_policy.py --telem-to)")
     ap.add_argument("--frames", default="127.0.0.1:5611", help="where relay.py or record.py --forward sends the frames")
     ap.add_argument("--fps", type=float, default=30.0)
     ap.add_argument("--fb", default="/dev/fb0")
@@ -46,7 +48,7 @@ def main():
         signal.signal(sig, lambda *_: stop.set())
     view = a.view or (DEMO_VIEW if a.demo else None)
     video = (play, (model, view, stop)) if view else (read_frames, (model, a.frames, stop))
-    vehicle = (replay, (model, a.replay, stop)) if a.replay else (demo, (model, stop)) if a.demo else (read_bridge, (model, a.port, stop))
+    vehicle = (replay, (model, a.replay, stop)) if a.replay else (demo, (model, stop)) if a.demo else (read_passed_on, (model, a.telem, stop)) if a.telem else (read_bridge, (model, a.port, stop))
     threads = [threading.Thread(target=f, args=args, daemon=True) for f, args in (video, vehicle)]
     if not a.png:
         threads.append(threading.Thread(target=read_touch, args=(saver, stop), daemon=True))

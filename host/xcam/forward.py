@@ -44,8 +44,8 @@ class CaptureClock:
 
 class Forwarder:
     def __init__(self, dest):
-        host, port = dest.rsplit(":", 1)
-        self.dest = (host, int(port))
+        # the first is the one that counts (a flight tool); others, after commas, are viewers
+        self.dest, *self.also = [(h, int(p)) for h, p in (d.strip().rsplit(":", 1) for d in dest.split(","))]
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         # macOS refuses datagrams larger than the send buffer, 9 KB by default; a frame is about 20 KB
         self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1 << 20)
@@ -61,5 +61,10 @@ class Forwarder:
         except OSError:
             self.skipped += 1
             return False
+        for d in self.also:
+            try:
+                self.sock.sendto(pack(t_wall, frame_id, data), d)
+            except OSError:
+                pass
         self.sent += 1
         return True

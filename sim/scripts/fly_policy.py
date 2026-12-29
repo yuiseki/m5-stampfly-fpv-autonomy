@@ -42,6 +42,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "host"))
 from sfa.link import Link  # noqa: E402
+from sfa.passon import pass_on  # noqa: E402
 from sfa.sticks import hover_throttle, settled_hover_throttle  # noqa: E402
 
 from stampfly_fpv import config  # noqa: E402
@@ -75,6 +76,8 @@ def parse_args(argv=None):
     ap.add_argument("--mirror", action="store_true", help="fly the policy left for right (learned round the left side, flown round the right)")
     ap.add_argument("--hand-over", type=float, default=0.3, help="[m] behind the gate: position hold takes over")
     ap.add_argument("--find-timeout", type=float, default=12.0, help="[s] in the hold to find the gate, or land")
+    ap.add_argument("--telem-to", nargs="?", const="127.0.0.1:5612", metavar="HOST:PORT",
+                    help="pass every telemetry frame on to a dashboard on this computer (python -m dashboard --telem)")
     ap.add_argument("--frames", default="127.0.0.1:5611", help="where record.py --forward sends the frames")
     ap.add_argument("--frames-clock", choices=("sender", "arrival"), default="sender",
                     help="arrival: record.py runs on another computer (give --frames 0.0.0.0:5611)")
@@ -234,7 +237,8 @@ def session(a, pilot, frames, tracker=None):
     signal.signal(signal.SIGINT, lambda *_: interrupts.__setitem__(0, interrupts[0] + 1))
     rc = 1
     try:
-        with Link.open(a.port, on_telem=tracker.telemetry if tracker else None) as link:
+        heard = tracker.telemetry if tracker else None
+        with Link.open(a.port, on_telem=pass_on(a.telem_to, then=heard) if a.telem_to else heard) as link:
             log.link = link
             if tracker:
                 tracker.start()
