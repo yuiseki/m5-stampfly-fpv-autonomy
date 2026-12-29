@@ -882,3 +882,20 @@ def test_how_far_a_late_position_may_be_off_counts_that_position_and_speed_err_t
     H = np.zeros((3, N))
     H[range(3), range(3)], H[range(3), range(3, 6)] = 1.0, -late
     assert f.fixes[-1][1] == pytest.approx(r @ np.linalg.solve(H @ C @ H.T + 0.03 ** 2 * np.eye(3), r), rel=1e-3)
+
+
+def test_a_gate_does_not_stand_a_quarter_of_a_metre_from_where_the_map_has_it():
+    """From afar a frame says little about the heading, and with a heading wrong the place beside it is wrong: the filter began 0.3 m off,
+    took the difference for the gate's having been moved, and at the gate, on the map's positions alone, went over there. So much is not a
+    moved gate but a wrong start: the map is right."""
+    at, true = np.array([-1.0, 0.0, 0.0]), np.array([-1.18, -0.26, 0.0])
+    f = hovering(at, sd=0.05)
+    f.used, f.last_corners = 8, 0.0
+    for _ in range(4):
+        f.position(0.0, true + body_rot(0, 0, 0) @ f.off)
+    assert np.abs(f.map_off).max() < 0.02 and np.abs(f.x[:2] - true[:2]).max() < 0.05
+    f = hovering(at, sd=0.02)                                        # moved by a few centimetres: learned, as before
+    f.used, f.last_corners = 8, 0.0
+    for _ in range(12):
+        f.position(0.0, at + [0.06, -0.05, 0.0] + body_rot(0, 0, 0) @ f.off)
+    assert np.abs(f.map_off - [0.06, -0.05, 0.0]).max() < 0.02 and np.abs(f.x[:3] - at).max() < 0.01

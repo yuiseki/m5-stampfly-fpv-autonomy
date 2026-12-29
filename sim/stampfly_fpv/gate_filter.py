@@ -58,6 +58,7 @@ STEP_WINDOW, STEP_OVER, CLIMB_WRONG = 0.10, 0.08, 0.6     # [s] ... the change t
 SAME = 0.20                  # [m] near the gate's stand: a range that fits neither the floor nor its top this well is an edge
 SAME_STEADY = 0.08           # [m] ... for a vehicle whose climb rate can be believed over edges
 LIFTS = 0.04                # [s] the motors follow a new throttle
+MOVED = 0.15                # [m] a gate farther than this from its place in the map has not been moved: the filter is wrong
 MAP_SAME = 0.5              # [m] farther than this in front of the gate its corners say where the gate is in the map
 MAP_FRESH = 3.0             # [s] ... nor moves for the stand's edge below or for a gate seen from its side:
 BESIDE = 0.5                # ... |u| below so many |v|
@@ -189,6 +190,7 @@ class GateFilter:
         self.last_fix = self.found_again = -np.inf
         self.map_until = -np.inf
         self.map_off, self.map_n, self.last_corners = np.zeros(3), 0, -np.inf
+        self.apart = -np.inf
         self.last_map, self.no_map = -np.inf, []        # no_map: the differences refused since the last one taken
         self.went = deque(maxlen=100)       # (t, velocity) at each of its times: the way back to a late position
         self.fixes = deque(maxlen=400)      # (t, chi2, taken) of every position from the map, for the log
@@ -379,7 +381,9 @@ class GateFilter:
         p = np.asarray(cam, float) - body_rot(att[0], att[1], att[2] + self.x[PSI]) @ self.off
         back = self.t - t
         r = p - (self.x[:3] - self._way_since(t))
-        if self.used >= 6 and self.last_corners > t - 0.1 and self.x[PU] < -MAP_SAME:
+        if np.linalg.norm(r) > MOVED:
+            self.apart = t                                     # and what is left of it on the way there is no offset either
+        if self.used >= 6 and self.last_corners > t - 0.1 and self.x[PU] < -MAP_SAME and t > self.apart + 1.0:
             # the gate's corners are in view and well in front: where they put the vehicle is where the gate is. What the map says
             # differently is the gate's place in the map (it was moved, or measured wrongly there), and is remembered
             self.map_off += (r - self.map_off) * (0.5 if self.map_n < 2 else 0.08)
