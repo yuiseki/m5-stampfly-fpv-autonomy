@@ -694,13 +694,16 @@ def test_one_wild_picture_does_not_move_a_filter_that_sees_the_gate():
     assert wild == 1
 
 
-def with_fixes(end, blind, rate=8.0, late=0.15, noise=0.02, wrong=None, seed=3, floor=0.0):
+def with_fixes(end, blind, rate=8.0, late=0.15, noise=0.02, wrong=None, seed=3, floor=0.0, fl=None, lift=False):
     """Flight.run with the corners gone in `blind` and, there, the camera's position from somewhere else (pictures
     matched against a map of the room): `rate` a second, `late` s after they were true."""
-    fl = Flight(seed=seed)
+    fl = fl or Flight(seed=seed)
     f, err, t, k, j = GateFilter(CFG), [], 0.0, 0, 0
     rng = np.random.default_rng(seed)
     while t < end:
+        if lift:                                                   # what the vehicle is told, as it is told
+            a = fl.truth(t + 0.02)[2]
+            f.order(t, a[0], a[1], 0.0, lift=fl.lift(t + 0.02))
         tel = fl.telemetry(t)
         tel["height"] -= floor * (blind[0] < t < blind[1])          # something stands under it there
         f.telemetry(**tel)
@@ -745,3 +748,25 @@ def test_with_positions_from_the_map_the_height_is_the_cameras_not_the_range_to_
     e = with_fixes(8.0, (4.5, 9.0), floor=0.25)
     assert np.abs(alone[-1, 3]) > 0.15                          # the range alone: wrong by what lies below
     assert np.abs(e[e[:, 0] > 5.0][:, 3]).max() < 0.08
+
+
+class Bobbing(Flight):
+    """Flight, but from 4.5 s on the vehicle works its throttle: up and down by 9 cm with up to 4.4 m/s2."""
+
+    def truth(self, t):
+        p, v, a = super().truth(t)
+        f = max(0.0, t - 4.5)
+        return p + [0, 0, 0.09 * (1 - np.cos(7 * f))], v + [0, 0, 0.63 * np.sin(7 * f)], a
+
+    def lift(self, t):
+        """Thrust over weight."""
+        return 1.0 - 4.41 * np.cos(7 * max(0.0, t - 4.5)) * (t > 4.5) / 9.80665
+
+
+def test_what_the_throttle_does_to_the_height_is_not_waited_for():
+    """Positions from the map come 0.15 s late: a vehicle that works its throttle has moved 5 cm by then. The throttle it
+    was told says so at once."""
+    late = with_fixes(8.0, (4.5, 9.0), fl=Bobbing(seed=3))
+    e = with_fixes(8.0, (4.5, 9.0), fl=Bobbing(seed=3), lift=True)
+    rms = lambda x: np.sqrt((x[x[:, 0] > 5.0][:, 3] ** 2).mean())      # noqa: E731
+    assert rms(late) > 0.05 and rms(e) < 0.03

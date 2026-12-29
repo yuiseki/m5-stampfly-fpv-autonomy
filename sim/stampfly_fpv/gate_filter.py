@@ -57,6 +57,7 @@ STEP = 0.07                  # [m] a range to the floor that changes by this muc
 STEP_WINDOW, STEP_OVER, CLIMB_WRONG = 0.10, 0.08, 0.6     # [s] ... the change takes, the vehicle's climb rate is wrong for
 SAME = 0.20                  # [m] near the gate's stand: a range that fits neither the floor nor its top this well is an edge
 SAME_STEADY = 0.08           # [m] ... for a vehicle whose climb rate can be believed over edges
+LIFTS = 0.04                # [s] the motors follow a new throttle
 MAP_HEIGHT = 0.8            # [s] after a position from a map of the room the range to the floor does not correct the height: what lies
                             #   under the vehicle is not known everywhere, the camera's height is
 KNOWN = 0.08                 # [m] ... and a step that ends this near to a height known there ends on it
@@ -313,9 +314,23 @@ class GateFilter:
         # where the top ends is told by ranges that fail, a little sooner or later: it says less, and only to a filter that is unsure
         self.x, self.C = self._scalar(self.x, self.C, H, r, TOP_SD if what == "on" else TOP_END_SD)
 
-    def order(self, t, roll, pitch, yaw_rate):
-        """What the vehicle was told at t: attitude [rad] and yaw rate [rad/s]."""
-        self.orders.append((t, roll, pitch, yaw_rate))
+    def order(self, t, roll, pitch, yaw_rate, lift=None):
+        """What the vehicle was told at t: attitude [rad] and yaw rate [rad/s]; lift: the thrust it was told over its weight
+        (throttle over hover throttle), for a vehicle whose throttle a policy works: its height then changes faster than
+        positions arrive."""
+        self.orders.append((t, roll, pitch, yaw_rate, lift))
+
+    def _lift(self, t):
+        """Thrust over weight at t as ordered (obeyed OBEYS later, followed in LIFTS), or None."""
+        got, at = None, None
+        for q in reversed(self.orders):
+            if q[0] + OBEYS <= t:
+                got, at = q[4], q[0] + OBEYS
+                break
+        if got is None:
+            return None
+        before = next((q[4] for q in reversed(self.orders) if q[0] + OBEYS <= at - 1e-6 and q[4] is not None), got)
+        return before + (got - before) * (1.0 - np.exp(-(t - at + 0.01) / LIFTS))
 
     def frame(self, t, uv, use):
         """Corners of the image captured at t: pixels (8, 2) and which of them were detected."""
@@ -415,6 +430,9 @@ class GateFilter:
             held = self.hold is not None and self.hold[0] <= tm <= self.hold[1]
             x[:3] += x[3:6] * dt                                     # held (over the stand): by its tilt alone, whatever its velocity says
             x[3:5] += a * dt
+            lift = self._lift(tm)
+            if lift is not None:                                     # no level flight: the throttle is a policy's
+                x[VW] += G * (1.0 - lift * R[2, 2]) * dt
             q = np.zeros(N)
             q[VU] = q[VV] = 0.6 ** 2 * dt
             q[VW] = 1.0 ** 2 * dt

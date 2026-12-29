@@ -265,6 +265,9 @@ def main():
                 if kind == "end" and env.guide and isinstance(phase, (GatePhase, RoundPhase)) and out.startswith("through the gate"):
                     phase = LeavePhase(pilot, tr)                    # as the flight tool goes on
                     kind, out, info = phase.step(now[0], m)
+                if kind == "sticks" and a.map_fix:              # as runner.py tells the filter, and the throttle: the policy's own
+                    tr.filter.order(now[0], np.radians(30.0) * out[1], np.radians(30.0) * out[2], 5.0 * out[3],
+                                    lift=out[0] / (float(dom.hover_thr) + a.hover_error))
                 rel = Rg.T @ (np.asarray(s.body.pos) - gp)
                 est = info.get("est")
                 rows.append([now[0] - found, *rel, *([np.nan] * 3 if est is None else est.p), *(out if kind == "sticks" else [np.nan] * 4),
