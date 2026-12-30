@@ -150,7 +150,7 @@ class RoomMap:
               f"{100 * np.mean([np.isfinite(p[:, 0]).mean() for _, p in self.map]):.0f} %", flush=True)
 
     def features(self, path, k):
-        im = self.cv2.imread(path)
+        im = self.cv2.imread(path) if isinstance(path, str) else path
         t = self.torch.tensor(im[:, :, ::-1].copy()).permute(2, 0, 1)[None].float()
         o = self.xf.detectAndCompute(t, top_k=k)[0]
         o["image_size"] = (im.shape[1], im.shape[0])
@@ -236,6 +236,40 @@ def locate(a):
     print(f"{len(used)} of {len(out)} pictures placed; median {np.median([r['ms'] for r in out.values()]):.0f} ms a picture")
 
 
+def serve(a):
+    """In flight: pictures in (record.py --forward TOOL,HERE), positions out to the flight tool (fly_policy.py --room-positions)."""
+    import socket
+    sim = Path(__file__).resolve().parents[1]
+    sys.path[:0] = [str(sim), str(sim.parent / "host")]
+    from stampfly_fpv import room_positions as RP
+    from xcam import forward
+    m = RoomMap(a)
+    host, port = a.listen.rsplit(":", 1)
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.bind((host, int(port)))
+    ms, t0 = [], [time.time()]
+
+    def one(jpeg):
+        im = m.cv2.imdecode(np.frombuffer(jpeg, np.uint8), m.cv2.IMREAD_COLOR)
+        if im is None:
+            return None
+        r = m.locate(im)
+        ms.append((r["ms"], r["inliers"]))
+        if time.time() - t0[0] > 5.0:
+            k = [n for _, n in ms]
+            print(f"{len(ms) / (time.time() - t0[0]):.1f} pictures/s, {np.median([x for x, _ in ms]):.0f} ms each, "
+                  f"{100 * np.mean(np.array(k) >= a.min_inliers):.0f} % placed", flush=True)
+            ms.clear()
+            t0[0] = time.time()
+        return r
+    host, port = a.to.rsplit(":", 1)
+    print(f"matching what comes to {a.listen}, answers to {a.to}", flush=True)
+    try:
+        RP.serve(sock, (host, int(port)), one, forward.unpack)
+    except KeyboardInterrupt:
+        pass
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -249,17 +283,22 @@ def main():
     w.add_argument("--cameras", nargs="+", required=True, help="NNN_camera.csv of closed_loop_gate.py --log-camera")
     w.add_argument("--rate", type=float, default=8.0, help="[1/s]")
     w.add_argument("--out", required=True)
-    q = sub.add_parser("locate")
-    for k in ("gate-pose", "splat", "views", "view-images", "intrinsics", "xfeat", "pictures", "out"):
+    q, z = sub.add_parser("locate"), sub.add_parser("serve")
+    for c in (q, z):
+        for k in ("gate-pose", "splat", "views", "view-images", "intrinsics", "xfeat"):
+            c.add_argument(f"--{k}", required=True)
+        c.add_argument("--keypoints", type=int, default=500)
+        c.add_argument("--nearest", type=int, default=3, help="map views matched once a position is known")
+        c.add_argument("--min-inliers", type=int, default=30)
+        c.add_argument("--threads", type=int, default=4)
+    z.add_argument("--listen", default="0.0.0.0:5611", help="where record.py --forward sends the pictures")
+    z.add_argument("--to", required=True, help="HOST:PORT, fly_policy.py --room-positions")
+    for k in ("pictures", "out"):
         q.add_argument(f"--{k}", required=True)
     q.add_argument("--picture-dir", help="what the names in --pictures are relative to (default: its directory)")
-    q.add_argument("--keypoints", type=int, default=500)
-    q.add_argument("--nearest", type=int, default=3, help="map views matched once a position is known")
-    q.add_argument("--min-inliers", type=int, default=30)
     q.add_argument("--near", help="json: name -> [u, v, w, heading], where the vehicle's filter had it then")
-    q.add_argument("--threads", type=int, default=4)
     a = ap.parse_args()
-    dict(views=views, seen=seen, locate=locate)[a.cmd](a)
+    dict(views=views, seen=seen, locate=locate, serve=serve)[a.cmd](a)
 
 
 if __name__ == "__main__":

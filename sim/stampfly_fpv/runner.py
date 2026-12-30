@@ -25,6 +25,16 @@ sys.path.insert(0, str(REPO / "host"))
 from xcam import forward  # noqa: E402
 
 
+def tell_orders(tracker, now, out, guide):
+    """What the vehicle is told, for the filter: with positions from a room map, that come late, it has to go by the orders until then. A
+    policy that works the throttle (no guide) moves the vehicle up and down faster than they come: hence the lift. Without a map nothing
+    changes: the filter was tried on real flights as it is."""
+    if tracker is None or getattr(tracker, "room", None) is None:
+        return
+    lift = None if guide or not getattr(tracker, "hover", None) else out[0] / tracker.hover
+    tracker.filter.order(now, np.radians(30.0) * out[1], np.radians(30.0) * out[2], 5.0 * out[3], lift=lift)
+
+
 class ForwardedFrames:
     """Receive forwarded frames on a UDP port and keep the newest one (decoded, at the policy resolution).
     clock: "sender" takes the arrival time the recorder wrote into the datagram (recorder on this computer);
@@ -81,6 +91,10 @@ class ForwardedFrames:
         while self._trips[0][0] < t_here - 10.0:
             self._trips.popleft()
         return t_sent + min(d for _, d in self._trips)
+
+    def captured(self, t_sent):
+        """When the picture with this time on it was taken, on this computer's clock."""
+        return t_sent + (min((d for _, d in tuple(self._trips)), default=0.0) if self.clock == "arrival" else 0.0) - self.latency
 
     def take(self):
         """The newest frame that arrived since the last take(), as (t_capture, frame_id, image), or None."""

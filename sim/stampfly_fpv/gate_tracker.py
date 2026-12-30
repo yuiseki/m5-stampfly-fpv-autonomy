@@ -32,6 +32,7 @@ class GateTracker:
         self.n = 0                                   # frames looked at
         self.took = deque(maxlen=200)                # [s] from taking a frame to the corrected position
         self.corners = None                          # (pixels, confidence) of the last frame
+        self.room = self.hover = None                # with positions from a map of the room: their receiver, and the hover throttle
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._th = None
@@ -53,6 +54,11 @@ class GateTracker:
                 t = max(t, self.filter.tel[-1][0] + 1e-4) if self.filter.tel else t
             self.filter.telemetry(t, telem.att, telem.vel, height,
                                   tof=telem.tof_bottom_mm / 1000.0)
+
+    def position(self, t, p):
+        """The camera was at p (gate frame) at t: from a map of the room."""
+        with self._lock:
+            return self.filter.position(t, p)
 
     def look(self):
         """Take the newest frame, if there is a new one. True if there was."""

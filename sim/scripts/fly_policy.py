@@ -47,7 +47,9 @@ from sfa.sticks import hover_throttle, settled_hover_throttle  # noqa: E402
 
 from stampfly_fpv import config  # noqa: E402
 from stampfly_fpv.deploy import SPEED_LIMIT, climb_rate, StatePilot, StudentPilot  # noqa: E402
-from stampfly_fpv.runner import Keep, Limits, ForwardedFrames, GatePhase, LeavePhase, PolicyPhase, RoundPhase, gate_ready  # noqa: E402
+from stampfly_fpv.landing import LandPhase  # noqa: E402
+from stampfly_fpv.room_positions import RoomPositions  # noqa: E402
+from stampfly_fpv.runner import tell_orders, Keep, Limits, ForwardedFrames, GatePhase, LeavePhase, PolicyPhase, RoundPhase, gate_ready  # noqa: E402
 
 STEP = 0.02
 FIELDS = ["t", "wall", "phase", "state", "mode", "flags", "tof_mm", "x", "y", "z", "vx", "vy", "vz", "roll", "pitch",
@@ -75,6 +77,9 @@ def parse_args(argv=None):
                     help="[m] land when the vehicle is this far from the gate's centre by its own reckoning: what is free round the gate")
     ap.add_argument("--mirror", action="store_true", help="fly the policy left for right (learned round the left side, flown round the right)")
     ap.add_argument("--hand-over", type=float, default=0.3, help="[m] behind the gate: position hold takes over")
+    ap.add_argument("--room-positions", metavar="BIND", help="listen here (0.0.0.0:5612) for positions from a map of the room: scripts/room_map.py serve")
+    ap.add_argument("--land-at", type=float, nargs=2, metavar=("U", "V"), help="[m] after the last pass down to the floor at this place beside the gate "
+                    "(behind it, to its right), with a policy that works the throttle itself")
     ap.add_argument("--find-timeout", type=float, default=12.0, help="[s] in the hold to find the gate, or land")
     ap.add_argument("--telem-to", nargs="?", const="127.0.0.1:5612", metavar="HOST:PORT",
                     help="pass every telemetry frame on to a dashboard on this computer (python -m dashboard --telem)")
@@ -172,11 +177,13 @@ def run_phase(phase, link, log, guard, interrupted, clock=time.time, sleep=time.
         bad = guard(t) if phase.send else None
         if bad:
             return bad, n
-        kind, out, info = phase.step(clock(), t)
+        now = clock()
+        kind, out, info = phase.step(now, t)
         if kind == "end":
             log.row("end", t, None, info)
             return out, n
         if phase.send:
+            tell_orders(getattr(phase, "tracker", None), now, out, getattr(getattr(phase, "pilot", None), "guide", False))
             if getattr(getattr(phase, "pilot", None), "guide", False):
                 link.set_guide(climb_rate(out[0]), *out[1:])
             else:
@@ -206,6 +213,7 @@ def main(argv=None):
 
 
 def gate_phase(a, pilot, tracker, hover):
+    tracker.hover = hover
     if a.round:
         return RoundPhase(pilot, tracker, hover, a.duration, tracker.half, a.hand_over, laps=a.laps, side=1 if a.round == "right" else -1,
                           back=dict(zip(("behind", "beside", "front", "speed", "glance"), a.way)), leave=a.leave, turn=a.turn)
@@ -223,10 +231,18 @@ def main_gate(a):
     tracker = GateTracker(cfg, corner_finder(a.corners, cfg["camera"]), frames)
     tracker.half = cfg["course"]["gate_inner"] / 2
     pilot = StatePilot(a.gate_policy, tracker.filter.hgate, int(cfg["action"]["history"]), height_gains=a.height_gains, mirror=a.mirror)
+    if a.room_positions:
+        tracker.room = RoomPositions(a.room_positions, frames, tracker)
+        print(f"positions from the room map: listening on {a.room_positions}", flush=True)
     try:
         return session(a, pilot, frames, tracker)
     finally:
         tracker.close()
+        if tracker.room:
+            tracker.room.close()
+            late = sorted(tracker.room.late)
+            print(f"positions from the room map: {tracker.room.received} received, {tracker.room.taken} used, {tracker.room.weak} too weak, "
+                  f"{tracker.room.bad} refused" + (f"; median {late[len(late) // 2]:.2f} s old" if late else ""))
 
 
 def session(a, pilot, frames, tracker=None):
@@ -469,6 +485,10 @@ def fly(a, link, pilot, frames, log, interrupts, tracker=None):
                 phase = PolicyPhase(pilot, frames, hover, a.duration, a.max_distance, a.max_frame_age,
                                     speed_limit=a.speed_limit)
             why, n = run_phase(phase, link, log, guard, lambda: interrupts[0] > 0)
+            if why.startswith("through the gate") and a.land_at and not getattr(pilot, "guide", False):
+                down, _ = run_phase(LandPhase(tracker, hover, a.land_at, tracker.filter.hgate), link, log, guard, lambda: interrupts[0] > 0, name="land")
+                print("beside the gate:", down, flush=True)
+                why = down if down == "ctrl-c" else f"{why}, {down}"
             if why.startswith("through the gate") and getattr(pilot, "guide", False):
                 on, _ = run_phase(LeavePhase(pilot, tracker), link, log, guard, lambda: interrupts[0] > 0, name="leave")
                 print("behind the gate:", on, flush=True)

@@ -36,6 +36,7 @@ estimator:
   min_corners: 4
   edge_deg: 75
   background: true
+  steady_climb: true            # the filter uses the vehicle's climb rate near the gate too (firmware with floor_step.hpp)
   background_gap: 0.5
   background_miss: 0.15
   tell_hover: true
