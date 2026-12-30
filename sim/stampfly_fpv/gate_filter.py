@@ -76,6 +76,7 @@ REFUSED = 5                   # after so many images of which it could use next 
 AGAIN, AGAIN_N, AGAIN_SHARE, SHARE = 0.4, 3, 0.6, 0.35      # after this long [s] without a corner believe only an image of which so many, and this share, fit
 EDGE_ON = 0.22                # and none at all while the gate is seen this much from the side (distance to its plane over distance beside it):
                              # three corners "found" there after 3 s without any put the vehicle 0.8 m wrong
+CAREFUL_MOST = 0.60
 CAREFUL_JUMP = 0.15          # [m] ... for one that reckons well (careful): 2 to 3 cm off after 3 s without corners, in the simulator
 JUMP = 0.25                  # [m] more than this from one picture to the next, with the gate in view: that picture is wrong
 K_RANGE = (0.75, 1.3)        # the flow's scale: a sensor that reads a third wrong is no sensor, and 1.7 was what one bad pass left behind
@@ -614,6 +615,8 @@ class GateFilter:
         steady = t - self.last_fix < AGAIN and t > self.found_again + NEW_TIME          # not just found again: then the first may be the wrong one
         stride = np.hypot(*(x - self.x)[:2])
         if t - self.last_map < MAP_FRESH and stride > MAP_STRIDE:                       # with a map: if the filter is wrong, that will tell
+            return
+        if self.careful and self.go_on and stride > CAREFUL_MOST:          # so far off it cannot be: these are not the gate's corners
             return
         far = stride > (CAREFUL_JUMP if self.careful else JUMP)
         self.jumps = self.jumps + 1 if (steady or self.careful) and far else 0

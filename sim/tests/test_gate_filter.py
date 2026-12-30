@@ -1132,3 +1132,16 @@ def test_pictures_from_beside_the_gate_do_not_turn_a_careful_filter_round():
         f.used = 0
         f._check(0.02 * i, uv, np.ones(8, bool))
     assert np.abs(f.x[:2] - at[:2]).max() < 0.02
+
+
+def test_corners_never_take_a_careful_filter_a_metre_away():
+    """Behind the gate six false corners, picture after picture, took it 1.5 m away after 2.3 s in which it had stayed within 7 cm."""
+    f, at = hovering([0.44, 0.76, 0.0], sd=0.2), np.array([0.44, 0.76, 0.0])
+    f.careful, f.go_on, f.last_fix, f.rear = True, True, -2.3, False
+    f.x[:3] = at = np.array([-0.90, 0.30, 0.0])
+    f.x[6], f.gate_sigma = np.radians(-15), 50.0
+    for i in range(6):
+        uv, z = f._predict_uv(np.r_[at + [0.9, 0.6, 0.0], f.x[3:]], np.zeros(3))
+        uv = np.where(np.isfinite(uv), uv, 300.0)
+        f._corners(0.02 * i, uv, np.ones(8, bool))
+    assert np.abs(f.x[:2] - at[:2]).max() < 0.02
