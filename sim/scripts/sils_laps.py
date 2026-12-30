@@ -291,6 +291,8 @@ def episode(a, cfg, env, draw, reset, find, ep, tool_args):
             e["SILS_NOTHING"] = " ".join(f"{x:.3f}" for x in nothing)
         if a.accel_flight:
             e["SILS_ACCEL_FLIGHT"] = f"{a.accel_flight:.3f}"
+        if a.drag:
+            e["SILS_DRAG"] = f"{a.drag:.3f}"
         if a.thrust_eff:
             e["SILS_EMU_THRUST_EFF"] = f"{rng.uniform(*a.thrust_eff):.3f}"
         frames = SimpleNamespace(new=None, received=0, bad=0, take=None)
@@ -351,6 +353,7 @@ def main():
     ap.add_argument("--first", type=int, default=0)
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--accel-flight", type=float, default=0.0, help="what the accelerometers read too much downwards while the motors run [m/s^2] (firmware/patches/sils-accel-flight.patch)")
+    ap.add_argument("--drag", type=float, default=0.0, help="[1/s] the air holds the vehicle back by this much times its speed; the real one: about 1.1 (firmware/patches/sils-drag.patch)")
     ap.add_argument("--noise", default="n1", help="of the simulated sensors: off, n0, n1, n2 (the ecosystem's emu_main.cpp)")
     ap.add_argument("--room", help="what lies on the floor and stands in the room (stampfly_fpv/room.py), in the gate's frame, without the gate and its stand")
     ap.add_argument("--box", type=float, nargs=5, action="append", default=[], metavar=("FRONT", "BACK", "LEFT", "RIGHT", "HEIGHT"),

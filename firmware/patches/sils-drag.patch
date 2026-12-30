@@ -1,0 +1,19 @@
+Air: the emulator's plant has no drag, the real vehicle has (SILS_DRAG).
+Applied by sim/sils_app/build.sh after sils-accel-flight.patch.
+--- a/simulator/sils/plant/plant.cpp
++++ b/simulator/sils/plant/plant.cpp
+@@ -783,6 +783,14 @@
+     f[0] = wind_enu.x;     f[1] = wind_enu.y;     f[2] = wind_enu.z;
+     f[3] = torque_world.x; f[4] = torque_world.y; f[5] = torque_world.z;
+ 
++    // The upstream plant has no drag at all. The real vehicle, compared with a camera's path of a flight (2026-12-29), is held back by
++    // about 1.1 m/s^2 for every m/s sideways. SILS_DRAG [1/s], off without it.
++    {
++        static const char* e = std::getenv("SILS_DRAG");
++        static const double k = e ? std::atof(e) : 0.0;
++        f[0] -= k * m_->body_subtreemass[body_id_] * d_->qvel[0];
++        f[1] -= k * m_->body_subtreemass[body_id_] * d_->qvel[1];
++    }
+     mj_step(m_, d_);
+ 
+     // Feed the current throttle (mean of the four commanded motor duties, post-

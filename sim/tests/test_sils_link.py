@@ -180,3 +180,15 @@ def test_over_a_stool_it_neither_falls_nor_climbs():
     from sils_stool import fly
     o, state = fly(1.0, 0.44, 1, seconds=3.0)
     assert state == "FLYING" and np.abs(o[:, 2]).max() < 0.15 and np.abs(o[:, 4] - o[:, 3]).max() < 0.4
+
+
+def test_the_air_holds_it_back_as_measured():
+    """SILS_DRAG [1/s]: a = tilt * g - SILS_DRAG * v. Without it the plant has no drag at all, and the real vehicle has 1.1 (2026-12-29)."""
+    fast = {}
+    for drag in (None, "1.1"):
+        with SilsVehicle(env={"SILS_DRAG": drag} if drag else {}) as v:
+            assert v.takeoff()
+            sticks_for(v, 1.0, pitch=0.2)
+            fast[drag] = float(np.hypot(*v.truth["vel"][:2]))
+    # after T at a constant tilt: (1 - exp(-T k)) / (T k) of the speed without the air, 0.61 for 1 s and 1.1
+    assert 0.5 < fast["1.1"] / fast[None] < 0.75

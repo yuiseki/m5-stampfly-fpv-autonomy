@@ -51,7 +51,7 @@ scripts/build.sh xiao      # XIAO → build/xiao
 | `mixer-priority.patch` | モーターが上限に達したら、向き、推力の順に譲り、ロールとピッチを保つ |
 | `floor-step.patch` | 下向きの距離の急な変化 (丸椅子、ルームランナー) を、落下ではなく床の変化とみなす |
 
-(`sils-stool.patch` は、シミュレーションの機体だけに使います。)
+(`sils-*.patch` は、シミュレーションの機体だけに使います。)
 
 ## 書き込み
 

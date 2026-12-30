@@ -51,7 +51,7 @@ The submodule is never modified. `vehicle` copies the ecosystem's vehicle firmwa
 | `mixer-priority.patch` | When a motor reaches its limit, heading gives way first, then thrust. Roll and pitch are kept |
 | `floor-step.patch` | A sudden change of the downward range (a stool, a treadmill) is a change of the floor, not a fall |
 
-(`sils-stool.patch` is for the simulated firmware only.)
+(The `sils-*.patch` files are for the simulated firmware only.)
 
 ## Flash
 

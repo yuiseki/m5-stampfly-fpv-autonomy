@@ -14,6 +14,7 @@ cp "$ROOT/firmware/app/mixer_priority.hpp" "$E/firmware/vehicle/components/sf_ac
 cp "$ROOT/firmware/app/floor_step.hpp" "$E/firmware/vehicle/components/sf_estimator_eskf/include/"
 patch -d "$E" -p1 --forward < "$ROOT/firmware/patches/sils-stool.patch"
 patch -d "$E" -p1 --forward < "$ROOT/firmware/patches/sils-accel-flight.patch"
+patch -d "$E" -p1 --forward < "$ROOT/firmware/patches/sils-drag.patch"
 grep -qs "CMAKE_HOME_DIRECTORY:INTERNAL=$E/" "$B/CMakeCache.txt" || rm -f "$B/CMakeCache.txt" "$B/build.ninja"
 [ -f "$B/build.ninja" ] || cmake -S "$E/simulator/sils" -B "$B" -G Ninja -DSILS_BUILD_MUJOCO_SMOKE=ON \
   -DSF_APP_DIR="$ROOT/sim/sils_app" -DCMAKE_EXE_LINKER_FLAGS="-Wl,--wrap=sils_board_attach_plant"
