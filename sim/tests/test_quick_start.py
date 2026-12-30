@@ -158,6 +158,14 @@ def test_down_behind_the_gate_it_only_gets_clear_of_it(monkeypatch):
     assert orders(monkeypatch, None)["gate"]["beside"] is None
 
 
+def test_a_policy_that_flies_the_laps_itself_is_left_alone_in_the_opening(monkeypatch):
+    """As in every closed-loop evaluation of these policies (--no-lane --no-brake-ban)."""
+    for home in ([-1.05, 0.40], [0.45, 0.60]):
+        said = orders(monkeypatch, home)["gate"]
+        assert said["lane"] is None and said["no_brake"] is None
+    assert "lane" not in orders(monkeypatch, None)["gate"] and "lane" not in orders(monkeypatch, [0.45, 0.60], laps=1)["gate"]
+
+
 def test_down_in_front_needs_laps(capsys):
     argv = ["--port", "x", "--gate-policy", "p", "--corners", "c", "--shadow", "--land-at", "-1.05", "0.4"]
     assert fly.main(argv) == 2 and "--laps" in capsys.readouterr().out         # after a single pass nothing flies it back round

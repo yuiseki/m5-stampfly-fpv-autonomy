@@ -321,7 +321,8 @@ def episode(a, cfg, env, draw, reset, find, ep, tool_args):
                 g, st = world.gate_frame(v.truth["pos"]), v.truth["state"]
                 result = [ln for ln in said.getvalue().splitlines() if ln.startswith("result:")]
                 out.update(why=result[-1][8:] if result else f"rc {rc}", state=st, end=[round(float(x), 2) for x in g])
-                home = st == "IDLE_GROUND" and g[2] < 0.1 and abs(g[0] + 1.05) < 0.35 and abs(g[1]) < 0.3      # within 0.3 m of where it began
+                aim = ta.land_at or (-1.05, 0.0)                     # where it was told to come down, or where it began
+                home = st == "IDLE_GROUND" and g[2] < 0.1 and abs(g[0] - aim[0]) < 0.35 and abs(g[1] - aim[1]) < 0.3
                 out["ok"] = bool(link.passes >= ta.laps and home)
                 if link.passes >= ta.laps and not home:
                     out["why"] += f"; not home: {st} at {g[0]:+.2f} {g[1]:+.2f}, {g[2]:.2f} m up"

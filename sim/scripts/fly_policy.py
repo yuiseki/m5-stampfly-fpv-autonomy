@@ -218,7 +218,8 @@ def gate_phase(a, pilot, tracker, hover):
     if a.round:
         return RoundPhase(pilot, tracker, hover, a.duration, tracker.half, a.hand_over, laps=a.laps, side=1 if a.round == "right" else -1,
                           back=dict(zip(("behind", "beside", "front", "speed", "glance"), a.way)), leave=a.leave, turn=a.turn)
-    return GatePhase(pilot, tracker, hover, a.duration, tracker.half, a.hand_over, laps=a.laps, seen=in_front(a), beside=0.45 if a.land_at and a.laps > 1 and not in_front(a) else None)
+    own = dict(lane=None, no_brake=None) if a.land_at and a.laps > 1 else {}      # these policies were trained and measured without that help
+    return GatePhase(pilot, tracker, hover, a.duration, tracker.half, a.hand_over, laps=a.laps, **own, seen=in_front(a), beside=0.45 if a.land_at and a.laps > 1 and not in_front(a) else None)
 
 
 def in_front(a):
