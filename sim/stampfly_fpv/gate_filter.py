@@ -192,7 +192,7 @@ class GateFilter:
         self.last_fix = self.found_again = -np.inf
         self.map_until = -np.inf
         self.map_off, self.map_n, self.last_corners = np.zeros(3), 0, -np.inf
-        self.apart, self.began = -np.inf, None
+        self.apart, self.began, self.map_at = -np.inf, None, None
         self.last_map, self.no_map = -np.inf, []        # no_map: the differences refused since the last one taken
         self.went = deque(maxlen=100)       # (from, to, change of velocity by tilt and throttle): the way back to a late position
         self.fixes = deque(maxlen=400)      # (t, chi2, taken) of every position from the map, for the log
@@ -379,6 +379,7 @@ class GateFilter:
         """Where the camera was at t in the gate frame, from something other than the gate (pictures matched against a
         map of the room). It may be older than the filter's time: the filter's velocity carries the difference."""
         if self.x is None or len(self.tel) < 2:
+            self.map_at = t, np.asarray(cam, float)                 # for the start
             return False
         att = self._at(t)[1]
         p = np.asarray(cam, float) - body_rot(att[0], att[1], att[2] + self.x[PSI]) @ self.off
@@ -682,8 +683,11 @@ class GateFilter:
         """Start when the last images that give a pose agree. Four corners will do here (low in front of the gate its top
         is out of view): the vehicle's roll and pitch and the agreement between images stand in for the fifth."""
         r = self._alone(t, uv, use, min_corners=4)
-        if r is None or not (use[:4].any() and use[4:].any()):       # one square alone may be the other one: it fits as well, 0.3 m off
+        if r is None:
             return
+        if not (use[:4].any() and use[4:].any()):                    # one square alone may be the other one: it fits as well, 0.3 m off
+            if self.map_at is None or t - self.map_at[0] > 1.0 or np.linalg.norm(r[0] - self.map_at[1] + self.off * [0, 0, 1]) > MOVED:
+                return                                                # unless the map has the vehicle there too
         self._start_from(t, r)
 
     def _start_from(self, t, r):

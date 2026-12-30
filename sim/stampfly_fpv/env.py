@@ -162,6 +162,7 @@ class Env:
         self.H = int(cfg["action"]["history"])
         self.guide = bool(cfg["action"].get("guide", False))   # sticks[0] is a climb rate that the firmware holds
         self.push_rate = float(self.rc.get("push_rate", 0.0)) if randomize else 0.0
+        self.rough = bool(self.rc.get("rough", False)) and randomize
         self.boxes = C.gate_boxes(self.cc)
         self.room = jnp.asarray(self.cc["room"], jnp.float32)
         self.half = self.cc["gate_inner"] / 2
@@ -535,6 +536,14 @@ class Env:
         return jnp.concatenate([s[:1] * 2.0 - 1.0, s[1:]])
 
     # ------------------------------------------------------------------------------------------ dynamics
+    def _rough(self, s):
+        """[rad/s2] body, [m/s2] world: what no model explains, at this tick (randomize.rough)."""
+        key = lambda n, seconds: jax.random.fold_in(jax.random.fold_in(s.key, n), s.tick // max(int(round(seconds / self.ctrl_dt)), 1))  # noqa: E731
+        turn = jax.random.normal(key(781, 0.01), (3,)) * jnp.asarray(self.rc["rough_turn"])
+        lo, hi = self.rc["rough_lift"]
+        down = jax.random.uniform(jax.random.fold_in(s.key, 783), (), minval=lo, maxval=hi) + self.rc["rough_climb"] * jax.random.normal(key(782, 0.1), ())
+        return turn, jnp.array([0.0, 0.0, 1.0]) * down
+
     def _tick(self, s, sticks):
         dom, vp = s.domain, s.domain.vp
         i = s.tick
@@ -559,6 +568,9 @@ class Env:
         v = s.vbat
         for _ in range(self.n_sub):
             b, v = V.body_step(vp, b, duty_m, self.ctrl_dt / self.n_sub, v)
+        if self.rough:
+            turn, go = self._rough(s)
+            b = b.replace(omega=b.omega + self.ctrl_dt * turn, vel=b.vel + self.ctrl_dt * go)
         pring = s.pose_ring.at[(i + 1) % POSE_RING].set(jnp.concatenate([b.pos, b.quat]))
         return s.replace(body=b, fw=fw, tick=i + 1, stick_ring=ring, duty_ring=dring, pose_ring=pring, vbat=v, vbat_fw=vbat_fw), used
 

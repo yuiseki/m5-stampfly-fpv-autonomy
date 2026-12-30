@@ -380,3 +380,19 @@ def test_coming_at_the_gate_from_the_side_costs_and_from_straight_ahead_does_not
         d = r_at(0.0, rel) - r_at(0.2, rel)
         assert (d > 0.1) == costs and d > -1e-4, (rel, d)
     assert r_at(0.0, (-0.1, 0.4, 0.0)) - r_at(0.2, (-0.1, 0.4, 0.0)) == pytest.approx(0.2, abs=0.02)   # at most cone
+
+
+def test_accelerations_no_model_explains_are_as_large_as_asked():
+    """randomize.rough: what another project saw on its real flights besides its model, as something to try a policy with."""
+    base = ["setup=loop_one_gate"]
+    calm, rough = (Env(config.load(overrides=base + o), randomize=True) for o in ([], ["randomize.rough=true"]))
+    s = calm.reset(jax.random.PRNGKey(3))
+    n = 400
+    ks = jnp.arange(n) * 41                                       # ticks far enough apart to be drawn anew
+    a = jax.vmap(lambda k: jnp.concatenate(rough._rough(s.replace(tick=k))))(ks)
+    assert np.std(np.asarray(a[:, 0:2]), axis=0) == pytest.approx([20.0, 20.0], rel=0.15) and float(jnp.std(a[:, 2])) == pytest.approx(2.0, rel=0.15)
+    assert float(jnp.std(a[:, 5])) == pytest.approx(0.8, rel=0.15) and 0.2 < float(jnp.mean(a[:, 5])) < 0.6       # and some lift missing
+    assert np.abs(np.asarray(a[:, 3:5])).max() == 0.0
+    stick = jnp.array([float(calm.neutral(s.domain)) * 2 - 1, 0.0, 0.0, 0.0])
+    c, r = calm._tick(s, stick)[0], rough._tick(s, stick)[0]
+    assert float(jnp.abs(c.body.omega - r.body.omega).max()) > 1e-4

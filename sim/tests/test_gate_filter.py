@@ -961,3 +961,16 @@ def test_four_corners_of_one_square_are_no_start():
             if i:
                 f.frame(0.02 * i - 0.02, uv, use)
         assert f.ready == both or both and f.starts                       # with two of each it may take longer, but it may
+
+
+def test_four_corners_of_one_square_are_a_start_where_the_map_has_it_too():
+    """The map knows which of the two squares it is: three of 48 simulated flights never began without."""
+    for off, starts in ((0.0, True), (0.35, False)):
+        f, true = GateFilter(CFG), np.array([-1.5, 0.1, 0.05])
+        for i in range(14):
+            f.telemetry(0.02 * i, np.zeros(3), np.zeros(3), f.hgate - true[2])
+            uv, _ = GC.project(f.P, true + f.off, camera_rot(-0.2, 0.0), f.cam)
+            f.position(0.02 * i, true + f.off + [off, 0.0, 0.0])
+            if i:
+                f.frame(0.02 * i - 0.02, uv, np.arange(8) < 4)
+        assert f.ready == starts
