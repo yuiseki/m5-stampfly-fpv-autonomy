@@ -76,7 +76,8 @@ REFUSED = 5                   # after so many images of which it could use next 
 AGAIN, AGAIN_N, AGAIN_SHARE, SHARE = 0.4, 3, 0.6, 0.35      # after this long [s] without a corner believe only an image of which so many, and this share, fit
 EDGE_ON = 0.22                # and none at all while the gate is seen this much from the side (distance to its plane over distance beside it):
                              # three corners "found" there after 3 s without any put the vehicle 0.8 m wrong
-CAREFUL_MOST = 0.60
+CAREFUL_MOST = 0.60          # [m] corners of one picture do not move a careful filter farther at once
+SURELY = 7                   # so many corners that fit one place, picture after picture, are the gate, however far from where it thinks it is
 CAREFUL_JUMP = 0.15          # [m] ... for one that reckons well (careful): 2 to 3 cm off after 3 s without corners, in the simulator
 JUMP = 0.25                  # [m] more than this from one picture to the next, with the gate in view: that picture is wrong
 K_RANGE = (0.75, 1.3)        # the flow's scale: a sensor that reads a third wrong is no sensor, and 1.7 was what one bad pass left behind
@@ -795,7 +796,7 @@ class GateFilter:
             far = np.linalg.norm(r[0] - self.x[:3]) > 0.3 or abs(_wrap(r[1] - self.x[PSI])) > np.radians(25)
             # one image alone has a mirror twin: it does not count against a filter that explains most of the corners
             self.elsewhere = self.elsewhere + 1 if far and self.used < 0.7 * use.sum() else 0
-            if self.careful and self.go_on and (np.linalg.norm(r[0][:2] - self.x[:2]) > 0.6 or abs(self.x[PU]) < BESIDE * abs(self.x[PV])):
+            if self.careful and self.go_on and r[4] < SURELY and (np.linalg.norm(r[0][:2] - self.x[:2]) > 0.6 or abs(self.x[PU]) < BESIDE * abs(self.x[PV])):
                 self.elsewhere = 0                     # it reckons better than that: those are not this gate's corners, or its other side's
             if self.elsewhere and t - self.last_fix > 1.0 and t - self.last_map > MAP_KNOWS:         # it had not seen the gate for a while and drifted: over to where the
                 self._start_from(t, r)                             # images put it, without a moment of knowing nothing in between

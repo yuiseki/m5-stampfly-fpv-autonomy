@@ -1201,3 +1201,42 @@ def test_just_behind_the_stool_a_range_that_grows_steadily_is_a_climb(trouble):
             f.t = t
     climb = -f.x[5]
     assert 0.3 < climb < 0.6 if trouble else climb < 0.2             # without such trouble before it the vehicle's own rate is the better one
+
+
+def path(flight, careful):
+    """The recorded flight's path by the filter: rows of t, place, corners used."""
+    tel, pic = REAL["tel_" + flight], REAL["pic_" + flight]
+    f, k, out = GateFilter(config.load(overrides=["setup=loop_corners_treadmill"])), 0, []
+    f.careful = careful
+    for t, roll, pitch, yaw, vx, vy, vz, z, tof in tel.astype(float):
+        while k < len(pic) and pic[k, 0] <= t:
+            f.frame(float(pic[k, 0]) - 0.04, pic[k, 1:17].reshape(8, 2).astype(float), pic[k, 17:] > 0.4)
+            k += 1
+        f.go_on = f.go_on or t >= 0.0
+        f.telemetry(t, np.array([roll, pitch, yaw]), np.array([vx, vy, vz]), -z, tof=tof / 1000)
+        if f.ready:
+            out.append(np.r_[t, f.state(t).p, f.used])
+    return np.array(out)
+
+
+@pytest.mark.parametrize("flight", sorted(OVER_THE_STOOL))
+def test_on_the_real_flights_a_careful_filter_does_not_stay_away_from_a_gate_in_full_view(flight):
+    """Tuned on the simulator alone it refused, for 10 s of one flight, seven and eight corners picture after picture that all said it was
+    1.2 m wrong. The plain filter with seven corners in view is the reference."""
+    a, b = path(flight, False), path(flight, True)
+    k = np.searchsorted(b[:, 0], a[:, 0]).clip(0, len(b) - 1)
+    full = (a[:, 4] >= 7) & (a[:, 0] > 0)
+    off = np.linalg.norm(a[full, 1:3] - b[k][full, 1:3], axis=1)
+    assert full.sum() < 20 or np.median(off) < 0.08 and np.percentile(off, 90) < 0.3, (full.sum(), np.percentile(off, [50, 90]))
+
+
+@pytest.mark.parametrize("n, comes", [(8, True), (6, False)])
+def test_seven_corners_that_go_on_agreeing_are_the_gate(n, comes):
+    f, at = hovering([-0.35, 1.2, 0.0], sd=0.1), np.array([-0.95, 0.35, 0.0])
+    f.careful, f.go_on, f.last_fix = True, True, -3.2
+    f._alone = lambda *a, **k: (at, 0.1, -0.2, 0.0, n)
+    uv = np.full((8, 2), 300.0) + np.arange(16).reshape(8, 2) * 9.0
+    for i in range(14):
+        f.used = 0
+        f._check(0.02 * i, uv, np.ones(8, bool))
+    assert (np.abs(f.x[:2] - at[:2]).max() < 0.05) == comes
