@@ -767,6 +767,8 @@ class GateFilter:
             far = np.linalg.norm(r[0] - self.x[:3]) > 0.3 or abs(_wrap(r[1] - self.x[PSI])) > np.radians(25)
             # one image alone has a mirror twin: it does not count against a filter that explains most of the corners
             self.elsewhere = self.elsewhere + 1 if far and self.used < 0.7 * use.sum() else 0
+            if self.careful and self.go_on and (np.linalg.norm(r[0][:2] - self.x[:2]) > 0.6 or abs(self.x[PU]) < BESIDE * abs(self.x[PV])):
+                self.elsewhere = 0                     # it reckons better than that: those are not this gate's corners, or its other side's
             if self.elsewhere and t - self.last_fix > 1.0 and t - self.last_map > MAP_KNOWS:         # it had not seen the gate for a while and drifted: over to where the
                 self._start_from(t, r)                             # images put it, without a moment of knowing nothing in between
                 if self.last_fix == t:

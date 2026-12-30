@@ -235,7 +235,8 @@ class GatePhase:
             return "end", "through the gate" + (f" {self.passes} times" if self.laps > 1 else ""), info
         if now - self.t0 >= self.duration:
             return "end", "duration", info
-        blind = self.max_blind_loop if self.passes else self.max_blind_pass if s.p[0] > -0.4 else self.max_blind
+        loop = max(self.max_blind_loop, 8.0) if getattr(self.tracker.filter, "careful", False) else self.max_blind_loop     # (it reckons well)
+        blind = loop if self.passes else self.max_blind_pass if s.p[0] > -0.4 else self.max_blind
         if s.age > blind:
             return "end", f"no corner for {s.age:.1f} s", info
         if self.edge_until is not None and s.p[0] < -0.5 and getattr(telem, "late", 0.0) > 2 * BackPhase.LATE:

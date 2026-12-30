@@ -1119,3 +1119,16 @@ def test_after_long_without_corners_it_takes_three_pictures_to_move_a_careful_fi
         f._corners(0.02 * i, uv, (z > 0.03) & (uv > 5).all(1) & (uv < [635, 475]).all(1))
         moved.append(abs(f.x[1] - at[1]))
     assert max(moved[:2]) < 0.01 and moved[3] > 0.15
+
+
+def test_pictures_from_beside_the_gate_do_not_turn_a_careful_filter_round():
+    """Ten images in a row put it on the other side of the gate, 2 m away, and it went there; it had been 15 cm off after 3.2 s without corners."""
+    f, at = hovering([0.15, 0.95, 0.0], sd=0.1), np.array([0.15, 0.95, 0.0])
+    f.careful, f.go_on, f.last_fix = True, True, -3.2
+    f._alone = lambda *a, **k: (np.array([-0.15, -1.0, 0.0]), 0.3, -0.2, 0.0, 6)
+    uv = np.full((8, 2), 300.0) + np.arange(16).reshape(8, 2) * 9.0
+    for i in range(14):
+        f.t = f.last_fix = f.last_fix if i else -3.2
+        f.used = 0
+        f._check(0.02 * i, uv, np.ones(8, bool))
+    assert np.abs(f.x[:2] - at[:2]).max() < 0.02
