@@ -74,3 +74,12 @@ def test_it_does_not_swing_over_the_place_with_what_it_knows_a_little_late():
         side = way[:, 1] - 0.60
         assert why == "down at home" and t < 11.0
         assert side.max() < 0.08 and np.hypot(*v[:2]) < 0.12 and way[:, 0].max() < 1.0, (late, side.max(), v[:2], way[:, 0].max())
+
+
+@pytest.mark.parametrize("tilt", [(0.06, 0.05), (-0.06, 0.05), (0.06, -0.06)])
+def test_a_tilt_it_does_not_know_of_does_not_keep_it_from_the_place(tilt):
+    """With the gentler gains 33 of 92 simulated flights hung 0.18 m short of the place, held off by a few degrees, until the time was over."""
+    for late, follows in ((0.10, 0.10), (0.16, 0.12)):
+        why, p, v, way, t = land([0.12, 0.0, 0.0], [1.0, 0.2, 0.0], late=late, follows=follows, tilt=tilt)
+        assert why == "down at home" and t < 10.0, (late, why, t, p)
+        assert np.hypot(*(p[:2] - [0.45, 0.60])) < 0.15 and np.hypot(*v[:2]) < 0.2

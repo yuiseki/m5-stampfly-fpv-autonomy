@@ -28,6 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from stampfly_fpv import config, course as C, render as Rn, vehicle as V  # noqa: E402
 from stampfly_fpv.deploy import StatePilot  # noqa: E402
 from stampfly_fpv.env import Env  # noqa: E402
+from stampfly_fpv.gate_filter import State  # noqa: E402
 from stampfly_fpv.gate_tracker import IMAGE, GateTracker, corner_finder  # noqa: E402
 from stampfly_fpv.landing import LandPhase  # noqa: E402
 from stampfly_fpv.room import Room  # noqa: E402
@@ -93,6 +94,8 @@ def main():
                     "its own (firmware/app/floor_step.hpp), with this error of its height over the new floor. Default: the firmware before")
     ap.add_argument("--flow-drift", type=float, default=0.0, help="[m/s] std of a slow error (3 s) of the vehicle's horizontal velocity. 0.10 gives 0.5 m (std) "
                     "in 8 s without the gate; the one real flight that shows it was off by 0.7 m (2026-12-27 18:52)")
+    ap.add_argument("--truth", action="store_true", help="the policy is told where the vehicle truly is, without error and delay: is it what it "
+                    "does, or what it knows?")
     ap.add_argument("--log-camera", action="store_true", help="with --out: also NNN_camera.csv, where the camera truly was (t, position in the "
                     "gate frame [m], its rotation there, row by row), every 0.02 s: to draw the room as seen from there")
     ap.add_argument("--land", type=float, nargs=2, metavar=("U", "V"), help="[m] with --laps: after the last pass down to the floor at this place "
@@ -255,6 +258,11 @@ def main():
                             cv2.circle(pic, (int(c[0]), int(c[1])), 7, (60, 60, 255) if j < 4 else (60, 255, 60), 2, cv2.LINE_AA)
                     Path(a.frames_dir).mkdir(parents=True, exist_ok=True)
                     cv2.imwrite(str(Path(a.frames_dir) / f"{ep:03d}_{k:04d}.png"), pic)
+            if a.truth and tr.filter.ready:
+                R_ = np.asarray(V.quat_to_euler(s.body.quat))
+                true = State(Rg.T @ (np.asarray(s.body.pos) - gp), Rg.T @ np.asarray(s.body.vel),
+                             float((R_[2] - float(crs.yaw[0]) + np.pi) % (2 * np.pi) - np.pi), np.full(12, 0.005), 0.02)
+                tr.state = lambda *_: true
             return m
         # position hold: the vehicle stands where the episode starts until the tracker is sure
         while now[0] < 6.0:
