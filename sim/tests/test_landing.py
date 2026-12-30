@@ -119,3 +119,22 @@ def test_from_beside_the_gate_to_a_place_in_front_of_it(v0):
             high = way[way[:, 2] < 0.29]
             assert why == "down at home" and t < 12.0 and np.hypot(*v[:2]) < 0.2, (late, tilt, why, t)
             assert not ((np.abs(high[:, 0]) < 0.095) & (high[:, 1] < 0.345)).any(), (late, tilt)
+
+
+def test_what_the_filter_knows_of_its_tilt_is_leaned_against_at_once():
+    s = SimpleNamespace(p=np.array([-0.45, 0.60, 0.0]), v=np.zeros(3), yaw=np.pi / 2, age=0.0, pull=(0.0, 0.4))
+    f = LandPhase(SimpleNamespace(n=0, state=lambda now: s, filter=SimpleNamespace(used=0)), 0.8, (-0.45, 0.60), 0.86)
+    _, (thr, roll, pitch, yaw), _ = f.step(0.0, None)
+    assert np.degrees(pitch * np.radians(30.0)) == pytest.approx(np.degrees(np.arctan(0.4 / 9.81)), abs=0.05) and abs(roll) < 1e-6     # carried ahead: nose up
+
+
+def test_the_last_bit_is_measured_not_reckoned():
+    """By the map's height it was still 0.22 m up when it touched the floor: four of 96 simulated flights."""
+    s = SimpleNamespace(p=np.array([-0.45, 0.60, 0.0]), v=np.zeros(3), yaw=0.0, age=0.0)
+    f = LandPhase(SimpleNamespace(n=0, state=lambda now: s, filter=SimpleNamespace(used=0)), 0.8, (-0.45, 0.60), 0.86)
+    at = lambda mm: SimpleNamespace(tof_bottom_mm=mm)                                        # noqa: E731
+    assert f.step(0.0, at(860))[0] == "sticks"
+    s.p = np.array([-0.45, 0.60, 0.86 - 0.22])
+    assert f.step(0.1, at(0))[0] == "sticks"                                                 # no reading: by the map
+    assert f.step(0.2, at(600))[0] == "sticks"                                               # one that cannot be
+    assert f.step(0.3, at(140))[:2] == ("end", "down at home")

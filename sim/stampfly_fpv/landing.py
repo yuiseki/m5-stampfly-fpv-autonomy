@@ -26,6 +26,9 @@ class LandPhase:
         info = dict(frame_id=self.tracker.n, frame_age=s.age, est=s, used=self.tracker.filter.used)
         p, v = np.asarray(s.p, float), np.asarray(s.v, float)
         up = self.hgate - p[2] - self.floor
+        seen = getattr(telem, "tof_bottom_mm", 0) / 1000.0                            # the last bit by the range to the floor itself: the map
+        if self.down is not None and 0.02 < seen < 0.45 and abs(seen - up) < 0.20:    # is a few centimetres off, and the floor came sooner
+            up = seen
         if self.down is None:
             self.level = p[2] if self.t0 == now else self.level
             off = self.home - p[:2]
@@ -51,7 +54,7 @@ class LandPhase:
         err = np.r_[want - v[:2], (self.rate if self.down is not None else np.clip(1.5 * (self.level - p[2]), -0.3, 0.3)) - v[2]]
         dt, self.last = 0.0 if self.last is None else min(now - self.last, 0.1), now
         more = np.clip(self.sum + dt * err, [-1.0, -1.0, -0.5], [1.0, 1.0, 0.5])                                # a hover throttle a little wrong, a tilt it does not know of
-        acc = np.r_[(3.5 if fast else 2.5) * err[:2], 5.0 * err[2]] + np.r_[1.2, 1.2, 3.0] * more
+        acc = np.r_[(3.5 if fast else 2.5) * err[:2], 5.0 * err[2]] + np.r_[1.2, 1.2, 3.0] * more - np.r_[getattr(s, "pull", (0.0, 0.0)), 0.0]
         able = np.r_[np.full(2, np.hypot(*acc[:2]) < G * np.tan(0.3)), 0.25 < self.hover * (1.0 - acc[2] / G) < 1.0]
         less = np.abs(more) < np.abs(self.sum)
         self.sum = np.where(able | less, more, self.sum)                              # not what it cannot do anyway

@@ -21,8 +21,8 @@ import numpy as np
 from . import gate_corners as GC
 
 G = 9.80665
-PU, PV, PW, VU, VV, VW, PSI, MP, MR, K, BX, BY = range(12)
-N = 12
+PU, PV, PW, VU, VV, VW, PSI, MP, MR, K, BX, BY, AX, AY = range(14)
+N = 14                       # AX, AY: [m/s2] forward, right: what its tilt is wrong by and the like. Learned with positions from a map only
 
 
 def body_rot(roll, pitch, yaw):
@@ -51,6 +51,7 @@ class State(NamedTuple):
     yaw: float           # heading relative to the gate's normal [rad]
     std: np.ndarray      # (12,) of the filter's states
     age: float           # [s] since the last frame that corrected the position
+    pull: tuple = (0.0, 0.0)     # [m/s2] gate frame: what carries it beside what its tilt says
 
 
 STEP = 0.07                  # [m] a range to the floor that changes by this much within STEP_WINDOW s: the floor changed
@@ -81,8 +82,9 @@ MARGIN = 40.0                # [px] a corner expected farther than this outside 
 BLIND, DRIFT = 0.6, 0.15     # after so many seconds without a corner the position is worse by this much [m/sqrt(s)]: 0.7 m in the 8.4 s
                              # of a real flight that turned right round with the gate out of sight (2026-12-27 18:52)
 # [m/s] how far one row of the vehicle's velocity is off, [m/s per root s] and what the tilt does not explain, with a map: found on the paths of
-# simulated laps with the errors of a real flight (0.15 m/s for 0.06 s). 90 % of the positions within 5.9 cm, not 8.5
-FLOW_WITH_MAP = 0.8, 0.35
+# simulated laps with the errors of a real flight (0.15 m/s for 0.06 s). 90 % of the positions within 5.3 cm, not 8.5
+FLOW_WITH_MAP = 1.2, 0.2
+PULL_SD, PULL_WALK = 0.35, 0.05    # [m/s2] a tilt wrong by 2 deg; [m/s2 per root s]
 FLOW_SD, FLOW_TAU = 0.10, 3.0  # [m/s], [s] the slow error of the flow velocity: seen while the gate is in view, it is taken off after
 MOUNT, MOUNT_SD = np.radians([-12.0, 0.0]), np.radians([6.0, 3.0])     # the camera's pitch and roll in the body, as six flights had them:
                              # -8 to -18 deg and -4 to +2 deg
@@ -385,6 +387,8 @@ class GateFilter:
         self.map_at = t, np.asarray(cam, float)                     # for the start
         if self.x is None or len(self.tel) < 2:
             return False
+        if self.C[AX, AX] == 0.0:
+            self.C[AX, AX] = self.C[AY, AY] = PULL_SD ** 2           # from here on there is something to learn it from
         att = self._at(t)[1]
         p = np.asarray(cam, float) - body_rot(att[0], att[1], att[2] + self.x[PSI]) @ self.off
         back = self.t - t
@@ -445,7 +449,8 @@ class GateFilter:
 
     def state(self, t):
         x, C = self._advance(self.x, self.C, self.t, max(t, self.t), correct=False)
-        return State(x[:3], x[3:6], float(x[PSI] + self._at(t)[1][2]), np.sqrt(np.diag(C)), t - self.last_fix)
+        return State(x[:3], x[3:6], (yaw := float(x[PSI] + self._at(t)[1][2])), np.sqrt(np.diag(C)), t - self.last_fix,
+                     (np.cos(yaw) * x[AX] - np.sin(yaw) * x[AY], np.sin(yaw) * x[AX] + np.cos(yaw) * x[AY]))
 
     # ---------------------------------------------------------------------------------- filter
     def _at(self, t):
@@ -484,9 +489,12 @@ class GateFilter:
             R = body_rot(att[0], att[1], att[2] + x[PSI])
             down = max(R[2, 2], 0.3)
             a = -G / down * R[:2, 2]                                    # level flight: the thrust carries the weight
+            cy, sy = np.cos(att[2] + x[PSI]), np.sin(att[2] + x[PSI])
+            a = a + np.array([cy * x[AX] - sy * x[AY], sy * x[AX] + cy * x[AY]])
             F = np.eye(N)
             F[PU, VU] = F[PV, VV] = F[PW, VW] = dt
             F[VU, PSI], F[VV, PSI] = -a[1] * dt, a[0] * dt
+            F[VU, AX], F[VU, AY], F[VV, AX], F[VV, AY] = cy * dt, -sy * dt, sy * dt, cy * dt
             tm = t0 + (i + 0.5) * dt
             held = self.hold is not None and self.hold[0] <= tm <= self.hold[1]
             x[:3] += x[3:6] * dt                                     # held (over the stand): by its tilt alone, whatever its velocity says
@@ -495,6 +503,8 @@ class GateFilter:
             if lift is not None:                                     # no level flight: the throttle is a policy's
                 x[VW] += G * (1.0 - lift * R[2, 2]) * dt
             q = np.zeros(N)
+            if self.last_map > -np.inf:
+                q[AX] = q[AY] = PULL_WALK ** 2 * dt
             q[VU] = q[VV] = push ** 2 * dt
             q[VW] = 1.0 ** 2 * dt
             if t0 + i * dt > self.last_fix + BLIND:              # the errors of the optical flow do not average out
@@ -719,7 +729,7 @@ class GateFilter:
         m = np.median(s, 0)
         x = np.zeros(N)
         x[:3], x[PSI], x[MP], x[MR], x[K] = m[:3], m[3], m[4], m[5], 0.8
-        sd = np.array([0.1, 0.1, 0.1, 0.3, 0.3, 0.3, np.radians(6), np.radians(3), np.radians(2), 0.25, FLOW_SD, FLOW_SD])
+        sd = np.array([0.1, 0.1, 0.1, 0.3, 0.3, 0.3, np.radians(6), np.radians(3), np.radians(2), 0.25, FLOW_SD, FLOW_SD, 0.0, 0.0])
         if min(q[2] for q in self.starts) < 5:                      # sideways and heading are hard to tell apart then
             sd[[PU, PV, PSI]] = 0.2, 0.4, np.radians(25)
         if self.mount_known is not None:
@@ -729,7 +739,7 @@ class GateFilter:
 
     def _doubt(self):
         mount = 0.0 if self.locked else np.radians(1)
-        self.C = self.C + np.diag(np.array([0.3, 0.3, 0.05, 0.2, 0.2, 0.0, np.radians(5), mount, mount, 0.1, 0.0, 0.0]) ** 2)
+        self.C = self.C + np.diag(np.array([0.3, 0.3, 0.05, 0.2, 0.2, 0.0, np.radians(5), mount, mount, 0.1, 0.0, 0.0, 0.0, 0.0]) ** 2)
 
     def _check(self, t, uv, use):
         """Is it lost? Compared with what the image alone says: ten images in a row that put the vehicle elsewhere, or,

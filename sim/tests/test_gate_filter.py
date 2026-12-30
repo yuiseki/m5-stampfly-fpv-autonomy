@@ -226,7 +226,7 @@ def test_the_height_stays_right_over_the_stool_without_corners(climb):
     f.x, f.t = np.zeros(N), 0.0
     f.x[:6] = -0.38, 0.0, f.hgate - height(0.0), 0.5, 0.0, 0.10                      # sinking, it thinks
     f.x[9] = 1.0
-    f.C = np.diag([.03, .03, .03, .15, .15, .12, .02, .02, .02, .1, .1, .1]) ** 2
+    f.C = np.diag([.03, .03, .03, .15, .15, .12, .02, .02, .02, .1, .1, .1, 0.0, 0.0]) ** 2
     own, worst = height(0.0), 0.0
     for i in range(-20, 75):
         t = 0.02 * i
@@ -257,7 +257,7 @@ def test_one_wrong_corner_does_not_turn_the_view_into_an_impossible_one():
 def test_off_the_stool_in_two_steps_the_floor_is_not_a_pit():
     """The ranges of the flight of 2026-12-27: 0.24 m over the stool, 0.35, 0.46 on its edge, then 0.89 of the floor."""
     f = GateFilter(config.load(overrides=["setup=milk_carton_gate"]))
-    f.x, f.C, f.t = np.zeros(N), np.diag([.05, .05, .05, .3, .3, .3, .03, .03, .03, .1, .1, .1]) ** 2, 0.0
+    f.x, f.C, f.t = np.zeros(N), np.diag([.05, .05, .05, .3, .3, .3, .03, .03, .03, .1, .1, .1, 0.0, 0.0]) ** 2, 0.0
     f.x[0], f.x[9] = -0.30, 1.0
     t = 0.0
     for tof, n in ((0.60, 20), (0.24, 10), (0.35, 5), (0.46, 5), (0.89, 40)):
@@ -363,7 +363,7 @@ def test_something_nobody_told_it_of_lies_in_front_of_the_stool(hood, until):
     f.x, f.t = np.zeros(N), 0.0
     f.x[:6] = -0.90, 0.0, f.hgate - 0.88, 0.5, 0.0, 0.0
     f.x[9] = 1.0
-    f.C = np.diag([.03, .03, .03, .15, .15, .12, .02, .02, .02, .1, .1, .1]) ** 2
+    f.C = np.diag([.03, .03, .03, .15, .15, .12, .02, .02, .02, .1, .1, .1, 0.0, 0.0]) ** 2
     worst = 0.0
     for i in range(-20, 125):
         t = 0.02 * i
@@ -384,7 +384,7 @@ def test_a_late_image_does_not_put_the_range_of_then_on_the_floor_of_now():
     f.x, f.t = np.zeros(N), 0.0
     f.x[:6] = -0.70, 0.0, f.hgate - 0.88, 0.7, 0.0, 0.0
     f.x[9] = 1.0
-    f.C = np.diag([.03, .03, .03, .15, .15, .12, .02, .02, .02, .1, .1, .1]) ** 2
+    f.C = np.diag([.03, .03, .03, .15, .15, .12, .02, .02, .02, .1, .1, .1, 0.0, 0.0]) ** 2
     for i in range(1, 55):
         t = 0.02 * i
         u = -0.70 + 0.7 * t
@@ -406,7 +406,7 @@ def test_sinking_onto_the_gates_lower_bar_is_seen(sink):
     f.floor = 0.20                                                                 # it came over the edge of that before
     f.x[:6] = -0.30, 0.0, f.hgate - 0.93, 0.3, 0.0, 0.0
     f.x[9] = 1.0
-    f.C = np.diag([.03, .03, .03, .15, .15, .12, .02, .02, .02, .1, .1, .1]) ** 2
+    f.C = np.diag([.03, .03, .03, .15, .15, .12, .02, .02, .02, .1, .1, .1, 0.0, 0.0]) ** 2
     for i in range(-20, 100):
         t = 0.02 * i
         u = -0.30 + 0.3 * max(t, 0.0)
@@ -425,7 +425,7 @@ def blind(rows, u=0.55, vu=0.0, floor=0.0):
     f.x, f.t = np.zeros(N), 0.0
     f.x[:6] = u, 0.0, f.hgate - rows[0][0], vu, 0.0, -rows[0][2]
     f.x[9] = 1.0
-    f.C = np.diag([.03, .03, .03, .15, .15, .12, .02, .02, .02, .1, .1, .1]) ** 2
+    f.C = np.diag([.03, .03, .03, .15, .15, .12, .02, .02, .02, .1, .1, .1, 0.0, 0.0]) ** 2
     f.floor = floor
     for i, (h, under, climb, tof) in enumerate(rows):
         t = 0.02 * (i + 1)
@@ -463,7 +463,7 @@ def over_the_stool(ahead, vu=0.5, high=0.82, false_ranges=True, v=0.0, hood=0.28
     x = np.zeros(N)
     x[[0, 1, 2, 3, 9]] = u, v, f.hgate - high, vu, 1.0
     f.telemetry(-0.02, np.zeros(3), np.array([vu, 0.0, 0.0]), high + own, tof=high)
-    f.x, f.C, f.t, f.last_fix = x, np.diag(np.r_[[0.02] * 3, [0.05] * 3, [0.02] * 3, 0.05, 0.05, 0.05]) ** 2, 0.0, 0.0
+    f.x, f.C, f.t, f.last_fix = x, np.diag(np.r_[[0.02] * 3, [0.05] * 3, [0.02] * 3, 0.05, 0.05, 0.05, 0.0, 0.0]) ** 2, 0.0, 0.0
     wrong = False
     for i in range(1, 400 * laps):
         u += 0.02 * vu
@@ -537,7 +537,7 @@ def test_over_the_stool_the_vehicles_own_velocity_is_not_believed():
     x = np.zeros(N)
     x[[0, 2, 3, 9]] = u, f.hgate - 0.82, 0.6, 1.0
     f.telemetry(-0.02, np.zeros(3), np.array([0.6, 0.0, 0.0]), 0.82, tof=0.82)
-    f.x, f.C, f.t, f.last_fix = x, np.diag(np.r_[[0.02] * 3, [0.05] * 3, [0.02] * 3, 0.05, 0.05, 0.05]) ** 2, 0.0, 0.0
+    f.x, f.C, f.t, f.last_fix = x, np.diag(np.r_[[0.02] * 3, [0.05] * 3, [0.02] * 3, 0.05, 0.05, 0.05, 0.0, 0.0]) ** 2, 0.0, 0.0
     for i in range(1, 130):
         u += 0.02 * 0.6
         over = abs(u) < 0.16
@@ -557,7 +557,7 @@ def test_beside_the_gate_after_a_blind_spell_corners_are_not_believed(u, moves):
     f.telemetry(0.0, np.zeros(3), np.zeros(3), f.hgate)
     f.x, f.t, f.last_fix = np.zeros(N), 0.0, -3.0
     f.x[:2], f.x[2], f.x[6], f.x[7], f.x[9] = (u, 1.2), 0.0, 0.0, -0.2, 1.0          # 0.2 m wrong; it looks towards the gate
-    f.C = np.diag([.3, .3, .05, .1, .1, .1, .05, .03, .02, .1, .1, .1]) ** 2
+    f.C = np.diag([.3, .3, .05, .1, .1, .1, .05, .03, .02, .1, .1, .1, 0.0, 0.0]) ** 2
     f.x[6] = -0.95 if moves else -0.6
     Rb = body_rot(0.0, 0.0, f.x[6])
     uv, z = GC.project(f.P, true + Rb @ f.off, Rb @ camera_rot(-0.2, 0.0), f.cam)
@@ -576,7 +576,7 @@ def late_flight(orders):
     f.telemetry(-0.02, np.zeros(3), np.array([v, 0.0, 0.0]), h)
     f.x, f.t, f.last_fix = np.zeros(N), 0.0, 0.0
     f.x[:4], f.x[9] = (u, 0.0, f.hgate - h, v), 1.0
-    f.C = np.diag([.02, .02, .02, .05, .05, .05, .02, .02, .02, .05, .02, .02]) ** 2
+    f.C = np.diag([.02, .02, .02, .05, .05, .05, .02, .02, .02, .05, .02, .02, 0.0, 0.0]) ** 2
     for i in range(1, 41):
         t = 0.02 * i
         told = 0.3 if t > 0.42 else 0.0
@@ -660,7 +660,7 @@ def test_over_a_treadmills_end_the_height_is_right_if_it_is_told_of_it(told):
     x = np.zeros(N)
     x[[0, 2, 3, 9]] = 0.20, f.hgate - 0.86, 0.5, 1.0
     f.telemetry(-0.02, np.zeros(3), np.array([0.5, 0.0, 0.0]), 0.86, tof=0.86 - 0.13)
-    f.x, f.C, f.t, f.last_fix, f.floor = x, np.diag(np.r_[[0.02] * 3, [0.05] * 3, [0.02] * 3, 0.05, 0.05, 0.05]) ** 2, 0.0, 0.0, 0.13
+    f.x, f.C, f.t, f.last_fix, f.floor = x, np.diag(np.r_[[0.02] * 3, [0.05] * 3, [0.02] * 3, 0.05, 0.05, 0.05, 0.0, 0.0]) ** 2, 0.0, 0.0, 0.13
     worst, u, under = 0.0, 0.20, 0.13
     for i in range(1, 60):
         u += 0.02 * 0.5
@@ -1041,3 +1041,25 @@ def test_a_velocity_that_errs_for_a_few_rows_is_not_believed_like_one_that_errs_
         return np.array(out).std(0)
     e = spread()
     assert e[:2].max() < 0.026 and e[2:].max() < 0.07, e              # they were 0.033 and 0.13
+
+
+def test_what_carries_it_beside_its_tilt_is_learned_from_the_map_and_known_when_the_map_is_gone():
+    """The vehicle takes itself for level with 1.5 deg of tilt: 0.26 m/s2, 13 cm in a second without a position, and as much again on the way
+    down to the floor."""
+    f, b, p, v, rng = hovering([-0.9, 0.0, 0.0]), np.radians(1.5), np.array([-0.9, 0.0, 0.0]), np.zeros(3), np.random.default_rng(1)
+    errs = []
+    for i in range(1, 350):
+        t = 0.02 * i
+        told = 0.10 * np.sin(1.5 * t)                                   # it goes to and fro
+        v[1] += 0.02 * 9.81 * np.tan(told + b)
+        v[1] -= 0.02 * 9.81 * np.tan(b)                                 # held in place by its pilot, who leans against it
+        p = p + 0.02 * v
+        f.order(t, told - b, 0.0, 0.0, lift=1.0)
+        f.telemetry(t, np.array([told - b, 0.0, 0.0]), v + rng.normal(0, 0.15, 3) * [1, 1, 0], f.hgate)
+        f.frame(t - 0.02, np.zeros((8, 2)), np.zeros(8, bool))
+        if i % 6 == 0 and t < 6.0:
+            f.position(t, p + body_rot(told, 0, 0) @ f.off + rng.normal(0, 0.02, 3))
+        if t > 6.8:
+            errs.append(abs(f.state(t).p[1] - p[1]))
+    assert f.state(6.98).pull[1] == pytest.approx(9.81 * np.tan(b), abs=0.10)
+    assert np.mean(errs) < 0.08
