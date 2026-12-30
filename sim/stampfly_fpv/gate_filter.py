@@ -79,6 +79,7 @@ EDGE_ON = 0.22                # and none at all while the gate is seen this much
 CAREFUL_MOST = 0.60          # [m] corners of one picture do not move a careful filter farther at once
 SURELY = 7                   # so many corners that fit one place, picture after picture, are the gate, however far from where it thinks it is
 CAREFUL_JUMP = 0.15          # [m] ... for one that reckons well (careful): 2 to 3 cm off after 3 s without corners, in the simulator
+CAREFUL_TURN = np.radians(15)     # ... or heading: the heading is the gyro's, and does not jump either
 JUMP = 0.25                  # [m] more than this from one picture to the next, with the gate in view: that picture is wrong
 K_RANGE = (0.75, 1.3)        # the flow's scale: a sensor that reads a third wrong is no sensor, and 1.7 was what one bad pass left behind
 MARGIN = 40.0                # [px] a corner expected farther than this outside the 640x480 picture is not looked for
@@ -195,6 +196,7 @@ class GateFilter:
         self.floor = 0.0             # [m] height of what is under the vehicle above the floor it started from
         self.edge_t = -np.inf        # when the stand's front edge last told the position
         self.flat = None             # (when, height, climbed) last over the flat floor in front: there the range is the height
+        self.wanted = []             # (when, corners, by how much) of them: only pictures that agree on where to are followed
         self.jumps = 0               # pictures in a row that would move it by a stride
         self.armed = True            # for the next pass: once in front of the stand, until its front edge has been seen
         self.top = dict(since=None, last=None, first=None, misses=0, ahead=0.0)      # over the stand's top by the range
@@ -644,11 +646,16 @@ class GateFilter:
             return
         if self.careful and self.go_on and stride > CAREFUL_MOST:          # so far off it cannot be: these are not the gate's corners
             return
-        far = stride > (CAREFUL_JUMP if self.careful else JUMP)
+        far = stride > (CAREFUL_JUMP if self.careful else JUMP) or self.careful and self.go_on and abs(x[PSI] - self.x[PSI]) > CAREFUL_TURN
         self.jumps = self.jumps + 1 if (steady or self.careful) and far else 0
-        if 0 < self.jumps < 3:
+        if self.careful and self.go_on:                                                 # and all to the same place
+            self.wanted = [*(q for q in self.wanted if q[0] > t - 0.3), (t, int(ok.sum()), (x - self.x)[[PU, PV, PSI]])][-3:] if far else []
+            same = [q for q in self.wanted if np.hypot(*(q[2] - self.wanted[-1][2])[:2]) < 0.10 and abs(q[2][2] - self.wanted[-1][2][2]) < np.radians(12)]
+            if far and len(same) < (2 if min(q[1] for q in same) >= 5 and t - self.last_fix < AGAIN else 3):
+                return
+        elif 0 < self.jumps < 3:
             return
-        self.jumps = 0
+        self.jumps, self.wanted = 0, []
         x[K] = np.clip(x[K], *K_RANGE)
         L = np.eye(N) - Kg @ H
         self.x, self.C = x, L @ self.C @ L.T + px ** 2 * Kg @ Kg.T

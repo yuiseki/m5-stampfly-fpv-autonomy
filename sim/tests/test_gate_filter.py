@@ -1240,3 +1240,12 @@ def test_seven_corners_that_go_on_agreeing_are_the_gate(n, comes):
         f.used = 0
         f._check(0.02 * i, uv, np.ones(8, bool))
     assert (np.abs(f.x[:2] - at[:2]).max() < 0.05) == comes
+
+
+def test_two_good_pictures_and_a_wild_one_do_not_turn_a_careful_filter():
+    """0.97 s into flight 214608: the third picture in a row that wanted it elsewhere wanted it somewhere else than the two before, 0.37 m aside
+    and turned by 50 deg, and was followed. It went through the gate thinking itself 0.3 m beside it."""
+    a, b = path("214608", False), path("214608", True)
+    k = np.searchsorted(b[:, 0], a[:, 0]).clip(0, len(b) - 1)
+    m = (a[:, 0] > 0.3) & (a[:, 0] < 2.0)
+    assert np.linalg.norm(a[m, 1:3] - b[k][m, 1:3], axis=1).max() < 0.22
