@@ -974,3 +974,23 @@ def test_four_corners_of_one_square_are_a_start_where_the_map_has_it_too():
             if i:
                 f.frame(0.02 * i - 0.02, uv, np.arange(8) < 4)
         assert f.ready == starts
+
+
+def test_with_the_place_right_and_every_corner_refused_it_is_the_cameras_mount_that_is_wrong():
+    """Three of 48 simulated flights never began: the first images had given a wrong height and a mounting pitch to go with it (Lean:
+    height_error_of_unknown_pitch). The map put the height right, and all eight corners were refused for ever after."""
+    true = np.array([-1.3, -0.09, -0.12])
+    f = hovering(true, sd=0.03)
+    f.x[7:9] = np.radians([-20.0, 0.0])                              # MP, MR: the camera looks 11 deg down, it thinks 20
+    f.mount_known, f.locked, f.sharp = np.radians([-20.0, 0.0]), True, 99
+    seen = []
+    for i in range(1, 150):
+        t = 0.02 * i
+        f.telemetry(t, np.zeros(3), np.zeros(3), f.hgate - true[2])
+        uv, _ = GC.project(f.P, true + f.off, camera_rot(np.radians(-11.0), 0.0), f.cam)
+        f.frame(t - 0.02, uv, np.ones(8, bool))
+        if i % 6 == 0:
+            f.position(t - 0.12, true + f.off)
+        seen.append(f.used)
+    assert min(seen[-20:]) >= 6 and abs(np.degrees(f.x[7]) + 11.0) < 1.5
+    assert np.abs(f.x[:3] - true).max() < 0.04

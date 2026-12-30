@@ -192,7 +192,7 @@ class GateFilter:
         self.last_fix = self.found_again = -np.inf
         self.map_until = -np.inf
         self.map_off, self.map_n, self.last_corners = np.zeros(3), 0, -np.inf
-        self.apart, self.began, self.map_at = -np.inf, None, None
+        self.apart, self.began, self.map_at, self.askew = -np.inf, None, None, 0
         self.last_map, self.no_map = -np.inf, []        # no_map: the differences refused since the last one taken
         self.went = deque(maxlen=100)       # (from, to, change of velocity by tilt and throttle): the way back to a late position
         self.fixes = deque(maxlen=400)      # (t, chi2, taken) of every position from the map, for the log
@@ -741,6 +741,15 @@ class GateFilter:
             # found some image after image, and the filter went 88 cm over to them)
             self.elsewhere, self.refused, self.starts = 0, 0, []
             self.agree.clear()
+            # ... but from straight in front, with (nearly) all of them there and none that fits, what is wrong is where it thinks the
+            # camera looks: learned from the first images together with a wrong height
+            front = self.x[PU] < -0.5 and abs(self.x[PV]) < 0.5 * abs(self.x[PU])
+            self.askew = self.askew + 1 if front and use.sum() >= 7 and self.used <= 2 else 0
+            if self.askew >= REFUSED:
+                self.askew, self.sharp, self.mounts, self.locked, self.mount_known = 0, 0, [], False, None
+                j = [MP, MR]
+                self.C[j, :], self.C[:, j] = 0.0, 0.0
+                self.C[j, j] = np.radians([12.0, 3.0]) ** 2
             return
         self.refused = self.refused + 1 if use.sum() >= 4 and self.used < 0.5 * use.sum() else 0
         if self.go_on and self.refused >= REFUSED:
