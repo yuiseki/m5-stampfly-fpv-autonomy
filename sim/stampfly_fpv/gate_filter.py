@@ -76,14 +76,16 @@ REFUSED = 5                   # after so many images of which it could use next 
 AGAIN, AGAIN_N, AGAIN_SHARE, SHARE = 0.4, 3, 0.6, 0.35      # after this long [s] without a corner believe only an image of which so many, and this share, fit
 EDGE_ON = 0.22                # and none at all while the gate is seen this much from the side (distance to its plane over distance beside it):
                              # three corners "found" there after 3 s without any put the vehicle 0.8 m wrong
+CAREFUL_JUMP = 0.15          # [m] ... for one that reckons well (careful): 2 to 3 cm off after 3 s without corners, in the simulator
 JUMP = 0.25                  # [m] more than this from one picture to the next, with the gate in view: that picture is wrong
 K_RANGE = (0.75, 1.3)        # the flow's scale: a sensor that reads a third wrong is no sensor, and 1.7 was what one bad pass left behind
 MARGIN = 40.0                # [px] a corner expected farther than this outside the 640x480 picture is not looked for
 BLIND, DRIFT = 0.6, 0.15     # after so many seconds without a corner the position is worse by this much [m/sqrt(s)]: 0.7 m in the 8.4 s
                              # of a real flight that turned right round with the gate out of sight (2026-12-27 18:52)
-# [m/s] how far one row of the vehicle's velocity is off, [m/s per root s] and what the tilt does not explain, with a map: found on the paths of
-# simulated laps with the errors of a real flight (0.15 m/s for 0.06 s). 90 % of the positions within 5.3 cm, not 8.5
-FLOW_WITH_MAP = 1.2, 0.2
+# [m/s] how far one row of the vehicle's velocity is off, [m/s per root s] and what the tilt does not explain. Chosen on eleven real flights: the
+# corners taken away for 0.5, 0.8, 1.2, 1.6 s, the place is then off by 7.5, 11, 11, 12 cm (median), with (0.15, 0.6) and no drag by 12, 15, 17, 21.
+# On simulated paths (1.2, 0.2) looked best; without the drag that was off by 0.4 to 2.4 m on the real ones
+FLOW_WITH_MAP = 0.8, 0.35
 DRAG = 1.1                   # [1/s] of a real flight (2026-12-29 09:21), its path by camera and room map: acceleration = 1.14 tilt - 1.14 speed
 PULL_SD, PULL_WALK = 0.35, 0.05    # [m/s2] a tilt wrong by 2 deg; [m/s2 per root s]
 FLOW_SD, FLOW_TAU = 0.10, 3.0  # [m/s], [s] the slow error of the flow velocity: seen while the gate is in view, it is taken off after
@@ -596,7 +598,7 @@ class GateFilter:
                 ok[i] = r[i] @ np.linalg.solve(S, r[i]) < self.gate_sigma ** 2
             if t - self.last_fix > AGAIN and abs(self.x[PU]) < EDGE_ON * abs(self.x[PV]):
                 return
-            if t - self.last_map < MAP_FRESH and abs(self.x[PU]) < BESIDE * abs(self.x[PV]):     # its corners lie on two lines there
+            if (self.careful or t - self.last_map < MAP_FRESH) and abs(self.x[PU]) < BESIDE * abs(self.x[PV]):     # its corners lie on two lines there
                 return
             if ok.sum() < 2:                                             # one corner alone can be anything
                 return
@@ -613,7 +615,8 @@ class GateFilter:
         stride = np.hypot(*(x - self.x)[:2])
         if t - self.last_map < MAP_FRESH and stride > MAP_STRIDE:                       # with a map: if the filter is wrong, that will tell
             return
-        self.jumps = self.jumps + 1 if steady and stride > JUMP else 0
+        far = stride > (CAREFUL_JUMP if self.careful else JUMP)
+        self.jumps = self.jumps + 1 if (steady or self.careful) and far else 0
         if 0 < self.jumps < 3:
             return
         self.jumps = 0
