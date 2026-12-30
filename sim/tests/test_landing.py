@@ -41,3 +41,20 @@ def test_on_its_way_it_keeps_clear_of_the_gates_post():
     high = way[way[:, 2] < 0.29]
     near = (np.abs(high[:, 0]) < 0.035 + 0.06) & (np.abs(high[:, 1]) > 0.2125 - 0.06) & (np.abs(high[:, 1]) < 0.285 + 0.06)
     assert not near.any()
+
+
+def still(v, hz, seconds, home=(-2.0, 0.6)):
+    s = SimpleNamespace(p=np.array([-0.8, 0.6, 0.0]), v=np.array(v, float), yaw=0.0, age=0.0)
+    f = LandPhase(SimpleNamespace(n=0, state=lambda now: s, filter=SimpleNamespace(used=8)), 0.6, home, 0.8)
+    for i in range(int(hz * seconds) + 1):
+        f.step(i / hz, None)
+    return f
+
+
+def test_what_it_adds_up_is_time_not_calls():
+    assert still([0, 0, -0.1], 25, 1.0).sum[2] == pytest.approx(still([0, 0, -0.1], 100, 1.0).sum[2], rel=0.05)
+
+
+def test_it_does_not_add_up_what_it_cannot_do():
+    """At its largest tilt already: more in the integral does nothing but carry it past its goal (Lean: clamped_unwind)."""
+    assert abs(still([0.6, 0, 0], 50, 2.0).sum[0]) < 0.1

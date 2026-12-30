@@ -194,7 +194,7 @@ class GateFilter:
         self.map_off, self.map_n, self.last_corners = np.zeros(3), 0, -np.inf
         self.apart, self.began = -np.inf, None
         self.last_map, self.no_map = -np.inf, []        # no_map: the differences refused since the last one taken
-        self.went = deque(maxlen=100)       # (t, velocity) at each of its times: the way back to a late position
+        self.went = deque(maxlen=100)       # (from, to, change of velocity by tilt and throttle): the way back to a late position
         self.fixes = deque(maxlen=400)      # (t, chi2, taken) of every position from the map, for the log
         self.refused = 0             # images in a row with four corners or more of which it could use less than half
         self.used = 0                # corners used in the last frame
@@ -364,9 +364,10 @@ class GateFilter:
             return
         if t <= self.t:
             return
+        gain = self._advance(self.x, self.C, self.t, t, correct=False)[0][3:6] - self.x[3:6]     # by tilt and throttle, not by corrections
+        self.went.append((self.t, t, gain))
         self.x, self.C = self._advance(self.x, self.C, self.t, t, correct=True)
         self.t = t
-        self.went.append((t, self.x[3:6].copy()))
         if self.x[PU] > 0 and not (self.rear and self.x[PU] > REAR_FROM):    # in the opening there is nothing to see
             return
         self._corners(t, uv, use)
@@ -424,18 +425,14 @@ class GateFilter:
         return True
 
     def _way_since(self, t):
-        """[m] how far it has come since t: along its velocities of then, not straight back along that of now."""
-        way, end, v = np.zeros(3), self.t, self.x[3:6]
-        for tv, vv in reversed(self.went):
-            if tv >= end:
-                v = vv if tv > self.t else v
-                continue
-            if end <= t:
+        """[m] how far it has come since t: back from its velocity now along what tilt and throttle did to it since. What was corrected
+        since was wrong before as well, as the correction with a late position takes it (its H; Lean: way_error_of_constant)."""
+        way = (self.t - t) * self.x[3:6]
+        for a, b, gain in reversed(self.went):
+            if b <= t:
                 break
-            a = max(tv, t)
-            way += (end - a) * 0.5 * (v + vv)
-            end, v = a, vv
-        return way + max(end - t, 0.0) * v
+            way = way - gain * ((a + b) / 2 - t if a >= t else (b - t) ** 2 / (2 * (b - a)))
+        return way
 
     def attitude(self, t):
         """Roll, pitch, yaw at t, as measured or, while the telemetry is late, as ordered."""
@@ -528,6 +525,7 @@ class GateFilter:
                         trust_h = trust_h and abs(h - own) < self.same            # trust_h: not on the edge itself
                 r = np.r_[vel[:2] - x[K] * vt - x[[BX, BY]], h - (self.hgate - x[PW]), vel[2] - x[VW]]
                 # rows come at 50 Hz and their errors last longer than one row, hence the wide noise
+                x0 = x
                 for j, sd in enumerate((0.15, 0.15, 0.08, 0.2)):
                     if j < 2 and held and abs(r[j]) > TOP_BELIEVE:           # over the stand: only if it fits how the tilt says it flies
                         continue
@@ -535,7 +533,7 @@ class GateFilter:
                         continue
                     if j == 2 and (not trust_h or t0 + i * dt < self.map_until) or j == 3 and not trust_climb:
                         continue
-                    x, C = self._scalar(x, C, H[j], r[j], sd)
+                    x, C = self._scalar(x, C, H[j], r[j] - H[j] @ (x - x0), sd)      # what the row before has told is known
                 x[K] = np.clip(x[K], *K_RANGE)
         return x, C
 
@@ -684,7 +682,7 @@ class GateFilter:
         """Start when the last images that give a pose agree. Four corners will do here (low in front of the gate its top
         is out of view): the vehicle's roll and pitch and the agreement between images stand in for the fifth."""
         r = self._alone(t, uv, use, min_corners=4)
-        if r is None:
+        if r is None or not (use[:4].any() and use[4:].any()):       # one square alone may be the other one: it fits as well, 0.3 m off
             return
         self._start_from(t, r)
 

@@ -849,7 +849,7 @@ def test_a_late_position_is_held_against_where_it_was_then_though_it_has_turned_
     for i in range(1, 21):                                        # a filter that knows exactly what it does: 4 m/s2 to the right
         p, v = p + [0.0, 0.02 * (v + 0.04), 0.0], v + 0.08
         f.x[:3], f.x[4], f.t = p, v, 0.02 * i
-        f.went.append((f.t, f.x[3:6].copy()))
+        f.went.append((f.t - 0.02, f.t, np.array([0.0, 0.08, 0.0])))
         was.append(p.copy())
     f.position(0.2, was[9] + body_rot(0, 0, 0) @ f.off)
     assert np.abs(f.x[:3] - p).max() < 0.01
@@ -922,3 +922,42 @@ def test_where_the_gate_stands_in_the_map_is_not_learned_standing_still():
     for _ in range(12):
         f.position(0.0, np.array([-1.3, 0.08, 0.0]) + body_rot(0, 0, 0) @ f.off)
     assert np.abs(f.map_off).max() < 0.001
+
+
+def test_a_velocity_corrected_since_is_corrected_all_the_way_back():
+    """Audit of 2026-12-30 (Lean: way_error_of_corrected): it believed in 1 m/s for 0.4 s, then the corners told it that it stood still. The
+    way since a late position was still counted with 1 m/s, 39 cm, while the correction's gain stood for none."""
+    f = hovering([-0.60, 0.0, 0.0], sd=0.1)
+    f.x[3] = 1.0
+    for i in range(1, 21):
+        f.telemetry(0.02 * i, np.zeros(3), np.zeros(3), f.hgate)
+        f.frame(0.02 * i - 0.02, np.zeros((8, 2)), np.zeros(8, bool))
+    f.x[3:6] = 0.0
+    assert np.abs(f._way_since(f.t - 0.3)).max() < 0.01
+
+
+def test_two_observations_of_one_telemetry_row_do_not_count_the_same_twice():
+    """Audit of 2026-12-30 (Lean: stale_counterexample): two velocities that go together, both read 0.4, came out as 0.25 and 0.35."""
+    f = hovering([-0.60, 0.0, 0.0])
+    f.x[3:6], f.C = 0.0, np.diag(np.full(N, 1e-12))
+    f.C[3, 3] = f.C[4, 4] = 1.0
+    f.C[3, 4] = f.C[4, 3] = 0.9
+    f.tel.clear()
+    for i in range(5):
+        f.tel.append((0.02 * i, np.zeros(3), np.array([0.4, 0.4, 0.0]), f.hgate, True, True, None, 0.0))
+    x, _ = f._advance(f.x, f.C, 0.0, 0.02, True)
+    assert abs(x[3] - x[4]) < 0.01 and x[3] > 0.2
+
+
+def test_four_corners_of_one_square_are_no_start():
+    """Audit of 2026-12-30 (Lean: size_confusion): the frame's corners taken for the opening's fit without a residual, 0.3 m from where the
+    vehicle is. Corners of both squares contradict each other then."""
+    for both in (False, True):
+        f, true = GateFilter(CFG), np.array([-1.5, 0.1, 0.05])
+        for i in range(12):
+            f.telemetry(0.02 * i, np.zeros(3), np.zeros(3), f.hgate - true[2])
+            uv, _ = GC.project(f.P, true + f.off, camera_rot(-0.2, 0.0), f.cam)
+            use = np.array([0, 1, 1, 0, 0, 1, 1, 0], bool) if both else np.arange(8) < 4
+            if i:
+                f.frame(0.02 * i - 0.02, uv, use)
+        assert f.ready == both or both and f.starts                       # with two of each it may take longer, but it may

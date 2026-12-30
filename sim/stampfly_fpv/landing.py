@@ -12,7 +12,7 @@ class LandPhase:
     def __init__(self, tracker, hover, home, hgate, floor=0.0, rate=0.3, low=0.15, near=0.12, slow=0.25, timeout=12.0, clear=0.30):
         self.tracker, self.hover, self.home, self.hgate = tracker, hover, np.asarray(home, float), hgate
         self.floor, self.rate, self.low, self.near, self.slow, self.timeout, self.clear = floor, rate, low, near, slow, timeout, clear
-        self.send, self.t0, self.n0, self.down, self.sum = True, None, tracker.n, None, np.zeros(3)
+        self.send, self.t0, self.n0, self.down, self.sum, self.last = True, None, tracker.n, None, np.zeros(3), None
 
     @property
     def n_frames(self):
@@ -41,8 +41,12 @@ class LandPhase:
         want = 1.6 * (aim - p[:2])
         want *= min(1.0, 0.6 / max(np.hypot(*want), 1e-6))
         err = np.r_[want - v[:2], (self.rate if self.down is not None else np.clip(1.5 * (self.level - p[2]), -0.3, 0.3)) - v[2]]
-        self.sum = np.clip(self.sum + 0.02 * err, -0.5, 0.5)                          # a hover throttle a little wrong, a tilt it does not know of
-        acc = np.r_[4.0 * err[:2], 5.0 * err[2]] + np.r_[1.0, 1.0, 3.0] * self.sum
+        dt, self.last = 0.0 if self.last is None else min(now - self.last, 0.1), now
+        more = np.clip(self.sum + dt * err, -0.5, 0.5)                                # a hover throttle a little wrong, a tilt it does not know of
+        acc = np.r_[4.0 * err[:2], 5.0 * err[2]] + np.r_[1.0, 1.0, 3.0] * more
+        able = np.r_[np.full(2, np.hypot(*acc[:2]) < G * np.tan(0.3)), 0.25 < self.hover * (1.0 - acc[2] / G) < 1.0]
+        less = np.abs(more) < np.abs(self.sum)
+        self.sum = np.where(able | less, more, self.sum)                              # not what it cannot do anyway
         fwd, right = np.cos(s.yaw) * acc[0] + np.sin(s.yaw) * acc[1], -np.sin(s.yaw) * acc[0] + np.cos(s.yaw) * acc[1]
         tilt = [float(np.clip(np.arctan2(x, G), -0.3, 0.3)) for x in (right, -fwd)]
         thr = self.hover * (1.0 - acc[2] / G) / (np.cos(tilt[0]) * np.cos(tilt[1]))
