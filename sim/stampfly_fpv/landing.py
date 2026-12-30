@@ -40,7 +40,10 @@ class LandPhase:
         # sideways gently: with 1.6, 4 and 1.0 it swung to and fro over the place as soon as tilt and estimate were 0.16 s late each. But the
         # sum strong enough for a tilt of 4 deg it does not know of: with 0.4 of at most 0.5 it hung 0.18 m short of the place
         aim = self.home.copy()
-        if self.down is None and p[0] < self.clear and abs(p[1]) < 0.35:           # beside its post, not into it
+        if self.home[0] < 0:                                                          # in front: from beside the gate, away from its post first
+            if self.down is None and abs(p[0]) < 0.25 and abs(p[1]) < 0.50:
+                aim[1] += 0.15 * np.sign(self.home[1])
+        elif self.down is None and p[0] < self.clear and abs(p[1]) < 0.35:         # beside its post, not into it
             aim = np.array([max(self.clear + 0.1, self.home[0]), np.clip(p[1], -0.1, 0.1)])
         fast = self.down is None and np.hypot(*(self.home - p[:2])) > 0.3             # out from behind the gate it must not dawdle
         want = (1.0 if fast else 0.8) * (aim - p[:2])

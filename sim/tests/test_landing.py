@@ -108,3 +108,14 @@ def test_carried_off_on_the_way_down_it_waits_until_it_is_over_the_place_again()
         kind, out, _ = f.step(0.02 * i, None)
         seen.append(f.down is not None)
     assert seen == [True] * 5 + [False] * 5 + [True] * 5
+
+
+@pytest.mark.parametrize("v0", [(-0.9, 0.4), (-0.5, 0.6), (-1.0, 0.0), (0.0, 0.7)])
+def test_from_beside_the_gate_to_a_place_in_front_of_it(v0):
+    """So a lap goes on by itself: the policy's turn leads there. The rule for coming out from behind the gate drew it into the gate."""
+    for late, follows in ((0.10, 0.10), (0.16, 0.12)):
+        for tilt in ((0.05, 0.06), (-0.05, 0.06), (0.05, -0.06), (-0.05, -0.06)):
+            why, p, v, way, t = land([0.08, 0.47, 0.0], [*v0, 0.0], home=(-0.35, 0.62), late=late, follows=follows, tilt=tilt)
+            high = way[way[:, 2] < 0.29]
+            assert why == "down at home" and t < 12.0 and np.hypot(*v[:2]) < 0.2, (late, tilt, why, t)
+            assert not ((np.abs(high[:, 0]) < 0.095) & (high[:, 1] < 0.345)).any(), (late, tilt)
