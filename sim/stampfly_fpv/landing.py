@@ -9,9 +9,10 @@ class LandPhase:
     above the floor; the motors' stop is the caller's. The same protocol as GatePhase; "end" with "down at home". The way there leads
     round the gate's post: behind the gate the vehicle first gets clear of it."""
 
-    def __init__(self, tracker, hover, home, hgate, floor=0.0, rate=0.3, low=0.15, near=0.12, astray=0.18, slow=0.25, timeout=15.0, clear=0.20):
+    def __init__(self, tracker, hover, home, hgate, floor=0.0, rate=0.3, low=0.15, near=0.12, astray=0.18, slow=0.25, timeout=15.0, clear=0.20, look=False):
         self.tracker, self.hover, self.home, self.hgate = tracker, hover, np.asarray(home, float), hgate
         self.floor, self.rate, self.low, self.near, self.slow, self.timeout, self.clear, self.astray = floor, rate, low, near, slow, timeout, clear, astray
+        self.look = look                                     # with corners alone: at the gate, all the way down
         self.send, self.t0, self.n0, self.down, self.sum, self.last = True, None, tracker.n, None, np.zeros(3), None
 
     @property
@@ -58,7 +59,11 @@ class LandPhase:
         able = np.r_[np.full(2, np.hypot(*acc[:2]) < G * np.tan(0.3)), 0.25 < self.hover * (1.0 - acc[2] / G) < 1.0]
         less = np.abs(more) < np.abs(self.sum)
         self.sum = np.where(able | less, more, self.sum)                              # not what it cannot do anyway
+        turn = 0.0
+        if self.look:
+            err_yaw = (np.arctan2(-p[1], -p[0]) - s.yaw + np.pi) % (2 * np.pi) - np.pi
+            turn = float(np.clip(2.5 * err_yaw, -2.0, 2.0)) / 5.0
         fwd, right = np.cos(s.yaw) * acc[0] + np.sin(s.yaw) * acc[1], -np.sin(s.yaw) * acc[0] + np.cos(s.yaw) * acc[1]
         tilt = [float(np.clip(np.arctan2(x, G), -0.3, 0.3)) for x in (right, -fwd)]
         thr = self.hover * (1.0 - acc[2] / G) / (np.cos(tilt[0]) * np.cos(tilt[1]))
-        return "sticks", (float(np.clip(thr, 0.25, 1.0)), tilt[0] / np.radians(30.0), tilt[1] / np.radians(30.0), 0.0), info
+        return "sticks", (float(np.clip(thr, 0.25, 1.0)), tilt[0] / np.radians(30.0), tilt[1] / np.radians(30.0), turn), info

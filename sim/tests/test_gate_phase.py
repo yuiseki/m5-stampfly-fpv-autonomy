@@ -226,3 +226,15 @@ def test_after_the_last_pass_the_policy_flies_on_until_it_is_beside_the_gate(che
         tr.s = state(u, v=v)
         ends.append(phase.step(0.1 * i, TELEM)[0] == "end")
     assert ends == [False] * 9 + [True] and phase.passes == 2
+
+
+def test_with_corners_alone_the_policy_flies_on_until_it_sees_the_gate_again(checkpoint):
+    """Behind the gate there is nothing to see: put down there after 8 s without a corner it was 0.3 m off (5 of 16 simulated flights)."""
+    tr = Tracker(state(-0.5))
+    phase = GatePhase(StatePilot(checkpoint, 0.78), tr, 0.7, 60.0, 0.205, hand_over=0.15, laps=1 + 1, no_brake=None, lane=None, seen=True)
+    ends, way = [], [(-0.5, 0.0, 0.02), (0.05, 0.0, 0.3), (0.2, 0.3, 0.6), (-0.6, 0.4, 0.03), (-0.4, 0.0, 0.02), (0.05, 0.0, 0.3), (0.2, 0.2, 0.6),
+                     (0.1, 0.7, 1.2), (-0.5, 0.6, 1.6), (-0.7, 0.4, 0.05), (-0.7, 0.3, 0.04)]
+    for i, (u, v, age) in enumerate(way):
+        tr.s = state(u, v=v, age=age)
+        ends.append(phase.step(0.1 * i, TELEM)[0] == "end")
+    assert ends == [False] * 10 + [True] and phase.passes == 2

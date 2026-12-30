@@ -138,3 +138,17 @@ def test_the_last_bit_is_measured_not_reckoned():
     assert f.step(0.1, at(0))[0] == "sticks"                                                 # no reading: by the map
     assert f.step(0.2, at(600))[0] == "sticks"                                               # one that cannot be
     assert f.step(0.3, at(140))[:2] == ("end", "down at home")
+
+
+def test_with_corners_alone_it_looks_at_the_gate_on_its_way_down():
+    s = SimpleNamespace(p=np.array([-0.9, 0.5, 0.0]), v=np.zeros(3), yaw=0.0, age=0.05)
+    f = LandPhase(SimpleNamespace(n=0, state=lambda now: s, filter=SimpleNamespace(used=8)), 0.8, (-1.05, 0.40), 0.86, look=True)
+    want = np.arctan2(-0.5, 0.9)                                   # the gate's middle is ahead and to the left
+    _, out, _ = f.step(0.0, None)
+    assert out[3] < -0.2
+    s.yaw = want
+    assert abs(f.step(0.02, None)[1][3]) < 1e-6
+    s.yaw = want - 0.3
+    assert f.step(0.04, None)[1][3] > 0.1
+    g = LandPhase(SimpleNamespace(n=0, state=lambda now: s, filter=SimpleNamespace(used=8)), 0.8, (-1.05, 0.40), 0.86)
+    assert g.step(0.0, None)[1][3] == 0.0

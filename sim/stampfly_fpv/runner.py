@@ -175,7 +175,7 @@ class GatePhase:
 
     def __init__(self, pilot, tracker, hover_thr, duration, half, hand_over=0.3, clearance=0.05, max_blind=1.2, send=True, max_blind_pass=2.0,
                  laps=1, max_blind_loop=5.0, no_brake=0.35, no_brake_below=1.1, back_lift=0.0,
-                 lane=(-0.35, 0.30), edge_until=None, fastest=None, beside=None):
+                 lane=(-0.35, 0.30), edge_until=None, fastest=None, beside=None, seen=False):
         self.fastest = fastest                # [m/s] towards the gate, or None: as fast as the policy likes
         # with a stand whose edge the range sensor sees: not through before that edge, or before the estimate is `edge_until` [m] behind the
         # gate. 0.27 m ahead of itself it took itself for through 0.2 m in front of the gate, and turned into the post
@@ -183,6 +183,7 @@ class GatePhase:
         self.laps, self.passes, self.in_front, self.max_blind_loop = laps, 0, False, max_blind_loop
         self.pilot, self.tracker, self.duration, self.half = pilot, tracker, duration, half
         self.hand_over, self.clearance, self.max_blind, self.send = hand_over, clearance, max_blind, send
+        self.seen, self.sees = seen, 0        # ... or until it is in front of the gate again and sees it
         self.beside = beside                  # [m] after the last lap the policy flies its turn on until it is so far beside the gate's middle
         self.max_blind_pass = max_blind_pass
         # from this far in front of the gate on the policy cannot brake, unless it is faster than no_brake_below [m/s]
@@ -223,7 +224,10 @@ class GatePhase:
             if self.passes:              # in front of the gate again it can do better than land: it knows roughly where it is
                 self.tracker.filter.go_on = True
         edge = self.edge_until is None or s.p[0] >= self.edge_until or getattr(self.tracker.filter, "edges", None) is None or self.tracker.filter.edge_t >= self.t0
-        if self.beside is not None and self.passes >= self.laps:
+        if self.seen and self.passes >= self.laps:
+            self.sees = self.sees + 1 if s.p[0] < -0.45 and s.age < 0.12 else 0
+            out = self.sees >= 2
+        elif self.beside is not None and self.passes >= self.laps:
             out = abs(s.p[1]) > self.beside or s.p[0] < -0.3          # (or already in front of it again)
         else:
             out = s.p[0] >= self.hand_over and edge and (self.laps == 1 or self.passes >= self.laps)
