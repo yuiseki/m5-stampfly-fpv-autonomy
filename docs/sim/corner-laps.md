@@ -40,6 +40,18 @@ its laps and came down within 0.35 m of where it was told to. Policies and filte
 | 3 laps, drag 0.6 instead of 1.1 | 16 | 15 |
 | 3 laps, weak motors | 4 | 4 (12 more refused to start: more than 83 % power to hover) |
 
+In all these rows a picture was 71 ms old when the policy first used it. In 22 real flights on the Raspberry Pi 5 it was 94 ms (median
+of 1893 pictures). So we repeated the flights with older pictures, the 3 laps with the same seed as the first row:
+
+| Condition | Age of a picture (median, 95 %) | Flown | Laps and landing |
+|---|---|---|---|
+| 3 laps, as late as the real ones | 94, 108 ms | 24 | 24 |
+| 5 laps, as late as the real ones | 94, 108 ms | 16 | 15 |
+| 3 laps, later still, 6 of 10 pictures used | 122, 136 ms | 24 | 20 |
+
+The four failures of the last row had flown their 3 laps, did not see the gate well enough to land, and flew on until they touched
+something. The other conditions have not been repeated.
+
 16 of 16 is compatible with a true rate of 80 %. The same map of the room with the same filter setting: 15 of 16 and 16 of 16. So the map
 adds nothing that these numbers could show.
 
@@ -57,6 +69,7 @@ The first flights on the firmware failed, then nearly all succeeded, then failed
 | Motor commands, change from row to row (of 1000) | 214 to 255 | 19 to 38 (6 flights) | 35 to 45 |
 | Motors at their limit | 8 to 18 % | 0 to 1 % | 1 to 2 % |
 | Drag | none | 1.1 per second | 1.1 |
+| Age of a picture when first used, median | 71 ms | 94 ms (22 flights) | 94 ms |
 
 These are the defaults of `sils_laps.py` now. Its results before 2026-12-31, in [gate-state.md](gate-state.md) and the
 [flight log](flight-log.md), are of the 37 g vehicle.
@@ -81,8 +94,10 @@ number below 0 is the landing in front of the gate. Trained weights are not publ
 
 ## Not known
 
-- Nothing here has flown on the real vehicle.
+- Nothing here has flown on the real vehicle. On the Pi 5, two recorded flights played back in real time through the parts of the flight tool: the new filter takes 1 to 2 ms more per picture than
+  the one that has flown. Nothing was sent to a vehicle.
 - The corners come from drawn pictures. On real pictures the filter was tested by replaying flights, not in closed loop.
 - The drag is from one flight, the velocity error too.
 - Behind the stand the simulated vehicle's own height goes wrong more often than the real one's (3 of 10 real passes by 0.2 m).
+- 5 % of the real pictures were older than 165 ms, held up on the way. The simulator has no such pictures (its 95 % point is 108 ms).
 - Late telemetry is the weakest point: 14 of 16.

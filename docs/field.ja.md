@@ -20,7 +20,7 @@ flowchart LR
     X2["XIAO"] -- "2.4 GHz" --> P2["Raspberry Pi<br/>record.py"] -- "LAN か 5 GHz" --> L2["ノート PC<br/>fly_policy.py"] -- "USB" --> B2["中継機"] -- "ESP-NOW" --> S2["StampFly"]
 ```
 
-2026-12-26 はノート PC で、2026-12-27 からは Raspberry Pi 5 だけで飛んでいます ([飛行の記録](sim/flight-log.ja.md))。Raspberry Pi 5 では、画像が届いてから指令を出すまで約 29 ms です。
+2026-12-26 はノート PC で、2026-12-27 からは Raspberry Pi 5 だけで飛んでいます ([飛行の記録](sim/flight-log.ja.md))。Raspberry Pi 5 では、撮影から 94 ms たった画像で方策が動きます (22 回の飛行の 1893 枚の中央値、5 % は 165 ms より古い)。届くまでが約 27 ms で、残りはデコード、角の検出、フィルター、次の指令までの待ちです。
 
 作者の構成は、Raspberry Pi 5 (内蔵 Wi-Fi で家のネット、USB の Wi-Fi ドングルでアクセスポイント)、中継機の M5Stamp-S3Bat、ノート PC を使うときは MacBook (Apple M4 Max) です。出先では Raspberry Pi とノート PC の間の Wi-Fi の遅れが大きかったので (平均 334 ms)、LAN ケーブルでつなぎました (0.6 ms)。
 

@@ -20,7 +20,7 @@ flowchart LR
     X2["XIAO"] -- "2.4 GHz" --> P2["Raspberry Pi<br/>record.py"] -- "LAN or 5 GHz" --> L2["Laptop<br/>fly_policy.py"] -- "USB" --> B2["Bridge"] -- "ESP-NOW" --> S2["StampFly"]
 ```
 
-We flew with a laptop on 2026-12-26 and with the Raspberry Pi 5 alone since 2026-12-27 ([flight log](sim/flight-log.md)). On the Pi 5 one image takes about 29 ms from arrival to command.
+We flew with a laptop on 2026-12-26 and with the Raspberry Pi 5 alone since 2026-12-27 ([flight log](sim/flight-log.md)). On the Pi 5 a picture is 94 ms old when the policy first uses it (median of 1893 pictures in 22 flights; 5 % were older than 165 ms): about 27 ms until it arrives, the rest decoding, corners, filter and waiting for the next command.
 
 Our set-up is a Raspberry Pi 5 (built-in Wi-Fi for the home network, a USB Wi-Fi adapter as the access point), an M5Stamp-S3Bat as the bridge, and for the second variant a MacBook (Apple M4 Max). Away from home the Wi-Fi between the Pi and the laptop was slow (334 ms on average), so we connected them with a LAN cable (0.6 ms).
 

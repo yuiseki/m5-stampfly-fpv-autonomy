@@ -124,7 +124,7 @@ The first pass, at real speed.
 
 ## 2026-12-27: on a Raspberry Pi 5 alone, passes without a touch
 
-Everything ran on a Raspberry Pi 5: telemetry, corners, policy and commands. One image took about 29 ms. Same gate, on the stool.
+Everything ran on a Raspberry Pi 5: telemetry, corners, policy and commands. One image took about 29 ms to work through; with the way to the computer and the waiting it was about 90 ms old when used ([field.md](../field.md)). Same gate, on the stool.
 
 | Time | Result |
 |---|---|

@@ -396,8 +396,9 @@ def main():
     ap.add_argument("--thrust-eff", type=float, nargs=2, default=[0.92, 0.98], help="the motors' thrust, 1: nominal; with this mass 0.94 hovers as the real one")
     ap.add_argument("--late", type=float, nargs=2, metavar=("EVERY", "DELAY"), help="[s] [s] now and then the telemetry comes up to DELAY late for 0.5 to 1.5 s")
     ap.add_argument("--late-unknown", action="store_true", help="... and the flight tool is not told how late")
-    ap.add_argument("--extra-latency", type=float, default=0.026, help="[s] of the pictures, on top of the set-up's")
-    ap.add_argument("--keep-frames", type=float, default=0.75, help="share of the camera's pictures the flight tool gets to look at (29 of 41 a second in the real flights)")
+    ap.add_argument("--extra-latency", type=float, default=0.049, help="[s] of the pictures, on top of the set-up's. So they are 94 ms old (median) when the policy "
+                    "first uses them, as in 22 real flights on the Raspberry Pi 5")
+    ap.add_argument("--keep-frames", type=float, default=0.70, help="share of the camera's pictures the flight tool gets to look at (29 of 41 a second in the real flights)")
     ap.add_argument("--map-fix", type=float, nargs=4, metavar=("RATE", "LATE", "SD", "MISS"), help="positions from a map of the room: [1/s] [s] [m] and the share "
                     "of 0.3 s stretches without any (as measured: 5 0.28 0.02 0.10)")
     ap.add_argument("--override", action="append", default=[])
