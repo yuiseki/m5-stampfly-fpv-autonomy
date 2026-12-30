@@ -1,0 +1,6 @@
+# loop_corners.yaml with what stands under the author's gate: a stool on a treadmill (loop_milk_carton_treadmill.yaml has the
+# measurements). The filter needs their heights to make sense of the range to the floor on the way through.
+base: loop_corners.yaml
+course:
+  table: {shape: round, front: 0.16, back: 0.16, side: 0.16, height: 0.5775, thickness: 0.022, leg: 0.03, stands_on: 0.13, stands_on_front: 0.60}
+  floor_boxes: [[-0.60, 0.70, -0.36, 0.27, 0.13], [-0.58, -0.20, -0.33, 0.24, 0.27], [0.42, 0.70, -0.33, 0.24, 0.22]]
