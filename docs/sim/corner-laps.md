@@ -1,0 +1,88 @@
+# Laps on the gate's corners alone
+
+English | [日本語](corner-laps.ja.md)
+
+Status 2026-12-31: three to seven laps through one gate and a landing, on the vehicle's firmware in a simulator, flown by the
+flight tool itself. Not flown on the real vehicle. No map of the room and no second computer: the same corner detector as in
+[gate-state.md](gate-state.md), which has flown on a Raspberry Pi 5 alone.
+
+[room-map.md](room-map.md) says that the corners are not enough. That was true of the filter and policies of that time: seven
+trained policies made three laps in 29 to 66 % of the flights. The gate is still out of view for 1 to 2 s in every lap. What
+changed is how well the vehicle knows its place meanwhile.
+
+## What changed
+
+| | Before | Now |
+|---|---|---|
+| Without a corner | speed by the vehicle's optical flow | speed by tilt and thrust, less the air's drag; optical flow believed only as far as it was right on a real flight |
+| Place 0.5 / 0.8 / 1.2 / 1.6 s after the last corner, on eleven real flights (median) | 12 / 15 / 17 / 21 cm | 7.5 / 11 / 11 / 12 cm |
+| Corners seen again | the first pictures could throw it aside | far only with pictures that agree on where to; seven corners that go on agreeing always win |
+| Height beside the gate | the vehicle's own, up to 0.4 m wrong behind the stand | the range to the floor where nothing lies |
+| Policy | trained with errors of 0.12 m/s while blind | trained with the errors above, and with drag |
+| After the last lap | held position behind the gate | flies on until it sees the gate again, comes down in front of it, looking at it |
+
+The drag is 1.1 m/s² for every m/s. It comes from one real flight, whose path the camera and the room map gave.
+
+## Results
+
+The vehicle's firmware in the simulator (`scripts/sils_laps.py`), with the author's room as measured. A flight counts when it made
+its laps and came down within 0.35 m of where it was told to. Policies and filter were fixed before; every row has its own seed.
+
+| Condition | Flown | Laps and landing |
+|---|---|---|
+| 3 laps, policy 21a | 20 | 20 |
+| 3 laps, policy 20a, the same flights | 20 | 20 |
+| 5 laps | 24 | 23 |
+| 7 laps | 16 | 16 |
+| 3 laps, telemetry up to 0.3 s late every 8 s | 16 | 14 |
+| 3 laps, 4 of 10 pictures used | 16 | 15 |
+| 3 laps, camera looking 4 to 20° down | 16 | 16 |
+| 3 laps, drag 0.6 instead of 1.1 | 16 | 15 |
+| 3 laps, weak motors | 4 | 4 (12 more refused to start: more than 83 % power to hover) |
+
+16 of 16 is compatible with a true rate of 80 %. The same map of the room with the same filter setting: 15 of 16 and 16 of 16. So the map
+adds nothing that these numbers could show.
+
+A second simulator of our own (`scripts/closed_loop_gate.py`), flights not used for any choice: corners alone 89 of 96 (3 laps) and
+41 of 48 (5 laps), map 93 of 96 and 46 of 48. This was before the corrections to the filter below.
+
+## The simulated vehicle has to be the real one
+
+The first flights on the firmware failed, then nearly all succeeded, then failed again. Each time the simulated vehicle was not ours:
+
+| | As it came | Real vehicle | Now |
+|---|---|---|---|
+| Mass | 37 g | 46.7 g | 46.7 g |
+| Thrust in hover | 0.32 N | 0.49 to 0.52 N (9 flights) | 0.50 N |
+| Motor commands, change from row to row (of 1000) | 214 to 255 | 19 to 38 (6 flights) | 35 to 45 |
+| Motors at their limit | 8 to 18 % | 0 to 1 % | 1 to 2 % |
+| Drag | none | 1.1 per second | 1.1 |
+
+These are the defaults of `sils_laps.py` now. Its results before 2026-12-31, in [gate-state.md](gate-state.md) and the
+[flight log](flight-log.md), are of the 37 g vehicle.
+
+And the filter was wrong where only simulations had been used to tune it: replayed on eleven real flights it stayed 1.1 m off
+for 10 s of one, with eight corners in view. Those recordings are tests now (`tests/test_gate_filter.py`).
+
+## Try it
+
+```sh
+sim/sils_app/build.sh
+cd sim
+LIM="systemd-run --user --scope -q -p MemoryMax=10G -p MemorySwapMax=0 -p CPUQuota=400% --"
+$LIM .venv/bin/python scripts/sils_laps.py --policy <policy>/teacher.pkl --corners <corners>/corners.pkl \
+    --setup loop_corners_treadmill --room <room>.npz --episodes 20 -- \
+    --mirror --laps 3 --duration 36 --hand-over 0.15 --land-at -1.05 0.40 --keep 1.6 1.1 0.22 1.6
+```
+
+What follows `--` are the arguments of `fly_policy.py`. `loop_corners_treadmill.yaml` holds the author's stand: write your own. Without the
+right heights of what stands under the gate, 2 of 6 flights succeeded instead of 7 of 8 (on the 37 g vehicle). `--land-at` with a first
+number below 0 is the landing in front of the gate. Trained weights are not published.
+
+## Not known
+
+- Nothing here has flown on the real vehicle.
+- The corners come from drawn pictures. On real pictures the filter was tested by replaying flights, not in closed loop.
+- The drag is from one flight, the velocity error too.
+- Behind the stand the simulated vehicle's own height goes wrong more often than the real one's (3 of 10 real passes by 0.2 m).
+- Late telemetry is the weakest point: 14 of 16.

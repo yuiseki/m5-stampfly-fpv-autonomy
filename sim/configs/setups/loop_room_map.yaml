@@ -37,6 +37,8 @@ estimator:
   edge_deg: 75
   background: true
   steady_climb: true            # the filter uses the vehicle's climb rate near the gate too (firmware with floor_step.hpp)
+  careful: true                 # as in loop_corners.yaml. Without it, on the vehicle's firmware in the simulator, 6 of 18 flights made three laps
+                                #   and landed, with it 15 of 16 (docs/sim/corner-laps.md)
   background_gap: 0.5
   background_miss: 0.15
   tell_hover: true

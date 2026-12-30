@@ -56,7 +56,7 @@ The vehicle's firmware and our app run on SILS from take-off through stick mode 
 - Whenever the policy had control to the end, it passed. Every collision was an episode ended by the guard.
 - In the 10 episodes of the slower student without noise the reason was speed: 2.01 to 2.13 m/s after 1.04 to 1.34 s, with an estimate within 0.1 m/s of the truth. This student speeds up to about 2 m/s before the gate and then slows down.
 - After the pass and a HOVER command, the vehicle went on for up to 1.27 m (slower student) and 2.24 m (first student) before it was below 0.2 m/s. That took the slower student 2.5 s on average, 4.4 s at most.
-- With the thrust efficiency reduced to 0.86, as a stand-in for a heavier vehicle, SILS could not take off. So heavy vehicles are not tested here.
+- With the thrust efficiency reduced to 0.86, as a stand-in for a heavier vehicle, SILS could not take off. So heavy vehicles are not tested here. (Since 2026-12-31 `sils_laps.py` flies the author's 46.7 g vehicle: it needs the hover thrust the real one has learned, [corner-laps.md](corner-laps.md).)
 - With 16 episodes the 95 % confidence interval is about ±0.2.
 
 ### Limit on forward sticks (`pitch_floor` in `stampfly_fpv/deploy.py`)

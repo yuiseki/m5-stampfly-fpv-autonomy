@@ -2,6 +2,8 @@
 
 English | [日本語](room-map.ja.md)
 
+2026-12-31: the corners alone are enough after all, with a better filter ([corner-laps.md](corner-laps.md)). What follows was written before.
+
 Status: worked out in the simulator on 2026-12-29 and 30. Not flown yet. What was measured on recordings of real
 flights, what was measured in the simulator and what is assumed are kept apart below.
 

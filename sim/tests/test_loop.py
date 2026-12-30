@@ -8,7 +8,7 @@ import pytest
 
 from stampfly_fpv import config, course as C, vehicle as V
 from stampfly_fpv.env import Env
-from stampfly_fpv.gate_filter import GateFilter, State
+from stampfly_fpv.gate_filter import N, GateFilter, State
 from stampfly_fpv.runner import GatePhase
 
 
@@ -142,7 +142,7 @@ def test_beside_the_stand_the_height_counts_and_behind_the_gate_corners_do_not()
     assert f.over_stand(0.0) and f.over_stand(0.0, v=0.2) and not f.over_stand(0.0, v=0.75)
     for i in range(3):
         f.telemetry(0.02 * i, [0, 0, 0], [0, 0, 0], 0.7)
-    f.x, f.C, f.t, f.last_fix = np.zeros(12), np.eye(12) * 0.01, 0.0, -1.0
+    f.x, f.C, f.t, f.last_fix = np.zeros(N), np.eye(N) * 0.01, 0.0, -1.0
     f.x[0], f.x[9] = 0.6, 0.8
     f.frame(0.04, np.full((8, 2), 300.0), np.ones(8, bool))                       # eight corners in one place are none
     assert f.used == 0 and f.last_fix == -1.0
