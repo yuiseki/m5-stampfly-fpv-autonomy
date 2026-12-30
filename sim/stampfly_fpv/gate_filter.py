@@ -65,6 +65,7 @@ MAP_SAME = 0.5              # [m] farther than this in front of the gate its cor
 MAP_FRESH = 3.0             # [s] ... nor moves for the stand's edge below or for a gate seen from its side:
 BESIDE = 0.5                # ... |u| below so many |v|
 MAP_KNOWS = 0.6             # [s] so long after a position from the map the filter does not doubt itself over corners
+MAP_STRIDE = 0.08           # [m] ... nor lets one picture's corners take it farther than this at once
 MAP_HEIGHT = 0.8            # [s] after a position from a map of the room the range to the floor does not correct the height: what lies
                             #   under the vehicle is not known everywhere, the camera's height is
 KNOWN = 0.08                 # [m] ... and a step that ends this near to a height known there ends on it
@@ -79,6 +80,9 @@ K_RANGE = (0.75, 1.3)        # the flow's scale: a sensor that reads a third wro
 MARGIN = 40.0                # [px] a corner expected farther than this outside the 640x480 picture is not looked for
 BLIND, DRIFT = 0.6, 0.15     # after so many seconds without a corner the position is worse by this much [m/sqrt(s)]: 0.7 m in the 8.4 s
                              # of a real flight that turned right round with the gate out of sight (2026-12-27 18:52)
+# [m/s] how far one row of the vehicle's velocity is off, [m/s per root s] and what the tilt does not explain, with a map: found on the paths of
+# simulated laps with the errors of a real flight (0.15 m/s for 0.06 s). 90 % of the positions within 5.9 cm, not 8.5
+FLOW_WITH_MAP = 0.8, 0.35
 FLOW_SD, FLOW_TAU = 0.10, 3.0  # [m/s], [s] the slow error of the flow velocity: seen while the gate is in view, it is taken off after
 MOUNT, MOUNT_SD = np.radians([-12.0, 0.0]), np.radians([6.0, 3.0])     # the camera's pitch and roll in the body, as six flights had them:
                              # -8 to -18 deg and -4 to +2 deg
@@ -473,6 +477,7 @@ class GateFilter:
         """Predict from t0 to t1 in steps of at most 20 ms, with the velocity and height corrections if asked."""
         x, C = x.copy(), C.copy()
         n = max(1, int(np.ceil((t1 - t0) / 0.02))) if t1 > t0 else 0
+        flow, push = FLOW_WITH_MAP if t0 - self.last_map < MAP_FRESH else (0.15, 0.6)
         for i in range(n):
             dt = (t1 - t0) / n
             _, att, vel, h, trust_h, trust_climb, down_range, floor = self._at(t0 + (i + 0.5) * dt)
@@ -490,7 +495,7 @@ class GateFilter:
             if lift is not None:                                     # no level flight: the throttle is a policy's
                 x[VW] += G * (1.0 - lift * R[2, 2]) * dt
             q = np.zeros(N)
-            q[VU] = q[VV] = 0.6 ** 2 * dt
+            q[VU] = q[VV] = push ** 2 * dt
             q[VW] = 1.0 ** 2 * dt
             if t0 + i * dt > self.last_fix + BLIND:              # the errors of the optical flow do not average out
                 q[PU] = q[PV] = DRIFT ** 2 * dt
@@ -527,7 +532,7 @@ class GateFilter:
                 r = np.r_[vel[:2] - x[K] * vt - x[[BX, BY]], h - (self.hgate - x[PW]), vel[2] - x[VW]]
                 # rows come at 50 Hz and their errors last longer than one row, hence the wide noise
                 x0 = x
-                for j, sd in enumerate((0.15, 0.15, 0.08, 0.2)):
+                for j, sd in enumerate((flow, flow, 0.08, 0.2)):
                     if j < 2 and held and abs(r[j]) > TOP_BELIEVE:           # over the stand: only if it fits how the tilt says it flies
                         continue
                     if j != 2 and not self.use_velocity or near and (j == 3 and not self.steady_climb or j == 2 and down_range is None):
@@ -587,7 +592,10 @@ class GateFilter:
         # last half metre before the gate (flight 9 of 2026-12-28, replayed)
         # ... unless the next ones say the same: then it was the filter that was wrong
         steady = t - self.last_fix < AGAIN and t > self.found_again + NEW_TIME          # not just found again: then the first may be the wrong one
-        self.jumps = self.jumps + 1 if steady and np.hypot(*(x - self.x)[:2]) > JUMP else 0
+        stride = np.hypot(*(x - self.x)[:2])
+        if t - self.last_map < MAP_FRESH and stride > MAP_STRIDE:                       # with a map: if the filter is wrong, that will tell
+            return
+        self.jumps = self.jumps + 1 if steady and stride > JUMP else 0
         if 0 < self.jumps < 3:
             return
         self.jumps = 0

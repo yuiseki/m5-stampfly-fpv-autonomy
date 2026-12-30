@@ -1019,3 +1019,25 @@ def test_begun_with_a_wrong_heading_it_begins_again_from_where_the_map_has_it(tr
             f.position(t - 0.12, true + Rb @ f.off)
     assert f.ready and f.used >= 4
     assert np.abs(f.x[:3] - true).max() < 0.05 and abs(np.degrees(f.x[6]) - yaw) < 4.0
+
+
+def test_a_velocity_that_errs_for_a_few_rows_is_not_believed_like_one_that_errs_anew_every_row():
+    """On a real flight (2026-12-29 09:21) the vehicle's velocity was off by 0.15 m/s for 0.06 s at a time. Rows of 0.02 s counted as if they erred
+    apart from each other took the filter's place along: 40 % of simulated flights instead of 96 %."""
+    def spread():
+        out = []
+        for seed in range(6):
+            g, f, x, p = np.random.default_rng(seed), hovering([-0.60, 0.0, 0.0]), np.zeros(2), np.array([-0.60, 0.0, 0.0])
+            for i in range(1, 250):
+                t = 0.02 * i
+                x = x * np.exp(-1 / 3) + 0.15 * np.sqrt(1 - np.exp(-2 / 3)) * g.normal(0, 1, 2)
+                f.order(t, 0.0, 0.0, 0.0, lift=1.0)
+                f.telemetry(t, np.zeros(3), np.r_[x, 0.0], f.hgate)
+                f.frame(t - 0.02, np.zeros((8, 2)), np.zeros(8, bool))
+                if i % 6 == 0:
+                    f.position(t - 0.2, p + f.off + g.normal(0, 0.02, 3))
+                if t > 1.0:
+                    out.append(np.r_[f.state(t).p[:2] - p[:2], f.state(t).v[:2]])
+        return np.array(out).std(0)
+    e = spread()
+    assert e[:2].max() < 0.026 and e[2:].max() < 0.07, e              # they were 0.033 and 0.13
