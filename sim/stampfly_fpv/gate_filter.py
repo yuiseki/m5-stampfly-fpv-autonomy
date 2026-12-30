@@ -108,6 +108,8 @@ TOP_AFTER, TOP_LONGEST = 0.30, 1.2  # [s] over it and this long after, the vehic
                              # over the gate's lower bar 12 cm below, and too little over what the stand stands on. At most so long in all
 STRAY = 0.065                # [m] a range up to this, in flight, is no range
 FLAT_MORE = 0.10             # [m] farther in front of the gate than what the stand stands on, the floor is the floor it started from
+TROUBLE, RATE_OVER, RATE_ROWS, RATE_STEP = 3.0, 0.16, 6, 0.03   # so long [s] after a step or a gap in the ranges a careful filter takes the climb rate
+                             # from the range itself, where it has changed evenly over so long [s]: so many rows, none by more than so much [m]
 BARE = -1.2, 0.85, 0.85      # [m] a careful filter: u from, to, |v| up to. Beside the gate too the floor is bare: laps lead there. Not farther: a bed
 LOCK_AFTER = 15              # pictures with seven corners or more: the camera's mounting angles are known, and they do not change in a flight
 BEHIND, WAIT = 0.03, 0.6     # [s] telemetry older than this is late: until it comes the vehicle is where its orders take it. A picture waits for the
@@ -187,6 +189,7 @@ class GateFilter:
         self.restarts = self.moved = self.doubts = 0
         self.tel = deque(maxlen=200)
         self.ranges = deque(maxlen=20)   # (t, range to the floor straight down, height, climbed) of the last telemetry rows
+        self.downs, self.trouble = deque(maxlen=12), -np.inf     # (t, range straight down or None) of the last rows; when they last made no sense
         self.climbed = 0.0           # [m] since the start by its climb rate, where that is believed over edges
         self.floor = 0.0             # [m] height of what is under the vehicle above the floor it started from
         self.edge_t = -np.inf        # when the stand's front edge last told the position
@@ -266,6 +269,12 @@ class GateFilter:
                 if was is None or abs(down - was) < 0.12:
                     self.floor = 0.0
                     self.flat = (t, down, self.climbed)
+            self.downs.append((t, down if tof > STRAY else None))
+            if tof <= STRAY or t < self.stepped + STEP_OVER:
+                self.trouble = t
+            rate = self._range_rate(t) if self.careful and t < self.trouble + TROUBLE else None
+            if rate is not None:
+                vel = np.r_[np.asarray(vel, float)[:2], -rate]
             height = down + self.floor
             trust_climb = self.steady_climb or t > self.stepped + CLIMB_WRONG
         self.tel.append((t, np.asarray(att, float), np.asarray(vel, float), float(height), trust_h, trust_climb,
@@ -274,6 +283,15 @@ class GateFilter:
             self._frame(*self.waiting.pop(0))
         if tof is not None and self.edges and self.x is not None:
             self._stand_top(t, down if tof > STRAY else None)
+
+    def _range_rate(self, t):
+        """[m/s] by which the range to whatever lies below grows, if it does so evenly: then it is the vehicle that climbs. Over the stand the
+        vehicle's own climb rate goes wrong (by up to 0.5 m/s on the firmware in the simulator, 0.2 m in 3 of 10 real passes)."""
+        q = [r for r in self.downs if r[0] > t - RATE_OVER]
+        if len(q) < RATE_ROWS or any(r[1] is None for r in q):
+            return None
+        a = np.array(q, float)
+        return None if np.abs(np.diff(a[:, 1])).max() > RATE_STEP else float(np.polyfit(a[:, 0] - t, a[:, 1], 1)[0])
 
     def _on_flat_floor(self):
         if self.x is None or self.flat_from is None:

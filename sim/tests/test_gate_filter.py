@@ -1178,3 +1178,26 @@ def test_beside_the_gate_where_nothing_lies_the_range_is_the_height(v, careful, 
         f.x, f.C = f._advance(f.x, f.C, f.t, 0.02 * i, correct=True)
         f.t = 0.02 * i
     assert abs(f.hgate - f.x[2] - (0.60 if right else 0.86)) < 0.05
+
+
+@pytest.mark.parametrize("trouble", [True, False])
+def test_just_behind_the_stool_a_range_that_grows_steadily_is_a_climb(trouble):
+    """The firmware in the simulator, behind the stool, where the range is nothing or 6 cm by turns: it climbed at 0.5 m/s and said it was
+    level. Over the treadmill's end the range could be to three heights, but it grew by 0.5 m/s whatever lay there."""
+    f = GateFilter(config.load(overrides=["setup=loop_corners_treadmill"]))
+    f.careful = True
+    x = np.zeros(N)
+    x[[0, 1, 2, 9]] = 0.45, 0.10, f.hgate - 0.86, 1.0
+    f.x, f.C = x, np.diag(np.r_[[0.05] * 3, [0.10] * 3, [0.02] * 3, 0.05, 0.05, 0.05, 0.0, 0.0]) ** 2
+    f.t, f.last_fix, f.floor = 0.0, -1.0, 0.13
+    rng, h = np.random.default_rng(2), 0.86
+    for i in range(-10, 26):
+        t = 0.02 * i
+        h += 0.02 * 0.5 * (i > 0)
+        gone = trouble and i < 0
+        f.telemetry(t, np.zeros(3), np.zeros(3), 0.86, tof=(0.06 if i % 2 else 0.0) if gone else h - 0.22 + rng.normal(0, 0.006))
+        if i > 0:
+            f.x, f.C = f._advance(f.x, f.C, f.t, t, correct=True)
+            f.t = t
+    climb = -f.x[5]
+    assert 0.3 < climb < 0.6 if trouble else climb < 0.2             # without such trouble before it the vehicle's own rate is the better one
