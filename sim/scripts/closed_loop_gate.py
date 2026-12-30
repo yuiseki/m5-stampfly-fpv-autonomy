@@ -101,6 +101,8 @@ def main():
     ap.add_argument("--land", type=float, nargs=2, metavar=("U", "V"), help="[m] with --laps: after the last pass down to the floor at this place "
                     "beside the gate (stampfly_fpv/landing.py); a flight only counts when it is down there")
     ap.add_argument("--drain", type=float, default=0.0, help="[V/s] the battery's open-circuit voltage falls by this")
+    ap.add_argument("--flow-jumps", type=float, default=0.0, help="[m/s] std of an error of the vehicle's horizontal velocity that lasts 0.06 s. "
+                    "In 11 real flights its change in 0.06 s missed what the tilt explains by 0.14 (median) and 0.36 m/s (90 %%): 0.14 gives 0.20 and 0.36")
     ap.add_argument("--map-offset", type=float, default=0.0, help="[m] with --map-fix: the gate stands this far (std per axis, another "
                     "offset every episode) from where the map has it: it was moved after the map was made, or measured wrongly in it")
     ap.add_argument("--map-fix", type=float, nargs=4, metavar=("RATE", "LATE", "SD", "MISS"), help="[1/s] [s] [m] [share] the camera's position from "
@@ -138,7 +140,7 @@ def main():
         tr = GateTracker(mine, find, fr, clock=lambda: now[0])
         last_u, queue, burst, late_rng = [None], [], [0.0, 0.0], np.random.default_rng([a.seed, ep, 7])
         given = [None]
-        drift = np.zeros(2)
+        drift, jumps, jump_rng = np.zeros(2), np.zeros(2), np.random.default_rng([a.seed, ep, 13])
         level, wrong = [0.0, 0.0], [0.0]     # with --steady-height: the floor it knows and its error over it, now
         pilot = StatePilot(a.policy, tr.filter.hgate, int(cfg["action"]["history"]), height_gains=a.height_gains, mirror=a.mirror)
         over_bed = []
@@ -179,6 +181,9 @@ def main():
             c_, s_ = np.cos(yaw0), np.sin(yaw0)
             v = np.asarray(s.body.vel)
             vt = np.array([(c_ * v[0] + s_ * v[1]) * scale, (-s_ * v[0] + c_ * v[1]) * scale, v[2]]) + rng.normal(0, 0.03, 3)
+            if a.flow_jumps:
+                jumps[:] = jumps * np.exp(-0.02 / 0.06) + a.flow_jumps * np.sqrt(1 - np.exp(-0.04 / 0.06)) * jump_rng.normal(0, 1, 2)
+                vt[:2] += jumps
             if a.flow_drift:
                 drift[:] = drift * np.exp(-0.02 / 3) + a.flow_drift * np.sqrt(1 - np.exp(-0.04 / 3)) * step_rng.normal(0, 1, 2)
                 vt[:2] += drift
