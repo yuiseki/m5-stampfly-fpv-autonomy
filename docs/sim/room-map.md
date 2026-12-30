@@ -127,7 +127,8 @@ right round, in the measured room, three laps and a landing, 96 flights:
 | Velocity as measured, the filter's trust in it corrected (`FLOW_WITH_MAP`) | 78 | 73 |
 | The policy trained again with errors of the estimate as large as they are (`estimator.wander: 0.033`, `wander_time: 0.5`, `velocity: 0.09`) | 90 | 80 |
 
-Before the filter's correction it was 42 of 67. A new landing, in front of the gate where the policy's last turn leads, is being evaluated.
+Before the filter's correction it was 42 of 67. A landing in front of the gate, where the policy's last turn leads, did no better: 76 landed
+(89 made the laps). The way from the last pass to the floor is what loses the most flights now.
 With pushes, telling the policy its true velocity helped as much as telling it all of its true state (41 of 48 either way, 33 with the
 estimate): what it does not know of its velocity is what costs the most.
 
