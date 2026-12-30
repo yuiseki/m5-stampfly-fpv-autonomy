@@ -606,6 +606,8 @@ class GateFilter:
             # two of the four things it takes for corners fit by chance, and after a second without any the position jumped by 0.4 m
             if t - self.last_fix > AGAIN and (ok.sum() < AGAIN_N or ok.sum() < AGAIN_SHARE * use.sum()) or ok.sum() < SHARE * use.sum():
                 return
+            if self.careful and self.go_on and ok.sum() < 4 and (self.x[PU] > 0 or t - self.last_fix > 0.5):
+                return                                       # two or three may be anything there
             H, res = J[ok].reshape(-1, N), r[ok].reshape(-1)
             Kg = np.linalg.solve(H @ self.C @ H.T + np.eye(len(res)) * px ** 2, H @ self.C).T
             x = self.x + Kg @ res

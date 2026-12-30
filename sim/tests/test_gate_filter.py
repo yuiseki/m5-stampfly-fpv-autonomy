@@ -1145,3 +1145,17 @@ def test_corners_never_take_a_careful_filter_a_metre_away():
         uv = np.where(np.isfinite(uv), uv, 300.0)
         f._corners(0.02 * i, uv, np.ones(8, bool))
     assert np.abs(f.x[:2] - at[:2]).max() < 0.02
+
+
+@pytest.mark.parametrize("n, moves", [(3, False), (5, True)])
+def test_behind_the_gate_or_after_a_while_a_careful_filter_wants_four_corners(n, moves):
+    """Two false corners behind the gate, picture after picture, took it 0.35 m aside and into the post."""
+    at = np.array([-0.95, 0.10, 0.0])
+    f = hovering(at, sd=0.10)
+    f.careful, f.go_on, f.last_fix, f.x[6] = True, True, -0.8, 0.0
+    uv, z = f._predict_uv(np.r_[at + [0.0, -0.08, 0.0], f.x[3:]], np.zeros(3))
+    use = np.zeros(8, bool)
+    use[np.flatnonzero((z > 0.03) & (uv > 5).all(1) & (uv < [635, 475]).all(1))[:n]] = True
+    assert use.sum() == n
+    f._corners(0.02, uv, use)
+    assert (np.abs(f.x[:3] - at).max() > 0.02) == moves
