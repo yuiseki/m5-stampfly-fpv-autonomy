@@ -83,3 +83,16 @@ def test_a_tilt_it_does_not_know_of_does_not_keep_it_from_the_place(tilt):
         why, p, v, way, t = land([0.12, 0.0, 0.0], [1.0, 0.2, 0.0], late=late, follows=follows, tilt=tilt)
         assert why == "down at home" and t < 10.0, (late, why, t, p)
         assert np.hypot(*(p[:2] - [0.45, 0.60])) < 0.15 and np.hypot(*v[:2]) < 0.2
+
+
+@pytest.mark.parametrize("tilt", [(0.05, 0.06), (-0.05, 0.06), (0.05, -0.06), (-0.05, -0.06)])
+@pytest.mark.parametrize("side", [-0.3, 0.0, 0.45])
+def test_right_behind_the_gate_a_tilt_carries_it_neither_into_the_post_nor_the_other_way(tilt, side):
+    """Two of 48 simulated flights hung 0.1 to 0.25 m behind the gate, waiting to be clear of it, and drifted into its post and into the
+    curtain on its other side, 0.22 m from the middle."""
+    for late, follows in ((0.10, 0.10), (0.16, 0.12)):
+        why, p, v, way, _ = land([0.12, 0.0, 0.0], [0.7, side, 0.0], late=late, follows=follows, tilt=tilt)
+        high = way[way[:, 2] < 0.29]
+        near = (high[:, 0] < 0.035 + 0.06) & (np.abs(high[:, 1]) > 0.2125 - 0.06)
+        assert why == "down at home" and not near.any(), (late, why)
+        assert way[:, 1].min() > -0.16, (late, way[:, 1].min())
