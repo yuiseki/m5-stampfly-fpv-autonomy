@@ -7,23 +7,29 @@ import pytest
 from stampfly_fpv.landing import LandPhase
 
 
-def land(p, v, yaw=0.0, home=(0.45, 0.60), heavier=1.03, tilt=(0.02, -0.02), noise=0.0, hgate=0.86):
+def land(p, v, yaw=0.0, home=(0.45, 0.60), heavier=1.03, tilt=(0.02, -0.02), noise=0.0, hgate=0.86, late=0.0, follows=0.06):
     rng = np.random.default_rng(0)
     p, v, a, now, way = np.array(p, float), np.array(v, float), np.zeros(2), 0.0, []
     tr = SimpleNamespace(n=0, filter=SimpleNamespace(used=0))
-    tr.state = lambda now: SimpleNamespace(p=p + rng.normal(0, noise, 3), v=v + rng.normal(0, noise, 3), yaw=yaw, age=0.1)
+    past = [(p.copy(), v.copy())]
+
+    def state(now):
+        q, w = past[max(len(past) - 1 - int(round(late / 0.02)), 0)]
+        return SimpleNamespace(p=q + rng.normal(0, noise, 3), v=w + rng.normal(0, noise, 3), yaw=yaw, age=0.1)
+    tr.state = state
     phase = LandPhase(tr, 0.8, home, hgate)
     while True:
         kind, out, _ = phase.step(now, None)
         if kind == "end":
             return out, p, v, np.array(way), now
-        a += (np.radians(30.0) * np.array(out[1:3]) - a) * (1 - np.exp(-0.02 / 0.06))
+        a += (np.radians(30.0) * np.array(out[1:3]) - a) * (1 - np.exp(-0.02 / follows))
         r, q = a + tilt
         T = 9.81 * out[0] / 0.8 / heavier
         fwd, right = -T * np.sin(q), T * np.sin(r)
         v += 0.02 * np.array([np.cos(yaw) * fwd - np.sin(yaw) * right, np.sin(yaw) * fwd + np.cos(yaw) * right, 9.81 - T * np.cos(r) * np.cos(q)])
         p += 0.02 * v
         way.append(p.copy())
+        past.append((p.copy(), v.copy()))
         now += 0.02
 
 
@@ -58,3 +64,13 @@ def test_what_it_adds_up_is_time_not_calls():
 def test_it_does_not_add_up_what_it_cannot_do():
     """At its largest tilt already: more in the integral does nothing but carry it past its goal (Lean: clamped_unwind)."""
     assert abs(still([0.6, 0, 0], 50, 2.0).sum[0]) < 0.1
+
+
+def test_it_does_not_swing_over_the_place_with_what_it_knows_a_little_late():
+    """Three of 144 simulated flights came down swinging by 0.15 m, 2 s to and fro, and touched down at 0.45 to 0.68 m/s: tilt and
+    estimate follow late, which this file had left out."""
+    for late, follows in ((0.10, 0.10), (0.16, 0.12)):
+        why, p, v, way, t = land([0.12, 0.0, 0.0], [1.0, 0.2, 0.0], late=late, follows=follows)
+        side = way[:, 1] - 0.60
+        assert why == "down at home" and t < 11.0
+        assert side.max() < 0.08 and np.hypot(*v[:2]) < 0.12 and way[:, 0].max() < 1.0, (late, side.max(), v[:2], way[:, 0].max())

@@ -35,15 +35,16 @@ class LandPhase:
             return "end", "down at home", info
         if now - self.t0 >= self.timeout:
             return "end", "still on the way down", info
+        # sideways gently: with 1.6, 4 and 1.0 it swung to and fro over the place as soon as tilt and estimate were 0.16 s late each
         aim = self.home.copy()
         if self.down is None and p[0] < self.clear and abs(p[1]) < 0.35:           # beside its post, not into it
             aim = np.array([max(self.clear + 0.1, self.home[0]), np.clip(p[1], -0.1, 0.1)])
-        want = 1.6 * (aim - p[:2])
+        want = 0.8 * (aim - p[:2])
         want *= min(1.0, 0.6 / max(np.hypot(*want), 1e-6))
         err = np.r_[want - v[:2], (self.rate if self.down is not None else np.clip(1.5 * (self.level - p[2]), -0.3, 0.3)) - v[2]]
         dt, self.last = 0.0 if self.last is None else min(now - self.last, 0.1), now
         more = np.clip(self.sum + dt * err, -0.5, 0.5)                                # a hover throttle a little wrong, a tilt it does not know of
-        acc = np.r_[4.0 * err[:2], 5.0 * err[2]] + np.r_[1.0, 1.0, 3.0] * more
+        acc = np.r_[2.5 * err[:2], 5.0 * err[2]] + np.r_[0.4, 0.4, 3.0] * more
         able = np.r_[np.full(2, np.hypot(*acc[:2]) < G * np.tan(0.3)), 0.25 < self.hover * (1.0 - acc[2] / G) < 1.0]
         less = np.abs(more) < np.abs(self.sum)
         self.sum = np.where(able | less, more, self.sum)                              # not what it cannot do anyway
