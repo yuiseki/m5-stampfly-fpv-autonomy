@@ -108,6 +108,7 @@ TOP_AFTER, TOP_LONGEST = 0.30, 1.2  # [s] over it and this long after, the vehic
                              # over the gate's lower bar 12 cm below, and too little over what the stand stands on. At most so long in all
 STRAY = 0.065                # [m] a range up to this, in flight, is no range
 FLAT_MORE = 0.10             # [m] farther in front of the gate than what the stand stands on, the floor is the floor it started from
+BARE = -1.2, 0.85, 0.85      # [m] a careful filter: u from, to, |v| up to. Beside the gate too the floor is bare: laps lead there. Not farther: a bed
 LOCK_AFTER = 15              # pictures with seven corners or more: the camera's mounting angles are known, and they do not change in a flight
 BEHIND, WAIT = 0.03, 0.6     # [s] telemetry older than this is late: until it comes the vehicle is where its orders take it. A picture waits for the
                              # telemetry of its time, but no longer than WAIT
@@ -275,7 +276,11 @@ class GateFilter:
             self._stand_top(t, down if tof > STRAY else None)
 
     def _on_flat_floor(self):
-        return self.x is not None and self.flat_from is not None and self.x[PU] < self.flat_from and abs(self.x[PV]) < 0.8
+        if self.x is None or self.flat_from is None:
+            return False
+        if self.careful and BARE[0] < self.x[PU] < BARE[1] and abs(self.x[PV]) < BARE[2] and not self.known_at(self.x[PU], self.x[PV], 0.15):
+            return True                                       # beside the gate as well: what lies there it has been told of
+        return self.x[PU] < self.flat_from and abs(self.x[PV]) < 0.8
 
     def _stand_top(self, t, down):
         """The stand's top passes below on the way through the gate. down: the range straight down [m], or None without one."""

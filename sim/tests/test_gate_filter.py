@@ -1159,3 +1159,22 @@ def test_behind_the_gate_or_after_a_while_a_careful_filter_wants_four_corners(n,
     assert use.sum() == n
     f._corners(0.02, uv, use)
     assert (np.abs(f.x[:3] - at).max() > 0.02) == moves
+
+
+@pytest.mark.parametrize("v, careful, right", [(0.60, True, True), (0.60, False, False), (1.10, True, False)])
+def test_beside_the_gate_where_nothing_lies_the_range_is_the_height(v, careful, right):
+    """On the firmware in the simulator, and in three of ten passes of real flights: over the stool the vehicle's own height goes 0.2 to
+    0.4 m wrong, and with it the height of the floor behind it. Beside the gate the floor is bare; 1 m beside it there may be a bed."""
+    f = GateFilter(config.load(overrides=["setup=loop_corners_treadmill"]))
+    f.careful = careful
+    x = np.zeros(N)
+    x[[0, 1, 2, 4, 9]] = 0.3, v, f.hgate - 0.86, 0.0, 1.0
+    f.x, f.C = x, np.diag(np.r_[[0.05] * 3, [0.10] * 3, [0.02] * 3, 0.05, 0.05, 0.05, 0.0, 0.0]) ** 2
+    f.t, f.last_fix, f.floor, f.stepped = 0.0, -1.0, 0.26, -0.5
+    rng = np.random.default_rng(1)
+    f.telemetry(-0.02, np.zeros(3), np.zeros(3), 0.86, tof=0.60)
+    for i in range(1, 21):
+        f.telemetry(0.02 * i, np.zeros(3), np.zeros(3), 0.86, tof=0.60 + rng.normal(0, 0.008))
+        f.x, f.C = f._advance(f.x, f.C, f.t, 0.02 * i, correct=True)
+        f.t = 0.02 * i
+    assert abs(f.hgate - f.x[2] - (0.60 if right else 0.86)) < 0.05
