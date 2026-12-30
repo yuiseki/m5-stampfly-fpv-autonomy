@@ -116,6 +116,26 @@ from scratch with the time cost of this setup ends in hovering in front of the g
 
 ## Results in the simulator
 
+**The numbers further down were too good.** The simulated vehicle reported its velocity with an error of 0.03 m/s. Held against its path by
+camera and room map, that of the one real flight measured was off by about 0.15 m/s for 0.06 s at a time (`--flow-jumps 0.15`). With that,
+accelerations no model explains (`randomize.rough`, sizes reported by another project, not measured on this vehicle), a battery that runs down,
+right round, in the measured room, three laps and a landing, 96 flights:
+
+| | Three laps | ... and landed |
+|---|---|---|
+| Velocity as clean as before, policy as below | | 92 |
+| Velocity as measured, the filter's trust in it corrected (`FLOW_WITH_MAP`) | 78 | 73 |
+| The policy trained again with errors of the estimate as large as they are (`estimator.wander: 0.033`, `wander_time: 0.5`, `velocity: 0.09`) | 90 | 80 |
+
+Before the filter's correction it was 42 of 67. A new landing, in front of the gate where the policy's last turn leads, is being evaluated.
+With pushes, telling the policy its true velocity helped as much as telling it all of its true state (41 of 48 either way, 33 with the
+estimate): what it does not know of its velocity is what costs the most.
+
+The matching at real speed (a real flight's pictures at 41 a second, four CPU threads of a desktop that was training at the same time):
+4.3 usable positions a second, 0.25 s old. The evaluations assume 8 a second less 15 %, 0.2 s old: **that is still too good as well**.
+
+What follows was measured with the clean velocity.
+
 Training environment, 256 flights of 20 laps (about 90 s each), errors as above:
 
 | Policy | Pushes off: failures per pass | all 20 laps | Pushes on (0.4 /s, 0.25 m/s): per pass |
@@ -175,7 +195,8 @@ placed no more pictures (92 % instead of 94 %).
 - In the closed loop the map's positions are modelled, not drawn from the splat and matched: the drawing and matching above
   ran afterwards, on the paths flown.
 - The last 15 cm of the landing.
-- The flight tool (`scripts/fly_policy.py`) does not take positions from the map yet.
+- The flight tool takes positions from the map (`--room-positions`, from `scripts/room_map.py serve`) and lands beside the gate (`--land-at`), tried
+  with a real flight's pictures over the network and in tests. It has not flown with them.
 - The matching runs offline here; it has to run on the ground computer at 6 Hz or more, and the delay of its pictures
   over the network is not measured.
 - Whether the difference between corners and map on the real flight is a moved gate or a camera mounting angle is
