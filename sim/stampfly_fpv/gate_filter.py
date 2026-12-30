@@ -116,6 +116,7 @@ BARE = -1.2, 0.85, 0.85      # [m] a careful filter: u from, to, |v| up to. Besi
 LOCK_AFTER = 15              # pictures with seven corners or more: the camera's mounting angles are known, and they do not change in a flight
 BEHIND, WAIT = 0.03, 0.6     # [s] telemetry older than this is late: until it comes the vehicle is where its orders take it. A picture waits for the
                              # telemetry of its time, but no longer than WAIT
+HELD_UP = 0.15               # [s] the newest picture is older than this: what the vehicle has measured since counts without waiting for the next
 OBEYS, TILTS = 0.03, 0.07    # [s] an order takes this long to work, and the attitude follows it with this time constant
 REAR_FROM = 0.35       # [m] behind the gate its corners can be in view again
 
@@ -205,6 +206,7 @@ class GateFilter:
         self.sharp, self.mounts = 0, []      # pictures with seven corners or more, and the mounting angles then
         self.locked = False          # the mounting angles
         self.stepped = -np.inf       # when the floor last changed its height
+        self.ahead = None                # (x, C, t, the x it began from): since the last picture with what the vehicle measured, if none comes
         self.waiting = []                # pictures newer than the newest telemetry
         self.orders = deque(maxlen=150)  # (t, roll, pitch [rad], yaw rate [rad/s]) as sent
         self.starts = []
@@ -284,8 +286,24 @@ class GateFilter:
                          down if tof is not None and tof > 0.0 else None, self.floor))
         while self.waiting and (self.waiting[0][0] <= t + BEHIND):
             self._frame(*self.waiting.pop(0))
+        if self.careful and self.x is not None and t - HELD_UP > self.t:
+            self._without_pictures(t - HELD_UP)
         if tof is not None and self.edges and self.x is not None:
             self._stand_top(t, down if tof > STRAY else None)
+
+    def _without_pictures(self, t):
+        """On to t with the height, climb rate and velocity the vehicle has measured. Beside the filter's own state, which stays at the last
+        picture: those held up on the way come later, all at once, and count as of when they were taken. Before, the filter went by the
+        throttle alone until the next picture, and did not see a climb of 0.6 m in 1.3 s that the range showed all the time."""
+        x, C, since = self._latest()
+        if t > since:
+            self.ahead = (*self._advance(x, C, since, t, correct=True), t, self.x)
+
+    def _latest(self):
+        """(x, C, t) with everything measured so far."""
+        if self.ahead is not None and self.ahead[3] is self.x and self.ahead[2] > self.t:
+            return self.ahead[:3]
+        return self.x, self.C, self.t
 
     def _range_rate(self, t):
         """[m/s] by which the range to whatever lies below grows, if it does so evenly: then it is the vehicle that climbs. Over the stand the
@@ -481,7 +499,8 @@ class GateFilter:
         return self._at(t)[1]
 
     def state(self, t):
-        x, C = self._advance(self.x, self.C, self.t, max(t, self.t), correct=False)
+        x, C, since = self._latest() if t > self.t + HELD_UP else (self.x, self.C, self.t)
+        x, C = self._advance(x, C, since, max(t, since), correct=False)
         return State(x[:3], x[3:6], (yaw := float(x[PSI] + self._at(t)[1][2])), np.sqrt(np.diag(C)), t - self.last_fix,
                      (np.cos(yaw) * x[AX] - np.sin(yaw) * x[AY], np.sin(yaw) * x[AX] + np.cos(yaw) * x[AY]))
 

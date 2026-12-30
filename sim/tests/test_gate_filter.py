@@ -1249,3 +1249,43 @@ def test_two_good_pictures_and_a_wild_one_do_not_turn_a_careful_filter():
     k = np.searchsorted(b[:, 0], a[:, 0]).clip(0, len(b) - 1)
     m = (a[:, 0] > 0.3) & (a[:, 0] < 2.0)
     assert np.linalg.norm(a[m, 1:3] - b[k][m, 1:3], axis=1).max() < 0.22
+
+
+def held_up(stop, then=None):
+    """Corners for 4 s, then no picture at all until `stop`, while the vehicle climbs at 0.4 m/s although its throttle, as the filter knows
+    it, says that it does not. then: when the pictures of that time come, all at once. Returns the filter and its error in height [m]
+    at `stop`, and the largest since `then`."""
+    f, off, kept, after = GateFilter(CFG), None, [], []
+    f.careful = True
+    g = np.random.default_rng(0)
+    for i in range(1, round((then or stop) / 0.02) + 11):
+        t = 0.02 * i
+        up = 0.4 * max(0.0, t - 4.0)
+        p = np.array([-1.1, 0.10 * np.sin(1.5 * t), -up])
+        v, a = np.array([0.0, 0.15 * np.cos(1.5 * t), -0.4 * (t > 4.0)]), -0.225 * np.sin(1.5 * t)
+        roll = np.arctan((a + 1.1 * v[1]) / 9.81)
+        f.order(t, roll, 0.0, 0.0, lift=1.0)
+        f.telemetry(t, np.array([roll, 0.0, 0.0]), v + g.normal(0, 0.03, 3), f.hgate + up, tof=(f.hgate + up) / np.cos(roll))
+        uv, _ = GC.project(f.P, p + body_rot(roll, 0, 0) @ f.off, body_rot(roll, 0, 0) @ camera_rot(-0.2, 0.0), f.cam)
+        kept.append((t - 0.02, uv + g.normal(0, 1.0, uv.shape), np.ones(8, bool)))
+        if t < 4.0 or then is not None and t >= then:
+            for q in kept:
+                f.frame(*q)
+            kept.clear()
+        if i == round(stop / 0.02):
+            off = abs(f.state(t).p[2] - p[2])
+        if then is not None and t >= then:
+            after.append(abs(f.state(t).p[2] - p[2]))
+    return f, off, max(after, default=0.0)
+
+
+def test_while_no_picture_comes_the_height_is_what_the_vehicle_measures():
+    """Pictures held up for 1.3 s in the simulator with the delays of real flights: the vehicle climbed 0.6 m, its range and its own height
+    said so all the time, and the filter went by the throttle alone until the next picture."""
+    assert held_up(5.3)[1] < 0.10
+
+
+def test_pictures_that_come_all_at_once_afterwards_are_used_as_of_when_they_were_taken():
+    f, off, after = held_up(5.0, then=5.3)
+    assert off < 0.10 and after < 0.10
+    assert f.used == 8 and f.state(f.t).age < 0.05
