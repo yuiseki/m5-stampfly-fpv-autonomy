@@ -138,6 +138,7 @@ class SimLink:
         self.Rg, self.gp = np.asarray(C.gate_rot(crs.yaw[0])), np.asarray(crs.pos[0])
         self.late, self.burst, self.queue, self.acks = 0.0, (0.0, 0.0), [], {}
         self.fixes, self.n_fix = [], 0
+        self.jump, self.jump_rng = np.zeros(2), np.random.default_rng([a.seed, a.episode, 13])
         self._pose()
 
     # ---- time
@@ -180,6 +181,8 @@ class SimLink:
         part = float(np.clip(min(now - self.burst[0], self.burst[1] - now) / 0.25, 0, 1)) if self.burst[1] > now else 0.0
         for f in got:
             if f.type == "telem":
+                self.jump = self.jump * np.exp(-1 / 3) + self.a.flow_jumps * np.sqrt(1 - np.exp(-2 / 3)) * self.jump_rng.normal(0, 1, 2)
+                f.fields["vel"] = (f.vel[0] + self.jump[0], f.vel[1] + self.jump[1], f.vel[2])
                 self.queue.append((now, f))
             elif f.type == "ack":
                 self.acks[(f.ref_type, f.ref_seq)] = f
@@ -373,9 +376,11 @@ def main():
     ap.add_argument("--episodes", type=int, default=10)
     ap.add_argument("--first", type=int, default=0)
     ap.add_argument("--seed", type=int, default=1)
-    ap.add_argument("--accel-flight", type=float, default=0.0, help="what the accelerometers read too much downwards while the motors run [m/s^2] (firmware/patches/sils-accel-flight.patch)")
+    ap.add_argument("--accel-flight", type=float, default=0.11, help="what the accelerometers read too much downwards while the motors run [m/s^2] (firmware/patches/sils-accel-flight.patch)")
     ap.add_argument("--drag", type=float, default=1.1, help="[1/s] the air holds the vehicle back by this much times its speed; the real one: about 1.1 (firmware/patches/sils-drag.patch)")
-    ap.add_argument("--noise", default="n1", help="of the simulated sensors: off, n0, n1, n2 (the ecosystem's emu_main.cpp)")
+    ap.add_argument("--noise", default="n0", help="of the simulated sensors: off, n0, n1, n2 (the ecosystem's emu_main.cpp). With n1 and n2 the motor commands jump by 250 of 1000 "
+                    "from row to row and hit the limit 8 to 18 %% of the time; in six real flights by 19 to 38, and 0 to 1 %%: n0 has 35 to 45")
+    ap.add_argument("--flow-jumps", type=float, default=0.15, help="[m/s] std of an error of the vehicle's horizontal velocity that lasts 0.06 s (as measured on a real flight; as in closed_loop_gate.py)")
     ap.add_argument("--room", help="what lies on the floor and stands in the room (stampfly_fpv/room.py), in the gate's frame, without the gate and its stand")
     ap.add_argument("--box", type=float, nargs=5, action="append", default=[], metavar=("FRONT", "BACK", "LEFT", "RIGHT", "HEIGHT"),
                     help="[m] something lies here, in the gate's frame (a treadmill under the gate: -0.6 0.7 -0.36 0.27 0.13)")
@@ -388,7 +393,7 @@ def main():
     ap.add_argument("--camera-pitch", type=float, nargs=2, help="[deg] the camera looks this far down (negative): -25 -4. Default: as the set-up randomizes it")
     ap.add_argument("--mass", type=float, default=0.0467, help="[kg] of the vehicle: the author's with the XIAO. 0: the stock vehicle, 37 g, which hovers at 48 %% "
                     "of full thrust instead of 75 and answers the same throttle half as strongly again (all results before 2026-12-31 are from it)")
-    ap.add_argument("--thrust-eff", type=float, nargs=2, default=[0.90, 0.97], help="the motors' thrust, 1: nominal; with this mass 0.94 hovers as the real one")
+    ap.add_argument("--thrust-eff", type=float, nargs=2, default=[0.92, 0.98], help="the motors' thrust, 1: nominal; with this mass 0.94 hovers as the real one")
     ap.add_argument("--late", type=float, nargs=2, metavar=("EVERY", "DELAY"), help="[s] [s] now and then the telemetry comes up to DELAY late for 0.5 to 1.5 s")
     ap.add_argument("--late-unknown", action="store_true", help="... and the flight tool is not told how late")
     ap.add_argument("--extra-latency", type=float, default=0.026, help="[s] of the pictures, on top of the set-up's")
