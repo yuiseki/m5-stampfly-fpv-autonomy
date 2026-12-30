@@ -15,6 +15,7 @@ ESP-NOW bridge would put on the air, and what it returns is what the vehicle app
 Nothing here talks to hardware.
 """
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -27,8 +28,12 @@ sys.path.insert(0, str(REPO / "host"))
 from sfa import proto  # noqa: E402
 
 
+# what the author's vehicle has set (docs/flying.md) and has learned: its hover thrust, 0.50 N, against the stock vehicle's 0.363
+AUTHORS_PARAMS = "altitude.vel.kp 0.24\neskf.gate.tof_innov 0.7\nhover.thrust_corr 1.40\n"
+
+
 class SilsVehicle:
-    def __init__(self, exe=None, noise="off", seed=1, env=None, mem="4G", cpu="200%", duration_s=3600, log=None):
+    def __init__(self, exe=None, noise="off", seed=1, env=None, mem="4G", cpu="200%", duration_s=3600, log=None, mass=None):
         self.exe = Path(exe) if exe else REPO / "build" / "sils-app" / "emu_vehicle"
         if not self.exe.exists():
             raise RuntimeError(f"{self.exe} not found: run sim/sils_app/build.sh")
@@ -42,9 +47,17 @@ class SilsVehicle:
              "SILS_EMU_SEED": str(seed),
              "LD_LIBRARY_PATH": str(self.exe.parent / "lib")}
         e.update(env or {})
+        model = sils / "models" / "stampfly.xml"
+        if mass:                                 # [kg] the vehicle with what it carries, its inertia in proportion
+            xml = model.read_text().replace('meshdir="../../shared/assets/meshes/parts"', f'meshdir="{sils.parent / "shared" / "assets" / "meshes" / "parts"}"')
+            m = re.search(r'mass="([0-9.]+)" diaginertia="([^"]+)"', xml)
+            f = mass / float(m[1])
+            xml = xml.replace(m[0], f'mass="{mass:.5f}" diaginertia="{" ".join(f"{f * float(i):.4e}" for i in m[2].split())}"')
+            model = Path(self.dir) / "stampfly.xml"
+            model.write_text(xml)
         cmd = ["systemd-run", "--user", "--scope", "-q", "-p", f"MemoryMax={mem}", "-p", "MemorySwapMax=0",
                "-p", f"CPUQuota={cpu}"] + [f"--setenv={k}={v}" for k, v in e.items()] + \
-              ["--", str(self.exe), str(sils / "models" / "stampfly.xml"), str(int(duration_s * 1e6))]
+              ["--", str(self.exe), str(model), str(int(duration_s * 1e6))]
         self.log = open(log or os.path.join(self.dir, "console.log"), "w")
         self.proc = subprocess.Popen(cmd, stdout=self.log, stderr=subprocess.STDOUT, cwd=REPO / "ecosystem")
         self._rx = open(self.to_host, "r")       # blocks until the bridge task opens its end

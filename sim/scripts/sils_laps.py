@@ -35,7 +35,7 @@ from stampfly_fpv.deploy import StatePilot  # noqa: E402
 from stampfly_fpv.env import Env  # noqa: E402
 from stampfly_fpv.gate_tracker import IMAGE, GateTracker, corner_finder  # noqa: E402
 from stampfly_fpv.room import Room  # noqa: E402
-from stampfly_fpv.sils_link import SilsVehicle, proto  # noqa: E402
+from stampfly_fpv.sils_link import AUTHORS_PARAMS, SilsVehicle, proto  # noqa: E402
 
 SUB_MS = 5                 # the truth is sampled every 5 ms for the camera's poses
 RADIUS, HALF_HEIGHT = 0.065, 0.03      # [m] of the vehicle, guards included
@@ -137,6 +137,7 @@ class SimLink:
         self.passes, self.last_u, self.flying, self.landing = 0, None, False, False
         self.Rg, self.gp = np.asarray(C.gate_rot(crs.yaw[0])), np.asarray(crs.pos[0])
         self.late, self.burst, self.queue, self.acks = 0.0, (0.0, 0.0), [], {}
+        self.fixes, self.n_fix = [], 0
         self._pose()
 
     # ---- time
@@ -187,6 +188,7 @@ class SimLink:
             f.fields["late"] = 0.0 if self.a.late_unknown else now - sent
             self.telem = f
             self.tracker.telemetry(f)
+        self._map(now)
         self._camera(now)
         if len(self.poses) > 400:
             del self.poses[:200]
@@ -203,6 +205,24 @@ class SimLink:
             raise Crash(f"touched {hit} at {g[0]:+.2f} {g[1]:+.2f}, {g[2]:.2f} m up, after {self.passes} passes")
         if self.flying and st in ("IDLE_GROUND", "IDLE_HELD") and not self.landing:
             raise Crash(f"the vehicle stopped flying by itself at {g[0]:+.2f} {g[1]:+.2f}, {g[2]:.2f} m up, after {self.passes} passes")
+
+    def _map(self, now):
+        """Positions as from pictures matched against a map of the room (--map-fix, as in closed_loop_gate.py): of then, heard later."""
+        if not self.a.map_fix:
+            return
+        rate, late, sd, miss = self.a.map_fix
+        while (self.n_fix + 1) / rate <= now:
+            self.n_fix += 1
+            t = self.n_fix / rate
+            if np.random.default_rng([self.a.seed, self.a.episode, 11, int(t / 0.3)]).random() < miss:         # it fails for 0.3 s at a time
+                continue
+            _, p, q = min(self.poses, key=lambda x: abs(x[0] - t))
+            cam = p + np.asarray(V.quat_to_rot(jnp.asarray(q))) @ self.cam_at
+            rng = np.random.default_rng([self.a.seed, self.a.episode, 12, self.n_fix])
+            self.fixes.append((t + late, t, self.Rg.T @ (cam - self.gp) + rng.normal(0, sd, 3)))
+        while self.fixes and self.fixes[0][0] <= now:
+            _, t, where = self.fixes.pop(0)
+            self.tracker.filter.position(t, where)
 
     def _camera(self, now):
         fps, lat = 41.0, float(self.dom.cam_latency) + self.a.extra_latency
@@ -277,7 +297,7 @@ def episode(a, cfg, env, draw, reset, find, ep, tool_args):
     room = Room.load(a.room) if a.room else None
     with tempfile.TemporaryDirectory() as tmp:
         params = Path(tmp) / "params.txt"
-        params.write_text("altitude.vel.kp 0.24\neskf.gate.tof_innov 0.7\n")
+        params.write_text(AUTHORS_PARAMS if a.mass else "altitude.vel.kp 0.24\neskf.gate.tof_innov 0.7\n")
         # the firmware starts at the world's origin, heading along +y
         world = World(cfg, (np.zeros(2), np.pi / 2), distance, aside, turned, room, a.box)
         world.write(Path(tmp) / "room.bin")
@@ -299,11 +319,12 @@ def episode(a, cfg, env, draw, reset, find, ep, tool_args):
         frames.take = lambda: (frames.new, setattr(frames, "new", None))[0]
         out = dict(ep=ep, ok=False, passes=0, distance=round(distance, 2), aside=round(aside, 2), turned=round(float(np.degrees(turned)), 1),
                    camera_pitch=round(float(np.degrees(dom.cam_pitch)), 1))
-        with SilsVehicle(noise=a.noise, seed=1000 * a.seed + ep, env=e, log=str(Path(tmp) / "console.log")) as v:
+        with SilsVehicle(noise=a.noise, seed=1000 * a.seed + ep, env=e, log=str(Path(tmp) / "console.log"), mass=a.mass) as v:
             v.idle(4.0)
             clock = [None]
             tracker = GateTracker(cfg, find, frames, clock=lambda: clock[0].t)
             tracker.half = cfg["course"]["gate_inner"] / 2
+            SimLink.cam_at = np.asarray(cfg["vehicle"]["camera"]["position"], float)
             link = SimLink(v, world, tracker, frames, draw, dom, crs, rng, a)
             clock[0] = link
             ta = fly.parse_args(["--port", "sils", "--gate-policy", a.policy, "--corners", a.corners, "--setup", a.setup, "--i-have-approval", *tool_args])
@@ -353,7 +374,7 @@ def main():
     ap.add_argument("--first", type=int, default=0)
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--accel-flight", type=float, default=0.0, help="what the accelerometers read too much downwards while the motors run [m/s^2] (firmware/patches/sils-accel-flight.patch)")
-    ap.add_argument("--drag", type=float, default=0.0, help="[1/s] the air holds the vehicle back by this much times its speed; the real one: about 1.1 (firmware/patches/sils-drag.patch)")
+    ap.add_argument("--drag", type=float, default=1.1, help="[1/s] the air holds the vehicle back by this much times its speed; the real one: about 1.1 (firmware/patches/sils-drag.patch)")
     ap.add_argument("--noise", default="n1", help="of the simulated sensors: off, n0, n1, n2 (the ecosystem's emu_main.cpp)")
     ap.add_argument("--room", help="what lies on the floor and stands in the room (stampfly_fpv/room.py), in the gate's frame, without the gate and its stand")
     ap.add_argument("--box", type=float, nargs=5, action="append", default=[], metavar=("FRONT", "BACK", "LEFT", "RIGHT", "HEIGHT"),
@@ -365,11 +386,15 @@ def main():
     ap.add_argument("--start-aside", type=float, nargs=2, default=[0.08, 0.33], help="[m] and to the right of its axis (2026-12-28: 0.03 to 0.33 when the policy took over)")
     ap.add_argument("--start-turned", type=float, default=6.0, help="[deg] and turned away from it, at most")
     ap.add_argument("--camera-pitch", type=float, nargs=2, help="[deg] the camera looks this far down (negative): -25 -4. Default: as the set-up randomizes it")
-    ap.add_argument("--thrust-eff", type=float, nargs=2, help="the motors' thrust, 1: nominal (a weak battery: 0.85 0.95)")
+    ap.add_argument("--mass", type=float, default=0.0467, help="[kg] of the vehicle: the author's with the XIAO. 0: the stock vehicle, 37 g, which hovers at 48 %% "
+                    "of full thrust instead of 75 and answers the same throttle half as strongly again (all results before 2026-12-31 are from it)")
+    ap.add_argument("--thrust-eff", type=float, nargs=2, default=[0.90, 0.97], help="the motors' thrust, 1: nominal; with this mass 0.94 hovers as the real one")
     ap.add_argument("--late", type=float, nargs=2, metavar=("EVERY", "DELAY"), help="[s] [s] now and then the telemetry comes up to DELAY late for 0.5 to 1.5 s")
     ap.add_argument("--late-unknown", action="store_true", help="... and the flight tool is not told how late")
     ap.add_argument("--extra-latency", type=float, default=0.026, help="[s] of the pictures, on top of the set-up's")
     ap.add_argument("--keep-frames", type=float, default=0.75, help="share of the camera's pictures the flight tool gets to look at (29 of 41 a second in the real flights)")
+    ap.add_argument("--map-fix", type=float, nargs=4, metavar=("RATE", "LATE", "SD", "MISS"), help="positions from a map of the room: [1/s] [s] [m] and the share "
+                    "of 0.3 s stretches without any (as measured: 5 0.28 0.02 0.10)")
     ap.add_argument("--override", action="append", default=[])
     ap.add_argument("--out", help="directory: summary.json, and per flight the tool's own log and the true path")
     ap.add_argument("--frames-dir", help="write every fourth picture here")

@@ -4,7 +4,7 @@ Skipped when build/sils-app/emu_vehicle is missing (sim/sils_app/build.sh builds
 import numpy as np
 import pytest
 
-from stampfly_fpv.sils_link import REPO, SilsVehicle, proto
+from stampfly_fpv.sils_link import AUTHORS_PARAMS, REPO, SilsVehicle, proto
 
 pytestmark = pytest.mark.skipif(not (REPO / "build" / "sils-app" / "emu_vehicle").exists(),
                                 reason="SILS app not built (sim/sils_app/build.sh)")
@@ -192,3 +192,17 @@ def test_the_air_holds_it_back_as_measured():
             fast[drag] = float(np.hypot(*v.truth["vel"][:2]))
     # after T at a constant tilt: (1 - exp(-T k)) / (T k) of the speed without the air, 0.61 for 1 s and 1.1
     assert 0.5 < fast["1.1"] / fast[None] < 0.75
+
+
+def test_as_heavy_as_the_real_vehicle_it_hovers_at_the_real_throttle(tmp_path):
+    """The simulated vehicle weighs 37 g, the author's with the XIAO 46.7 g; nine flights hover at 0.49 to 0.52 N ordered, 77 to 84 % duty."""
+    (tmp_path / "params.txt").write_text(AUTHORS_PARAMS)
+    with SilsVehicle(mass=0.0467, env={"SILS_EMU_THRUST_EFF": "0.94", "SILS_EMU_PARAMS_FILE": str(tmp_path / "params.txt")}) as v:
+        assert v.takeoff()
+        v.idle(3.0)
+        ordered, duty = [], []
+        for _ in range(50):
+            v.idle(0.02)
+            ordered.append(v.telem.thrust_n)
+            duty.append(np.mean(v.telem.motor))
+    assert 0.47 < np.mean(ordered) < 0.54 and 740 < np.mean(duty) < 860, (np.mean(ordered), np.mean(duty))
