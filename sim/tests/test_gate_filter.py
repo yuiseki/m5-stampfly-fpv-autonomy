@@ -1053,6 +1053,7 @@ def test_what_carries_it_beside_its_tilt_is_learned_from_the_map_and_known_when_
         told = 0.10 * np.sin(1.5 * t)                                   # it goes to and fro
         v[1] += 0.02 * 9.81 * np.tan(told + b)
         v[1] -= 0.02 * 9.81 * np.tan(b)                                 # held in place by its pilot, who leans against it
+        v[1] -= 0.02 * 1.1 * v[1]                                       # and by the air
         p = p + 0.02 * v
         f.order(t, told - b, 0.0, 0.0, lift=1.0)
         f.telemetry(t, np.array([told - b, 0.0, 0.0]), v + rng.normal(0, 0.15, 3) * [1, 1, 0], f.hgate)
@@ -1063,3 +1064,29 @@ def test_what_carries_it_beside_its_tilt_is_learned_from_the_map_and_known_when_
             errs.append(abs(f.state(t).p[1] - p[1]))
     assert f.state(6.98).pull[1] == pytest.approx(9.81 * np.tan(b), abs=0.10)
     assert np.mean(errs) < 0.08
+
+
+@pytest.mark.parametrize("careful, most", [(True, 0.07), (False, None)])
+def test_with_corners_alone_it_keeps_its_place_for_a_second_without_any(careful, most):
+    """Corners for 4 s, then none for 1 s, with the velocity and the tilt as wrong as on a real flight."""
+    off = []
+    for seed in range(8):
+        g, f, b, x = np.random.default_rng(seed), GateFilter(CFG), np.radians(1.2) * (-1) ** seed, np.zeros(2)
+        f.careful = careful
+        for i in range(1, 251):
+            t = 0.02 * i
+            p = np.array([-1.1, 0.10 * np.sin(1.5 * t), 0.0])
+            v, a = np.array([0.0, 0.15 * np.cos(1.5 * t), 0.0]), -0.225 * np.sin(1.5 * t)
+            roll = np.arctan((a + 1.1 * v[1]) / 9.81)                    # against the air as well
+            x = x * np.exp(-1 / 3) + 0.15 * np.sqrt(1 - np.exp(-2 / 3)) * g.normal(0, 1, 2)
+            f.order(t, roll - b, 0.0, 0.0, lift=1.0)
+            f.telemetry(t, np.array([roll - b, 0.0, 0.0]), v + np.r_[x, 0.0] + g.normal(0, 0.03, 3), f.hgate)
+            uv, _ = GC.project(f.P, p + body_rot(roll, 0, 0) @ f.off, body_rot(roll, 0, 0) @ camera_rot(-0.2, 0.0), f.cam)
+            f.frame(t - 0.02, uv + g.normal(0, 1.5, uv.shape), np.ones(8, bool) if t < 4.0 else np.zeros(8, bool))
+        off.append(abs(f.state(5.0).p[1] - p[1]))
+    if careful:
+        assert np.mean(off) < most, off
+    test_with_corners_alone_it_keeps_its_place_for_a_second_without_any.__dict__.setdefault("seen", {})[careful] = np.mean(off)
+    seen = test_with_corners_alone_it_keeps_its_place_for_a_second_without_any.seen
+    if len(seen) == 2:
+        assert seen[True] < 0.7 * seen[False], seen

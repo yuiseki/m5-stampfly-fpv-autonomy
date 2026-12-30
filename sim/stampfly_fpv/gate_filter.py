@@ -84,6 +84,7 @@ BLIND, DRIFT = 0.6, 0.15     # after so many seconds without a corner the positi
 # [m/s] how far one row of the vehicle's velocity is off, [m/s per root s] and what the tilt does not explain, with a map: found on the paths of
 # simulated laps with the errors of a real flight (0.15 m/s for 0.06 s). 90 % of the positions within 5.3 cm, not 8.5
 FLOW_WITH_MAP = 1.2, 0.2
+DRAG = 1.1                   # [1/s] of a real flight (2026-12-29 09:21), its path by camera and room map: acceleration = 1.14 tilt - 1.14 speed
 PULL_SD, PULL_WALK = 0.35, 0.05    # [m/s2] a tilt wrong by 2 deg; [m/s2 per root s]
 FLOW_SD, FLOW_TAU = 0.10, 3.0  # [m/s], [s] the slow error of the flow velocity: seen while the gate is in view, it is taken off after
 MOUNT, MOUNT_SD = np.radians([-12.0, 0.0]), np.radians([6.0, 3.0])     # the camera's pitch and roll in the body, as six flights had them:
@@ -137,6 +138,9 @@ class GateFilter:
         # the vehicle tells a floor that changes from a movement of its own (firmware/app/floor_step.hpp from 2026-12-28 on): its climb
         # rate holds everywhere, so a range has to fit what the filter knows much better before it counts
         self.steady_climb = bool((cfg.get("estimator") or {}).get("steady_climb", False))
+        # its velocity and its tilt believed as far as measured on real flights, and what the tilt is wrong by learned: with a map always, with
+        # the gate's corners alone if asked for (it has not flown so). It is then to be told the orders with their lift
+        self.careful = bool(cfg["estimator"].get("careful", False))
         self.same = SAME_STEADY if self.steady_climb else SAME
         self.edges = (t["front"], t["back"], t["side"]) if self.stand is not None and "shape" in t and self.steady_climb else None
         # course.floor_boxes: what else lies on the floor, and where: [from, to (behind the gate's plane), from, to (to its right), height] each.
@@ -325,7 +329,7 @@ class GateFilter:
     def _put(self, now, r, what=""):
         """The vehicle is r [m] farther behind the gate's plane at `now` than the filter has it."""
         self.events.append((what, now, float(r)))
-        if now - self.last_map < MAP_FRESH:                    # the map knows better than an edge below, that may be another's
+        if self.careful or now - self.last_map < MAP_FRESH:    # the map (or its own reckoning, by then) knows better than an edge below, that may be another's
             return
         H = np.zeros(N)
         H[PU], H[VU] = 1.0, max(now - self.t, 0.0)
@@ -482,7 +486,7 @@ class GateFilter:
         """Predict from t0 to t1 in steps of at most 20 ms, with the velocity and height corrections if asked."""
         x, C = x.copy(), C.copy()
         n = max(1, int(np.ceil((t1 - t0) / 0.02))) if t1 > t0 else 0
-        flow, push = FLOW_WITH_MAP if t0 - self.last_map < MAP_FRESH else (0.15, 0.6)
+        flow, push = FLOW_WITH_MAP if self.careful or t0 - self.last_map < MAP_FRESH else (0.15, 0.6)
         for i in range(n):
             dt = (t1 - t0) / n
             _, att, vel, h, trust_h, trust_climb, down_range, floor = self._at(t0 + (i + 0.5) * dt)
@@ -491,6 +495,8 @@ class GateFilter:
             a = -G / down * R[:2, 2]                                    # level flight: the thrust carries the weight
             cy, sy = np.cos(att[2] + x[PSI]), np.sin(att[2] + x[PSI])
             a = a + np.array([cy * x[AX] - sy * x[AY], sy * x[AX] + cy * x[AY]])
+            if self.careful or self.last_map > -np.inf:
+                a = a - DRAG * x[3:5]
             F = np.eye(N)
             F[PU, VU] = F[PV, VV] = F[PW, VW] = dt
             F[VU, PSI], F[VV, PSI] = -a[1] * dt, a[0] * dt
@@ -502,8 +508,10 @@ class GateFilter:
             lift = self._lift(tm)
             if lift is not None:                                     # no level flight: the throttle is a policy's
                 x[VW] += G * (1.0 - lift * R[2, 2]) * dt
+            if self.careful or self.last_map > -np.inf:
+                F[VU, VU] = F[VV, VV] = 1.0 - DRAG * dt
             q = np.zeros(N)
-            if self.last_map > -np.inf:
+            if self.careful or self.last_map > -np.inf:
                 q[AX] = q[AY] = PULL_WALK ** 2 * dt
             q[VU] = q[VV] = push ** 2 * dt
             q[VW] = 1.0 ** 2 * dt
@@ -734,6 +742,8 @@ class GateFilter:
             sd[[PU, PV, PSI]] = 0.2, 0.4, np.radians(25)
         if self.mount_known is not None:
             x[[MP, MR]], sd[[MP, MR]], self.locked, self.sharp = self.mount_known, np.radians(0.3), True, LOCK_AFTER
+        if self.careful:
+            sd[[AX, AY]] = PULL_SD
         self.x, self.C, self.t, self.last_fix = x, np.diag(sd ** 2), t, t
         self.starts = []
 

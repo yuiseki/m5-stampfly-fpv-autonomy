@@ -29,7 +29,7 @@ def tell_orders(tracker, now, out, guide):
     """What the vehicle is told, for the filter: with positions from a room map, that come late, it has to go by the orders until then. A
     policy that works the throttle (no guide) moves the vehicle up and down faster than they come: hence the lift. Without a map nothing
     changes: the filter was tried on real flights as it is."""
-    if tracker is None or getattr(tracker, "room", None) is None:
+    if tracker is None or getattr(tracker, "room", None) is None and not getattr(tracker.filter, "careful", False):
         return
     lift = None if guide or not getattr(tracker, "hover", None) else out[0] / tracker.hover
     tracker.filter.order(now, np.radians(30.0) * out[1], np.radians(30.0) * out[2], 5.0 * out[3], lift=lift)

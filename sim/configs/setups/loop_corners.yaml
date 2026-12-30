@@ -1,0 +1,15 @@
+# Laps round one gate with the vehicle's position from the gate's corners alone: no map of the room, no second computer. What the
+# laps with the map taught (docs/sim/room-map.md) holds here too: the cone, the yaw torque and the hover throttle as measured, and
+# a filter that believes the vehicle's velocity and tilt only as far as real flights allow (estimator.careful). While no corner is
+# in view the place is reckoned: on a real flight that errs by 0.054 m/s over a second and 0.038 over two.
+base: loop_room_map.yaml
+estimator:
+  background: false
+  careful: true
+  coast_velocity: 0.065         # as measured (above); 0.12 for 0.8 s before
+  coast_time: 1.0
+  wander: 0.033
+  wander_time: 0.5
+  velocity: 0.09
+reward:
+  perception: 0.05
