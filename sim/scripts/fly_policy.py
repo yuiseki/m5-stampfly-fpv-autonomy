@@ -217,7 +217,7 @@ def gate_phase(a, pilot, tracker, hover):
     if a.round:
         return RoundPhase(pilot, tracker, hover, a.duration, tracker.half, a.hand_over, laps=a.laps, side=1 if a.round == "right" else -1,
                           back=dict(zip(("behind", "beside", "front", "speed", "glance"), a.way)), leave=a.leave, turn=a.turn)
-    return GatePhase(pilot, tracker, hover, a.duration, tracker.half, a.hand_over, laps=a.laps)
+    return GatePhase(pilot, tracker, hover, a.duration, tracker.half, a.hand_over, laps=a.laps, beside=0.45 if a.land_at and a.laps > 1 else None)
 
 
 def main_gate(a):

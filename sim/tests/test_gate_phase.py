@@ -213,3 +213,16 @@ def test_a_policy_told_its_hover_throttle_and_how_long_it_is_blind_is_told_so_in
             Rg.T @ np.asarray(V.quat_to_rot(s.body.quat)), np.asarray(s.body.omega))
     assert np.allclose(pl.observe(*args), np.asarray(env.state_obs(s)), atol=1e-4)
     assert np.allclose(pl.act(*args), want, atol=2e-3)
+
+
+def test_after_the_last_pass_the_policy_flies_on_until_it_is_beside_the_gate(checkpoint):
+    """Taken from it 0.15 m behind the gate, already banked into its turn, the vehicle was carried back into the post: 4 of 96 simulated flights.
+    The turn is what the policy can do."""
+    tr = Tracker(state(-0.5))
+    phase = GatePhase(StatePilot(checkpoint, 0.78), tr, 0.7, 60.0, 0.205, hand_over=0.15, laps=2, no_brake=None, lane=None, beside=0.45)
+    ends = []
+    way = [(-0.5, 0.0), (0.05, 0.0), (0.2, 0.2), (0.1, 0.6), (-0.5, 0.4), (-0.4, 0.0), (0.05, 0.0), (0.2, 0.2), (0.15, 0.40), (0.1, 0.50)]
+    for i, (u, v) in enumerate(way):
+        tr.s = state(u, v=v)
+        ends.append(phase.step(0.1 * i, TELEM)[0] == "end")
+    assert ends == [False] * 9 + [True] and phase.passes == 2

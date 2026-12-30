@@ -9,9 +9,9 @@ class LandPhase:
     above the floor; the motors' stop is the caller's. The same protocol as GatePhase; "end" with "down at home". The way there leads
     round the gate's post: behind the gate the vehicle first gets clear of it."""
 
-    def __init__(self, tracker, hover, home, hgate, floor=0.0, rate=0.3, low=0.15, near=0.12, slow=0.25, timeout=12.0, clear=0.20):
+    def __init__(self, tracker, hover, home, hgate, floor=0.0, rate=0.3, low=0.15, near=0.12, astray=0.18, slow=0.25, timeout=15.0, clear=0.20):
         self.tracker, self.hover, self.home, self.hgate = tracker, hover, np.asarray(home, float), hgate
-        self.floor, self.rate, self.low, self.near, self.slow, self.timeout, self.clear = floor, rate, low, near, slow, timeout, clear
+        self.floor, self.rate, self.low, self.near, self.slow, self.timeout, self.clear, self.astray = floor, rate, low, near, slow, timeout, clear, astray
         self.send, self.t0, self.n0, self.down, self.sum, self.last = True, None, tracker.n, None, np.zeros(3), None
 
     @property
@@ -31,6 +31,8 @@ class LandPhase:
             off = self.home - p[:2]
             if np.hypot(*off) < self.near and np.hypot(*v[:2]) < self.slow:
                 self.down = now
+        if self.down is not None and up > self.low and np.hypot(*(self.home - p[:2])) > self.astray:
+            self.down, self.level = None, p[2]                                       # carried off: back over the place first, at this height
         if self.down is not None and up <= self.low:
             return "end", "down at home", info
         if now - self.t0 >= self.timeout:

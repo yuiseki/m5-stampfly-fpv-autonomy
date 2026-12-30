@@ -96,3 +96,15 @@ def test_right_behind_the_gate_a_tilt_carries_it_neither_into_the_post_nor_the_o
         near = (high[:, 0] < 0.035 + 0.06) & (np.abs(high[:, 1]) > 0.2125 - 0.06)
         assert why == "down at home" and not near.any(), (late, why)
         assert way[:, 1].min() > -0.16, (late, way[:, 1].min())
+
+
+def test_carried_off_on_the_way_down_it_waits_until_it_is_over_the_place_again():
+    """Three of 96 simulated flights came down 0.3 m beside the place, on the end of a treadmill."""
+    seen = []
+    s = SimpleNamespace(p=np.array([0.45, 0.60, 0.0]), v=np.zeros(3), yaw=0.0, age=0.0)
+    f = LandPhase(SimpleNamespace(n=0, state=lambda now: s, filter=SimpleNamespace(used=0)), 0.8, (0.45, 0.60), 0.86)
+    for i, v in enumerate([0.60] * 5 + [0.35] * 5 + [0.58] * 5):
+        s.p = np.array([0.45, v, 0.2 if i else 0.0])
+        kind, out, _ = f.step(0.02 * i, None)
+        seen.append(f.down is not None)
+    assert seen == [True] * 5 + [False] * 5 + [True] * 5

@@ -100,6 +100,7 @@ def main():
                     "gate frame [m], its rotation there, row by row), every 0.02 s: to draw the room as seen from there")
     ap.add_argument("--land", type=float, nargs=2, metavar=("U", "V"), help="[m] with --laps: after the last pass down to the floor at this place "
                     "beside the gate (stampfly_fpv/landing.py); a flight only counts when it is down there")
+    ap.add_argument("--beside", type=float, help="[m] with --land: the policy flies its turn on until it is so far beside the gate's middle")
     ap.add_argument("--drain", type=float, default=0.0, help="[V/s] the battery's open-circuit voltage falls by this")
     ap.add_argument("--flow-jumps", type=float, default=0.0, help="[m/s] std of an error of the vehicle's horizontal velocity that lasts 0.06 s. "
                     "0.15 is what a real flight showed against its path by camera and room map (2026-12-29 09:21; off by 0.14, 0.08, 0.05 m/s "
@@ -286,7 +287,7 @@ def main():
             now[0] += 0.02
         found = now[0]
         if gate_ready(tr.state(), env.half):
-            phase = GatePhase(pilot, tr, float(dom.hover_thr) + a.hover_error, a.duration * a.laps, env.half, a.hand_over, laps=a.laps, back_lift=a.back_lift, no_brake_below=a.no_brake_below, **(dict(no_brake=None) if a.no_brake_ban else {}), **(dict(lane=None) if a.no_lane else {}))
+            phase = GatePhase(pilot, tr, float(dom.hover_thr) + a.hover_error, a.duration * a.laps, env.half, a.hand_over, laps=a.laps, back_lift=a.back_lift, no_brake_below=a.no_brake_below, **(dict(no_brake=None) if a.no_brake_ban else {}), **(dict(lane=None) if a.no_lane else {}), beside=a.beside)
             if a.round:
                 phase = RoundPhase(pilot, tr, float(dom.hover_thr), 20.0 * a.laps, env.half, a.hand_over, laps=a.laps, side=int(env.loop_side),
                                    back=dict(zip(("behind", "beside", "front", "speed", "glance"), a.way)), leave=a.leave, turn=a.turn)
