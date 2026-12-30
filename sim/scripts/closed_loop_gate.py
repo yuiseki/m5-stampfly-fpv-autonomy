@@ -102,7 +102,8 @@ def main():
                     "beside the gate (stampfly_fpv/landing.py); a flight only counts when it is down there")
     ap.add_argument("--drain", type=float, default=0.0, help="[V/s] the battery's open-circuit voltage falls by this")
     ap.add_argument("--flow-jumps", type=float, default=0.0, help="[m/s] std of an error of the vehicle's horizontal velocity that lasts 0.06 s. "
-                    "In 11 real flights its change in 0.06 s missed what the tilt explains by 0.14 (median) and 0.36 m/s (90 %%): 0.14 gives 0.20 and 0.36")
+                    "0.15 is what a real flight showed against its path by camera and room map (2026-12-29 09:21; off by 0.14, 0.08, 0.05 m/s "
+                    "over 0.1, 0.3, 1 s)")
     ap.add_argument("--map-offset", type=float, default=0.0, help="[m] with --map-fix: the gate stands this far (std per axis, another "
                     "offset every episode) from where the map has it: it was moved after the map was made, or measured wrongly in it")
     ap.add_argument("--map-fix", type=float, nargs=4, metavar=("RATE", "LATE", "SD", "MISS"), help="[1/s] [s] [m] [share] the camera's position from "

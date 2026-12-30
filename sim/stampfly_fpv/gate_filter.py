@@ -378,8 +378,8 @@ class GateFilter:
     def position(self, t, cam, sd=0.03):
         """Where the camera was at t in the gate frame, from something other than the gate (pictures matched against a
         map of the room). It may be older than the filter's time: the filter's velocity carries the difference."""
+        self.map_at = t, np.asarray(cam, float)                     # for the start
         if self.x is None or len(self.tel) < 2:
-            self.map_at = t, np.asarray(cam, float)                 # for the start
             return False
         att = self._at(t)[1]
         p = np.asarray(cam, float) - body_rot(att[0], att[1], att[2] + self.x[PSI]) @ self.off
@@ -625,6 +625,8 @@ class GateFilter:
 
         tilt, sd = body_rot(att[0], att[1], 0.0), self.pixel_std
         off = tilt @ self.off
+        # where the map has the camera: without it a few corners from the side give place and heading wrong together
+        there = self.map_at[1] if self.map_at is not None and abs(t - self.map_at[0]) < 1.0 and not self.go_on else None
 
         def misfit(q, P, uv):
             """In standard deviations, for each of the rows of q (M, 6): the corners (2 each), then the mounting angles."""
@@ -639,7 +641,11 @@ class GateFilter:
             z = np.maximum(c[..., 2], 1e-3)
             u, v = GC.distort(c[..., 0] / z, c[..., 1] / z, self.cam)
             e = np.where((c[..., 2] > 1e-3)[..., None], np.stack([u, v], -1), -1e4) - uv
-            return np.concatenate([np.clip(e, -400.0, 400.0).reshape(len(q), -1) / sd, ((q - prior) * w)[:, 4:]], 1)
+            parts = [np.clip(e, -400.0, 400.0).reshape(len(q), -1) / sd]
+            if there is not None:
+                cam = q[:, :3] + np.stack([cy * off[0] - sy * off[1], sy * off[0] + cy * off[1], np.full(len(q), off[2])], -1)
+                parts.append((cam - there) / 0.05)
+            return np.concatenate([*parts, ((q - prior) * w)[:, 4:]], 1)
 
         def fit(q, idx):
             P, seen = self.P[idx], uv[idx]
@@ -669,8 +675,10 @@ class GateFilter:
                 p, B = F @ (-C.T @ tr).ravel() + np.array([self.P[0, 0], 0.0, 0.0]), F @ C.T @ _AXES.T
                 if np.isfinite(p).all() and -4.0 < p[0] < -0.1:
                     begin.append(np.r_[p, np.arctan2(B[1, 0], B[0, 0]), prior[4:]])
+            if there is not None and q is None:                                             # and any heading may be the one
+                begin += [np.r_[there, a, prior[4:]] for a in np.radians([-50.0, -25.0, 0.0, 25.0, 50.0])]
             cost, q, e = min((fit(b, idx) for b in begin), key=lambda c: c[0])
-            px = np.linalg.norm(e[:-2].reshape(-1, 2), axis=1) * self.pixel_std
+            px = np.linalg.norm(e[:2 * len(idx)].reshape(-1, 2), axis=1) * self.pixel_std
             fits = np.sqrt((px ** 2).mean()) < 6.0 and np.abs(e[-2:]).max() < 3.0
             if fits and (px.max() < 3 * self.pixel_std or len(idx) == min_corners):
                 if q[0] > -0.15 - self.off[0]:
@@ -744,7 +752,12 @@ class GateFilter:
             # ... but from straight in front, with (nearly) all of them there and none that fits, what is wrong is where it thinks the
             # camera looks: learned from the first images together with a wrong height
             front = self.x[PU] < -0.5 and abs(self.x[PV]) < 0.5 * abs(self.x[PU])
-            self.askew = self.askew + 1 if front and use.sum() >= 7 and self.used <= 2 else 0
+            self.askew = self.askew + 1 if front and use.sum() >= (7 if self.go_on else 4) and self.used <= 2 else 0
+            if self.askew >= REFUSED and not self.go_on:       # before the policy flies: begin again, now that the map says from where
+                tel, n, m, at = self.tel, self.restarts + 1, self.moved, self.map_at
+                self.reset()
+                self.tel, self.restarts, self.moved, self.map_at, self.mount_known = tel, n, m, at, None
+                return
             if self.askew >= REFUSED:
                 self.askew, self.sharp, self.mounts, self.locked, self.mount_known = 0, 0, [], False, None
                 j = [MP, MR]

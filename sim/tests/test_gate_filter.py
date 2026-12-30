@@ -707,6 +707,7 @@ def with_fixes(end, blind, rate=8.0, late=0.15, noise=0.02, wrong=None, seed=3, 
         tel = fl.telemetry(t)
         tel["height"] -= floor * (blind[0] < t < blind[1])          # something stands under it there
         f.telemetry(**tel)
+        f.go_on = false is not None and t > blind[0]                # the policy flies by then: no beginning again
         while (k + 1) / 41 + fl.latency <= t:
             k += 1
             uv, use = fl.corners(k / 41)
@@ -718,7 +719,7 @@ def with_fixes(end, blind, rate=8.0, late=0.15, noise=0.02, wrong=None, seed=3, 
         while rate and (j + 1) / rate + late <= t:
             j += 1
             tc = j / rate
-            if blind[0] < tc < blind[1] or offset is not None:          # with an offset: all the time, as in a flight
+            if blind[0] < tc < blind[1] or offset is not None or false is not None:          # with an offset: all the time, as in a flight
                 p, _, a = fl.truth(tc)
                 cam = p + body_rot(a[0], a[1], a[2] + fl.psi) @ np.array(CFG["vehicle"]["camera"]["position"])
                 f.position(tc, cam + rng.normal(0, noise, 3) + (wrong if wrong is not None and j % 5 == 0 else 0.0)
@@ -790,7 +791,8 @@ def test_what_looks_like_corners_does_not_move_it_while_the_map_says_where_it_is
     doubted itself and went over to them: 88 cm wrong, with positions from the map arriving all the time (closed loop,
     lap 2 of a flight, 2026-12-30)."""
     e = with_fixes(8.0, (4.5, 9.0), false=np.array([150.0, -60.0]))
-    assert np.abs(e[e[:, 0] > 4.5][:, 1:4]).max() < 0.08
+    off = np.abs(e[e[:, 0] > 4.5][:, 1:4])
+    assert off[:, :2].max() < 0.05 and off[:, 2].max() < 0.10        # (the height: from late positions alone, without the throttle)
 
 
 def hovering(at, sd=0.02):
@@ -994,3 +996,26 @@ def test_with_the_place_right_and_every_corner_refused_it_is_the_cameras_mount_t
         seen.append(f.used)
     assert min(seen[-20:]) >= 6 and abs(np.degrees(f.x[7]) + 11.0) < 1.5
     assert np.abs(f.x[:3] - true).max() < 0.04
+
+
+@pytest.mark.parametrize("true, yaw", [([-0.95, 0.0, 0.15], -8.0), ([-1.37, -0.11, 0.37], -11.0), ([-1.20, 0.15, 0.10], 18.0)])
+def test_begun_with_a_wrong_heading_it_begins_again_from_where_the_map_has_it(true, yaw):
+    """Two of 96 simulated flights never began: from five corners the first images had given a place 0.4 m off and a heading 17 deg off that go
+    together (Lean: MapOffset, ambiguous_iff). The map put the place right; with the heading wrong no corner fitted ever after."""
+    true, f = np.array(true), GateFilter(CFG)
+    Rb, mount = body_rot(0.0, 0.0, np.radians(yaw)), np.radians([-11.0, -1.0])
+    for i in range(1, 120):
+        t = 0.02 * i
+        f.telemetry(t, np.zeros(3), np.zeros(3), f.hgate - true[2])
+        if i == 10:                                                      # what those images gave
+            f.x, f.C, f.t, f.last_fix = np.zeros(N), np.diag(np.full(N, 0.02)) ** 2, t - 0.02, t - 0.02
+            f.x[:3], f.x[6], f.x[7:9], f.x[9] = true + [0.05, 0.4, 0.0], np.radians(yaw - 17.0), mount, 0.8
+        if i > 10:
+            uv, z = GC.project(f.P, true + Rb @ f.off, Rb @ camera_rot(*mount), f.cam)
+            use = (z > 0.03) & (uv > 0).all(1) & (uv < [639, 479]).all(1)
+            assert use.sum() >= 4
+            f.frame(t - 0.02, uv, use)
+        if i % 6 == 0:
+            f.position(t - 0.12, true + Rb @ f.off)
+    assert f.ready and f.used >= 4
+    assert np.abs(f.x[:3] - true).max() < 0.05 and abs(np.degrees(f.x[6]) - yaw) < 4.0
