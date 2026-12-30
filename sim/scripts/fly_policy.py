@@ -79,7 +79,8 @@ def parse_args(argv=None):
     ap.add_argument("--hand-over", type=float, default=0.3, help="[m] behind the gate: position hold takes over")
     ap.add_argument("--room-positions", metavar="BIND", help="listen here (0.0.0.0:5612) for positions from a map of the room: scripts/room_map.py serve")
     ap.add_argument("--land-at", type=float, nargs=2, metavar=("U", "V"), help="[m] after the last pass down to the floor at this place beside the gate "
-                    "(behind it, to its right), with a policy that works the throttle itself")
+                    "(behind it, to its right), with a policy that works the throttle itself. U < 0, in front of it: the policy flies on until it "
+                    "sees the gate again, and the vehicle looks at it on the way down (setup loop_corners, no map of the room)")
     ap.add_argument("--find-timeout", type=float, default=12.0, help="[s] in the hold to find the gate, or land")
     ap.add_argument("--telem-to", nargs="?", const="127.0.0.1:5612", metavar="HOST:PORT",
                     help="pass every telemetry frame on to a dashboard on this computer (python -m dashboard --telem)")
@@ -217,13 +218,25 @@ def gate_phase(a, pilot, tracker, hover):
     if a.round:
         return RoundPhase(pilot, tracker, hover, a.duration, tracker.half, a.hand_over, laps=a.laps, side=1 if a.round == "right" else -1,
                           back=dict(zip(("behind", "beside", "front", "speed", "glance"), a.way)), leave=a.leave, turn=a.turn)
-    return GatePhase(pilot, tracker, hover, a.duration, tracker.half, a.hand_over, laps=a.laps, beside=0.45 if a.land_at and a.laps > 1 else None)
+    return GatePhase(pilot, tracker, hover, a.duration, tracker.half, a.hand_over, laps=a.laps, seen=in_front(a), beside=0.45 if a.land_at and a.laps > 1 and not in_front(a) else None)
+
+
+def in_front(a):
+    """Down in front of the gate, with the gate in view: where a vehicle that has only its corners knows best where it is."""
+    return bool(a.land_at) and a.land_at[0] < 0
+
+
+def land_phase(a, tracker, hover):
+    return LandPhase(tracker, hover, a.land_at, tracker.filter.hgate, look=in_front(a))
 
 
 def main_gate(a):
     from stampfly_fpv.gate_tracker import IMAGE, GateTracker, corner_finder
     if not a.corners:
         print("refused: --gate-policy needs --corners")
+        return 2
+    if in_front(a) and a.laps < 2:
+        print("refused: --land-at in front of the gate needs --laps 2 or more, for the policy to fly back round it")
         return 2
     cfg = config.load(overrides=[f"setup={a.setup}"])
     print("loading the corner network and the state policy", flush=True)
@@ -486,8 +499,8 @@ def fly(a, link, pilot, frames, log, interrupts, tracker=None):
                                     speed_limit=a.speed_limit)
             why, n = run_phase(phase, link, log, guard, lambda: interrupts[0] > 0)
             if why.startswith("through the gate") and a.land_at and not getattr(pilot, "guide", False):
-                down, _ = run_phase(LandPhase(tracker, hover, a.land_at, tracker.filter.hgate), link, log, guard, lambda: interrupts[0] > 0, name="land")
-                print("beside the gate:", down, flush=True)
+                down, _ = run_phase(land_phase(a, tracker, hover), link, log, guard, lambda: interrupts[0] > 0, name="land")
+                print("in front of the gate:" if in_front(a) else "beside the gate:", down, flush=True)
                 why = down if down == "ctrl-c" else f"{why}, {down}"
             if why.startswith("through the gate") and getattr(pilot, "guide", False):
                 on, _ = run_phase(LeavePhase(pilot, tracker), link, log, guard, lambda: interrupts[0] > 0, name="leave")

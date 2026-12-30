@@ -133,3 +133,36 @@ def test_laps_are_passed_on_and_the_free_space_is_kept(monkeypatch, tmp_path, ca
     assert went[0] == 3 and link.said == ["land"], out
     went, link, out = rehearse(monkeypatch, tmp_path, capsys, laps=3, keep=(0.9, 1.1, 0.25, 1.1))     # it stands 1.0 m in front
     assert not went and "out of the free space" in out and link.said == ["land"]
+
+
+def orders(monkeypatch, land_at, laps=3):
+    said = {}
+    monkeypatch.setattr(fly, "GatePhase", lambda *_, **k: said.update(gate=k) or "gate")
+    monkeypatch.setattr(fly, "LandPhase", lambda *_, **k: said.update(land=k) or "land")
+    a = fly.argparse.Namespace(round=None, duration=36.0, hand_over=0.15, laps=laps, land_at=land_at)
+    tracker = types.SimpleNamespace(half=0.2, filter=types.SimpleNamespace(hgate=0.76))
+    fly.gate_phase(a, None, tracker, 0.5)
+    if land_at:
+        fly.land_phase(a, tracker, 0.5)
+    return said
+
+
+def test_down_in_front_of_the_gate_it_flies_on_until_it_sees_it_and_looks_at_it(monkeypatch):
+    said = orders(monkeypatch, [-1.05, 0.40])
+    assert said["gate"]["seen"] and said["gate"]["beside"] is None and said["land"]["look"]
+
+
+def test_down_behind_the_gate_it_only_gets_clear_of_it(monkeypatch):
+    said = orders(monkeypatch, [0.45, 0.60])
+    assert not said["gate"]["seen"] and said["gate"]["beside"] == 0.45 and not said["land"]["look"]
+    assert orders(monkeypatch, None)["gate"]["beside"] is None
+
+
+def test_down_in_front_needs_laps(capsys):
+    argv = ["--port", "x", "--gate-policy", "p", "--corners", "c", "--shadow", "--land-at", "-1.05", "0.4"]
+    assert fly.main(argv) == 2 and "--laps" in capsys.readouterr().out         # after a single pass nothing flies it back round
+
+
+def test_the_setup_for_laps_on_corners_alone_reckons_with_care():
+    cfg = fly.config.load(overrides=["setup=loop_corners"])
+    assert cfg["estimator"]["careful"] is True
