@@ -30,7 +30,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 import fly_policy as fly  # noqa: E402
-from stampfly_fpv import config, course as C, render as Rn, vehicle as V  # noqa: E402
+from stampfly_fpv import config, course as C, picture_delays as PD, render as Rn, vehicle as V  # noqa: E402
 from stampfly_fpv.deploy import StatePilot  # noqa: E402
 from stampfly_fpv.env import Env  # noqa: E402
 from stampfly_fpv.gate_tracker import IMAGE, GateTracker, corner_finder  # noqa: E402
@@ -138,6 +138,10 @@ class SimLink:
         self.Rg, self.gp = np.asarray(C.gate_rot(crs.yaw[0])), np.asarray(crs.pos[0])
         self.late, self.burst, self.queue, self.acks = 0.0, (0.0, 0.0), [], {}
         self.fixes, self.n_fix = [], 0
+        self.pictures = None
+        if a.delays:                          # from anywhere in the real flights on
+            d = PD.measured(a.delays)
+            self.pictures = PD.PictureQueue(d, fps=41.0, work=a.work, decode=PD.DECODE, start=int(np.random.default_rng([a.seed, a.episode, 14]).integers(len(d))))
         self.jump, self.jump_rng = np.zeros(2), np.random.default_rng([a.seed, a.episode, 13])
         self._pose()
 
@@ -193,8 +197,8 @@ class SimLink:
             self.tracker.telemetry(f)
         self._map(now)
         self._camera(now)
-        if len(self.poses) > 400:
-            del self.poses[:200]
+        while self.poses[0][0] < now - 2.0:                          # (one picture came 1.5 s late)
+            del self.poses[:50]
 
     def _watch(self, g):
         st = self.v.truth["state"]
@@ -229,12 +233,17 @@ class SimLink:
 
     def _camera(self, now):
         fps, lat = 41.0, float(self.dom.cam_latency) + self.a.extra_latency
-        new = None
-        while (self.k + 1) / fps + lat <= now:
+        new = looked = None
+        while not self.pictures and (self.k + 1) / fps + lat <= now:
             self.k += 1
             if self.rng.random() < max(float(self.dom.frame_drop), 1.0 - self.a.keep_frames):
                 continue
-            t = self.k / fps
+            looked = self.k
+        if self.pictures:
+            looked = (self.pictures.done(now) or [None])[-1]
+            self.k = self.pictures.i
+        if looked is not None:
+            t = looked / fps
             ts = np.array([p[0] for p in self.poses])
             i = int(np.clip(np.searchsorted(ts, t), 1, len(self.poses) - 1))
             (ta, pa, qa), (tb, pb, qb) = self.poses[i - 1], self.poses[i]
@@ -396,7 +405,10 @@ def main():
     ap.add_argument("--thrust-eff", type=float, nargs=2, default=[0.92, 0.98], help="the motors' thrust, 1: nominal; with this mass 0.94 hovers as the real one")
     ap.add_argument("--late", type=float, nargs=2, metavar=("EVERY", "DELAY"), help="[s] [s] now and then the telemetry comes up to DELAY late for 0.5 to 1.5 s")
     ap.add_argument("--late-unknown", action="store_true", help="... and the flight tool is not told how late")
-    ap.add_argument("--extra-latency", type=float, default=0.049, help="[s] of the pictures, on top of the set-up's. So they are 94 ms old (median) when the policy "
+    ap.add_argument("--delays", default=str(PD.MEASURED), help="how late every picture comes, as on 25 real flights (stampfly_fpv/picture_delays.py). '': all "
+                    "equally late, by --extra-latency, and --keep-frames of them")
+    ap.add_argument("--work", type=float, default=PD.WORK, help="[s] with --delays: corners and filter for one picture; the default is the Raspberry Pi 5's")
+    ap.add_argument("--extra-latency", type=float, default=0.049, help="[s] without --delays: of the pictures, on top of the set-up's. So they are 94 ms old (median) when the policy "
                     "first uses them, as in 22 real flights on the Raspberry Pi 5")
     ap.add_argument("--keep-frames", type=float, default=0.70, help="share of the camera's pictures the flight tool gets to look at (29 of 41 a second in the real flights)")
     ap.add_argument("--map-fix", type=float, nargs=4, metavar=("RATE", "LATE", "SD", "MISS"), help="positions from a map of the room: [1/s] [s] [m] and the share "

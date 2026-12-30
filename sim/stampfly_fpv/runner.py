@@ -183,7 +183,7 @@ class GatePhase:
         self.laps, self.passes, self.in_front, self.max_blind_loop = laps, 0, False, max_blind_loop
         self.pilot, self.tracker, self.duration, self.half = pilot, tracker, duration, half
         self.hand_over, self.clearance, self.max_blind, self.send = hand_over, clearance, max_blind, send
-        self.seen, self.sees = seen, 0        # ... or until it is in front of the gate again and sees it
+        self.seen, self.sees, self.saw = seen, 0, None       # ... or until it is in front of the gate again and sees it: so many pictures, the last taken then
         self.beside = beside                  # [m] after the last lap the policy flies its turn on until it is so far beside the gate's middle
         self.max_blind_pass = max_blind_pass
         # from this far in front of the gate on the policy cannot brake, unless it is faster than no_brake_below [m/s]
@@ -225,8 +225,14 @@ class GatePhase:
                 self.tracker.filter.go_on = True
         edge = self.edge_until is None or s.p[0] >= self.edge_until or getattr(self.tracker.filter, "edges", None) is None or self.tracker.filter.edge_t >= self.t0
         if self.seen and self.passes >= self.laps:
-            self.sees = self.sees + 1 if s.p[0] < -0.45 and s.age < 0.12 else 0
-            out = self.sees >= 2
+            # two pictures with the gate's corners, however late they come: "younger than 0.12 s" was never true with the gate in full
+            # view and pictures 0.12 s under way. Not seen, it goes round once more; then down it goes by its reckoning
+            front, taken = s.p[0] < -0.45, now - s.age
+            if not front:
+                self.sees, self.saw = 0, None
+            elif s.age < 0.4 and (self.saw is None or taken > self.saw + 0.01):
+                self.sees, self.saw = self.sees + 1, taken
+            out = front and (self.sees >= 2 or self.passes > self.laps)
         elif self.beside is not None and self.passes >= self.laps:
             out = abs(s.p[1]) > self.beside or s.p[0] < -0.3          # (or already in front of it again)
         else:

@@ -238,3 +238,51 @@ def test_with_corners_alone_the_policy_flies_on_until_it_sees_the_gate_again(che
         tr.s = state(u, v=v, age=age)
         ends.append(phase.step(0.1 * i, TELEM)[0] == "end")
     assert ends == [False] * 10 + [True] and phase.passes == 2
+
+
+def lap_phase(checkpoint, tr, laps=2):
+    return GatePhase(StatePilot(checkpoint, 0.78), tr, 0.7, 60.0, 0.205, hand_over=0.15, laps=laps, no_brake=None, lane=None, seen=True)
+
+
+def once_round(phase, tr, t):
+    """Through the gate and back in front of it, blind: the time then."""
+    for u, v, age in [(-0.5, 0.0, 0.1), (0.05, 0.0, 0.3), (0.2, 0.5, 0.6), (-0.3, 0.6, 1.5)]:
+        tr.s = state(u, v=v, age=age)
+        assert phase.step(t, TELEM)[0] != "end"
+        t += 0.4
+    return t
+
+
+@pytest.mark.parametrize("late", [0.09, 0.14, 0.25])
+def test_after_the_laps_pictures_that_come_late_show_the_gate_too(checkpoint, late):
+    """The rule asked for a picture younger than 0.12 s. With pictures 0.12 s and more under way, 4 of 24 simulated flights flew on for up to
+    four more laps with the gate in full view, until they touched something."""
+    tr = Tracker(state(-0.5))
+    phase = lap_phase(checkpoint, tr)
+    t = once_round(phase, tr, once_round(phase, tr, 0.0))
+    ends = []
+    for i in range(6):                                                         # a new picture on every second step
+        tr.s = state(-0.7, v=0.3, age=late + 0.02 * (i % 2))
+        ends.append(phase.step(t + 0.02 * i, TELEM)[0] == "end")
+    assert ends[:3] == [False, False, True]                                    # the second picture
+
+
+def test_one_picture_after_the_laps_is_not_enough_however_often_it_is_used(checkpoint):
+    tr = Tracker(state(-0.5))
+    phase = lap_phase(checkpoint, tr)
+    t = once_round(phase, tr, once_round(phase, tr, 0.0))
+    for i in range(8):
+        tr.s = state(-0.7, v=0.3, age=0.05 + 0.02 * i)
+        assert phase.step(t + 0.02 * i, TELEM)[0] == "sticks"
+
+
+def test_without_a_picture_of_the_gate_it_flies_one_more_lap_and_no_more(checkpoint):
+    tr = Tracker(state(-0.5))
+    phase = lap_phase(checkpoint, tr)
+    t = once_round(phase, tr, once_round(phase, tr, 0.0))
+    tr.s = state(-0.6, v=0.3, age=1.8)
+    assert phase.step(t, TELEM)[0] == "sticks"                                 # not seen: round once more
+    t = once_round(phase, tr, t + 0.1)
+    tr.s = state(-0.6, v=0.3, age=1.8)
+    kind, why, _ = phase.step(t, TELEM)
+    assert kind == "end" and why == "through the gate 3 times" and phase.passes == 3
