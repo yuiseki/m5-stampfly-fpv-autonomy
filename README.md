@@ -139,7 +139,7 @@ We do not publish the weights of the corner network and the policy that flew. We
 | [docs/flying.md](docs/flying.md) | Flying over ESP-NOW, the control modes, the safeguards, the settings we changed |
 | [docs/field.md](docs/field.md) | Flying anywhere with a Raspberry Pi, flashing in the field, radio problems |
 | [docs/sim/gate-state.md](docs/sim/gate-state.md) | The method: corners, state estimate, policy. How to train it and fly it |
-| [docs/sim/corner-laps.md](docs/sim/corner-laps.md) | Three to seven laps and a landing on the gate's corners alone, on the vehicle's firmware in the simulator. Flown once: three laps and a landing |
+| [docs/sim/corner-laps.md](docs/sim/corner-laps.md) | Three to seven laps and a landing on the gate's corners alone, on the vehicle's firmware in the simulator. Flown twice: once three laps and a landing, once a crash after the first pass |
 | [docs/sim/room-map.md](docs/sim/room-map.md) | Laps with the position from a map of the room (a 3D Gaussian splat): why the corners are not enough, what was measured, what is not done. Simulator only so far |
 | [docs/sim/flight-log.md](docs/sim/flight-log.md) | Every real flight of a policy, with failures and causes |
 | [docs/sim/setup.md](docs/sim/setup.md) | Simulator setup and commands |

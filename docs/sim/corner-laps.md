@@ -3,7 +3,7 @@
 English | [日本語](corner-laps.ja.md)
 
 Status 2026-12-31: three to seven laps through one gate and a landing, on the vehicle's firmware in a simulator, flown by the
-flight tool itself. Flown once on the real vehicle: three laps and a landing ([flight log](flight-log.md)). No map of the room and no second computer: the same corner detector as in
+flight tool itself. Flown twice on the real vehicle: once three laps and a landing, once a crash after the first pass ([flight log](flight-log.md)). No map of the room and no second computer: the same corner detector as in
 [gate-state.md](gate-state.md), which has flown on a Raspberry Pi 5 alone.
 
 [room-map.md](room-map.md) says that the corners are not enough. That was true of the filter and policies of that time: seven
@@ -117,7 +117,7 @@ number below 0 is the landing in front of the gate. Trained weights are not publ
 
 ## Not known
 
-- One real flight says nothing about the success rate, and why the vehicle spun on the way down is not known. Before it, on the Pi 5, two recorded flights played back in real time through the parts of the flight tool: the new filter takes 1 to 2 ms more per picture than
+- Two real flights say nothing about the success rate. In the second it probably reckoned itself too far behind the gate and touched the right post. Why the vehicle spun on the way down is not known. Before it, on the Pi 5, two recorded flights played back in real time through the parts of the flight tool: the new filter takes 1 to 2 ms more per picture than
   the one that has flown. Nothing was sent to a vehicle.
 - The corners come from drawn pictures. On real pictures the filter was tested by replaying flights, not in closed loop.
 - The drag is from one flight, the velocity error too.

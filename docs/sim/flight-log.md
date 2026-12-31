@@ -10,7 +10,7 @@ Every flight of a learned policy on the real vehicle, with the failures and what
 | 2026-12-26 | Position from the gate's corners | 3 of 7 passed |
 | 2026-12-27 | The same, computed on a Raspberry Pi 5 alone | 8 of 10 passed. The last two without touching the gate and without a sudden climb |
 | 2026-12-28 | Three laps through one gate | 11 flights. The tenth passed the gate three times in 15.6 s, then failed to land. The eleventh hit the gate after two passes |
-| 2026-12-31 | Three laps on the gate's corners alone ([how](corner-laps.md)) | 1 flight. Passed the gate three times and landed in front of it. The vehicle spun on the way down |
+| 2026-12-31 | Three laps on the gate's corners alone ([how](corner-laps.md)) | 2 flights. The first passed the gate three times and landed in front of it (it spun on the way down). The second passed once, touched the right post from behind and crashed |
 
 The program or its settings changed between flights, so none of these numbers is a success rate.
 
@@ -314,4 +314,12 @@ simulator 23 of 24 flights with the same arguments made three laps and landed.
 - It came down at (-0.91, 0.42) by its reckoning, told to at (-1.05, 0.40).
 - From 24.7 s on, about 0.6 m up, it turned against its orders, at 2.5 rad/s and near the floor at almost 6. M1 and M3 were at their limit, M2 and M4 at about 60 %: nothing was left to
   hold the heading with. The difference grew within the second before. Why is not known. The battery was at 3.82 V. It stayed level within 3 degrees and kept its place.
-- One flight says nothing about the success rate.
+
+### The second (17), same program and arguments
+
+- It passed once, at 1.9 s, and touched the right post from behind at about 3.1 s, turning to the right. It spun, touched something again at about 4.5 s and sped up to about 2 m/s, where
+  the vehicle's own limit ended stick mode. At about 5.7 s it fell to the floor and lay upside down.
+- In the video the post is right in front of it just before. The filter had it 0.39 m behind the gate. The stool was below it for longer than on the first pass of the flight before (0.68 and
+  0.38 s). Both say that the vehicle was nearer to the gate than it reckoned. By how much is not measured (from the size of the post, an estimate: 0.2 m or more).
+- One picture just before the touch moved the place 0.52 m to the side. That does not fit a post right beside it.
+- Of two flights one made three laps and landed.
