@@ -217,6 +217,7 @@ class GateFilter:
         self.map_until = -np.inf
         self.map_off, self.map_n, self.last_corners = np.zeros(3), 0, -np.inf
         self.apart, self.began, self.map_at, self.askew = -np.inf, None, None, 0
+        self.map_times = deque(maxlen=50)   # when the pictures were taken that it had a position of
         self.last_map, self.no_map = -np.inf, []        # no_map: the differences refused since the last one taken
         self.went = deque(maxlen=100)       # (from, to, change of velocity by tilt and throttle): the way back to a late position
         self.fixes = deque(maxlen=400)      # (t, chi2, taken) of every position from the map, for the log
@@ -226,7 +227,7 @@ class GateFilter:
 
     @property
     def ready(self):
-        return self.x is not None
+        return self.x is not None and bool(np.isfinite(self.x).all())
 
     @property
     def mount(self):
@@ -239,6 +240,8 @@ class GateFilter:
         on the same clock as the frames. tof: the downward sensor's range [m]. With it the height is the range and what
         lies under the vehicle: a sudden change of the range is a step of the floor (a treadmill, a mattress), which the
         vehicle's own height and climb rate take for a movement."""
+        if not np.isfinite([t, *att, *vel, height, 0.0 if tof is None else tof]).all():
+            return                                                    # (no comparison further down would refuse it)
         trust_h, trust_climb, down = True, True, None
         if tof is not None:
             down = float(tof) * np.cos(att[0]) * np.cos(att[1])
@@ -437,13 +440,17 @@ class GateFilter:
     def position(self, t, cam, sd=0.03):
         """Where the camera was at t in the gate frame, from something other than the gate (pictures matched against a
         map of the room). It may be older than the filter's time: the filter's velocity carries the difference."""
-        self.map_at = t, np.asarray(cam, float)                     # for the start
+        cam = np.asarray(cam, float)
+        if not np.isfinite([t, *cam]).all() or t in self.map_times:    # one picture is one piece of evidence, however often it is heard
+            return False
+        self.map_times.append(t)
+        self.map_at = t, cam                                       # for the start
         if self.x is None or len(self.tel) < 2:
             return False
         if self.C[AX, AX] == 0.0:
             self.C[AX, AX] = self.C[AY, AY] = PULL_SD ** 2           # from here on there is something to learn it from
         att = self._at(t)[1]
-        p = np.asarray(cam, float) - body_rot(att[0], att[1], att[2] + self.x[PSI]) @ self.off
+        p = cam - body_rot(att[0], att[1], att[2] + self.x[PSI]) @ self.off
         back = self.t - t
         r = p - (self.x[:3] - self._way_since(t))
         if np.linalg.norm(r) > MOVED:

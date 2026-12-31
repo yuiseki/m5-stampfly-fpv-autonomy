@@ -152,3 +152,65 @@ def test_with_corners_alone_it_looks_at_the_gate_on_its_way_down():
     assert f.step(0.04, None)[1][3] > 0.1
     g = LandPhase(SimpleNamespace(n=0, state=lambda now: s, filter=SimpleNamespace(used=8)), 0.8, (-1.05, 0.40), 0.86)
     assert g.step(0.0, None)[1][3] == 0.0
+
+
+def over_the_place(high=0.80, **k):
+    s = SimpleNamespace(p=np.array([-1.05, 0.40, 0.86 - high]), v=np.zeros(3), yaw=0.0, age=0.05)
+    return s, LandPhase(SimpleNamespace(n=0, state=lambda now: s, filter=SimpleNamespace(used=8)), 0.8, (-1.05, 0.40), 0.86, **k)
+
+
+def flying(mm=0, state="FLYING", inhibit=False):
+    return SimpleNamespace(tof_bottom_mm=mm, state_name=state, stick_inhibit=inhibit)
+
+
+def test_sticks_the_vehicle_refuses_are_not_sent_on():
+    """It went on ordering a descent that the vehicle, holding its place after a limit, did not hear (review of 2026-12-31)."""
+    for telem, why in ((flying(800, inhibit=True), "stick mode ended by the vehicle"), (flying(800, "IDLE_GROUND"), "left FLYING")):
+        _, f = over_the_place()
+        assert f.step(0.0, flying(800))[0] == "sticks"
+        kind, out, _ = f.step(0.02, telem)
+        assert kind == "end" and out.startswith(why)
+
+
+def test_with_corners_alone_it_does_not_come_down_for_long_without_seeing_any():
+    """Of 1405 simulated landings four went 3 s without a corner; one of them came down where it should."""
+    s, f = over_the_place(look=True)
+    s.age = 6.0                                                    # it began by its reckoning: from here on it has 3 s to see the gate
+    assert f.step(0.0, flying(800))[0] == "sticks" and f.step(2.9, flying(800))[0] == "sticks"
+    kind, out, _ = f.step(3.1, flying(800))
+    assert kind == "end" and out.startswith("no corner for")
+    s, f = over_the_place(look=True)
+    f.step(0.0, flying(800))
+    s.age = 0.5                                                    # seen again meanwhile
+    assert f.step(5.0, flying(800))[0] == "sticks"
+    s, f = over_the_place()                                        # behind the gate it sees none all the way down
+    f.step(0.0, flying(800))
+    s.age = 6.0
+    assert f.step(6.0, flying(800))[0] == "sticks"
+
+
+def test_a_floor_much_farther_down_than_reckoned_is_not_called_down():
+    s, f = over_the_place(0.30)
+    assert f.step(0.0, flying(300))[0] == "sticks"
+    s.p = np.array([-1.05, 0.40, 0.86 - 0.14])
+    kind, out, _ = f.step(0.02, flying(400))
+    assert kind == "end" and out != "down at home" and "0.40 m" in out
+    s, f = over_the_place(0.30)
+    f.step(0.0, flying(300))
+    s.p = np.array([-1.05, 0.40, 0.86 - 0.14])
+    assert f.step(0.02, flying(0))[:2] == ("end", "down at home")            # no reading says nothing
+
+
+def test_the_throttle_it_adds_up_for_is_the_one_it_sends():
+    """Tilted, the throttle is larger by 1 / (cos cos): at its limit, with the sum still growing (review of 2026-12-31)."""
+    s, f = over_the_place()
+    s.v, f.hover = np.array([0.45, 0.45, 0.0]), 0.90
+    f.down = -1.0
+    s.v[2] = 0.45                                                  # sinks faster than it should: more throttle, tilted against its drift
+    full = False
+    for i in range(200):
+        before = f.sum[2]
+        _, out, _ = f.step(0.02 * i, flying(800))
+        full |= i > 1 and out[0] >= 1.0
+        assert out[0] < 1.0 or f.sum[2] >= before - 1e-9, i
+    assert full

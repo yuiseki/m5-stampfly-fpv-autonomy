@@ -79,3 +79,25 @@ def test_the_filter_is_told_what_the_policy_orders_and_how_much_it_lifts():
     tr.room = None                                                               # without a map all stays as it was
     tell_orders(tr, 1.0, (0.88, 0.0, 0.0, 0.0), guide=False)
     assert len(said) == 2
+
+
+def test_a_position_that_is_no_number_is_no_position():
+    for bad in (float("nan"), float("inf")):
+        with pytest.raises(ValueError):
+            RP.unpack(RP.pack(1.7e9, 1, [bad, 0.0, 0.0], 100))
+        with pytest.raises(ValueError):
+            RP.unpack(RP.pack(bad, 1, [0.0, 0.0, 0.0], 100))
+
+
+def test_a_picture_counts_once_however_often_its_position_comes():
+    got, now = [], time.time()
+    room = RP.RoomPositions("127.0.0.1:0", SimpleNamespace(captured=lambda t: t), SimpleNamespace(position=lambda t, p: got.append(t) or True))
+    try:
+        for _ in range(3):
+            room.handle(RP.pack(now - 0.2, 7, [-1.0, 0.0, 0.0], 100))
+        assert len(got) == 1 and (room.again, room.taken) == (2, 1)
+        room.handle(RP.pack(now - 0.1, 8, [-1.0, 0.0, 0.0], 100))
+        room.handle(RP.pack(now - 0.3, 6, [-1.0, 0.0, 0.0], 100))             # an older picture, heard later, is another one
+        assert len(got) == 3
+    finally:
+        room.close()

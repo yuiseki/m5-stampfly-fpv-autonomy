@@ -864,12 +864,12 @@ def test_three_positions_that_agree_with_each_other_and_not_with_it_are_right():
     f, wrong = hovering([-0.40, 0.0, 0.0], sd=0.003), np.array([-0.30, 0.05, 0.0])
     for i in range(3):
         f.C = np.diag(np.full(N, 0.003)) ** 2                    # however sure of itself it is
-        f.position(0.0, f.x[:3] + (wrong if i < 2 else wrong + 0.02) + body_rot(0, 0, 0) @ f.off)
+        f.position(-0.001 * i, f.x[:3] + (wrong if i < 2 else wrong + 0.02) + body_rot(0, 0, 0) @ f.off)
     assert np.abs(f.x[:3] - [-0.70, 0.05, 0.0]).max() < 0.04
     f = hovering([-0.40, 0.0, 0.0], sd=0.003)
     for i in range(3):                                            # three that do not agree: matched wrongly, each its own way
         f.C = np.diag(np.full(N, 0.003)) ** 2
-        f.position(0.0, f.x[:3] + np.roll(wrong, i) + body_rot(0, 0, 0) @ f.off)
+        f.position(-0.001 * i, f.x[:3] + np.roll(wrong, i) + body_rot(0, 0, 0) @ f.off)
     assert np.abs(f.x[:3] - [-0.40, 0.0, 0.0]).max() < 0.02
 
 
@@ -895,13 +895,13 @@ def test_a_gate_does_not_stand_a_quarter_of_a_metre_from_where_the_map_has_it():
     at, true = np.array([-0.8, 0.0, 0.0]), np.array([-0.98, -0.26, 0.0])
     f = hovering(at, sd=0.05)
     f.used, f.last_corners = 8, 0.0
-    for _ in range(4):
-        f.position(0.0, true + body_rot(0, 0, 0) @ f.off)
+    for i in range(4):                                               # (each from a picture of its own)
+        f.position(-0.001 * i, true + body_rot(0, 0, 0) @ f.off)
     assert np.abs(f.map_off).max() < 0.02 and np.abs(f.x[:2] - true[:2]).max() < 0.05
     f = hovering(at, sd=0.02)                                        # moved by a few centimetres: learned, as before
     f.used, f.last_corners, f.began = 8, 0.0, at[:2] - [0.5, 0.0]
-    for _ in range(12):
-        f.position(0.0, at + [0.06, -0.05, 0.0] + body_rot(0, 0, 0) @ f.off)
+    for i in range(12):
+        f.position(-0.001 * i, at + [0.06, -0.05, 0.0] + body_rot(0, 0, 0) @ f.off)
     assert np.abs(f.map_off - [0.06, -0.05, 0.0]).max() < 0.02 and np.abs(f.x[:3] - at).max() < 0.01
 
 
@@ -911,8 +911,8 @@ def test_an_accepted_position_leaves_less_than_the_opening_has_room_for():
     worst = 0.0
     for d in np.linspace(0.02, 0.60, 59):
         f = hovering([-0.40, 0.0, 0.0])
-        for _ in range(6):
-            if f.position(0.0, np.array([-0.40, d, 0.0]) + body_rot(0, 0, 0) @ f.off):
+        for i in range(6):
+            if f.position(-0.001 * i, np.array([-0.40, d, 0.0]) + body_rot(0, 0, 0) @ f.off):
                 break
         worst = max(worst, abs(f.x[1] - d))
     assert worst < 0.10
@@ -923,8 +923,8 @@ def test_where_the_gate_stands_in_the_map_is_not_learned_standing_still():
     wrong (Lean: MapOffset, error_opposite), unless the vehicle has moved (offset_determined_iff_of_views). In the hover before the start, 1.3 m away, it learned just that."""
     f = hovering([-1.3, 0.0, 0.0])
     f.used, f.last_corners = 8, 0.0
-    for _ in range(12):
-        f.position(0.0, np.array([-1.3, 0.08, 0.0]) + body_rot(0, 0, 0) @ f.off)
+    for i in range(12):
+        f.position(-0.001 * i, np.array([-1.3, 0.08, 0.0]) + body_rot(0, 0, 0) @ f.off)
     assert np.abs(f.map_off).max() < 0.001
 
 
@@ -1326,3 +1326,34 @@ def test_pictures_with_few_corners_do_not_turn_it_against_the_gyro(work):
     m = m[(m[:, 0] > 0) & (m[:, 0] < 18)]
     off = np.hypot(*(np.interp(m[:, 0], o[:, 0], o[:, j]) - m[:, j] for j in (1, 2)))
     assert np.percentile(off, 90) < 0.30 and off.max() < 0.50, np.percentile(off, [50, 90, 100])
+
+
+def test_the_same_position_heard_again_changes_nothing():
+    """Three that say the same take the filter over to there, and one picture heard three times was three (review of 2026-12-31)."""
+    f = hovering([-0.40, 0.0, 0.0], sd=0.003)
+    at = f.x[:3] + [-0.30, 0.0, 0.0] + body_rot(0, 0, 0) @ f.off
+    f.position(0.0, at)
+    x, C = f.x.copy(), f.C.copy()
+    for _ in range(5):
+        assert not f.position(0.0, at)
+    assert (f.x == x).all() and (f.C == C).all() and len(f.fixes) == 1
+    f = hovering([-0.40, 0.0, 0.0])
+    at = f.x[:3] + [0.03, 0.0, 0.0] + body_rot(0, 0, 0) @ f.off
+    assert f.position(0.0, at)
+    C = f.C.copy()
+    f.position(0.0, at)
+    assert (f.C == C).all()                                        # nor is it surer of itself
+
+
+def test_what_is_no_number_does_not_get_in():
+    """Every comparison with NaN is false: such a position was not refused as unlikely, but taken."""
+    for bad in (np.nan, np.inf):
+        f = hovering([-0.40, 0.0, 0.0])
+        x = f.x.copy()
+        assert not f.position(0.0, [bad, 0.0, 0.0]) and f.map_at is None and (f.x == x).all()
+        rows = len(f.tel)
+        f.telemetry(0.02, np.array([0.0, bad, 0.0]), np.zeros(3), f.hgate, tof=f.hgate)
+        f.telemetry(0.04, np.zeros(3), np.array([bad, 0.0, 0.0]), f.hgate, tof=f.hgate)
+        assert len(f.tel) == rows and np.isfinite(f.state(0.1).p).all()
+    f.x[0] = np.nan
+    assert not f.ready                                             # should it happen all the same: it knows nothing, and the phases end

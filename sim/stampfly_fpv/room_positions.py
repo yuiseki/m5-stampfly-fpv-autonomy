@@ -2,10 +2,12 @@
 
 The matcher gets the same datagrams as the flight tool (record.py --forward TOOL,MATCHER) and answers with where the camera was and the time
 that stood on the picture. The flight tool reads that time as it reads the picture's: so the two computers' clocks need not agree."""
+import math
 import socket
 import struct
 import threading
 import time
+from collections import deque
 
 MSG = struct.Struct("<4sdI3fH")      # what it is, the picture's time as it stood on it, its number, the camera in the gate frame [m], inliers
 MAGIC = b"ROOM"
@@ -20,6 +22,8 @@ def unpack(b):
     if len(b) != MSG.size or b[:4] != MAGIC:
         raise ValueError("not a position")
     _, t, fid, u, v, w, n = MSG.unpack(b)
+    if not all(map(math.isfinite, (t, u, v, w))):
+        raise ValueError("not a number")
     return t, fid, (u, v, w), n
 
 
@@ -33,7 +37,8 @@ class RoomPositions:
         self.sock.bind((host, int(port)))
         self.sock.settimeout(0.2)
         self.port = self.sock.getsockname()[1]
-        self.received = self.weak = self.bad = self.taken = 0
+        self.received = self.weak = self.bad = self.taken = self.again = 0
+        self.heard = deque(maxlen=50)                            # the pictures it had a position of: each counts once, however often it comes
         self.last, self.late = None, []                          # when the last one was taken, how old each was then [s]
         self._stop = threading.Event()
         self._th = threading.Thread(target=self._run, daemon=True, name="room-positions")
@@ -51,11 +56,15 @@ class RoomPositions:
 
     def handle(self, b):
         try:
-            t, _, p, n = unpack(b)
+            t, fid, p, n = unpack(b)
         except ValueError:
             self.bad += 1
             return
         self.received += 1
+        if (t, fid) in self.heard:
+            self.again += 1
+            return
+        self.heard.append((t, fid))
         if n < self.min_inliers:
             self.weak += 1
             return
