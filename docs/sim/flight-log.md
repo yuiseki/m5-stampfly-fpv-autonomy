@@ -331,6 +331,7 @@ The vehicle's pictures were matched against a 3D map of the room (243 and 79 of 
 - In the first flight the filter was 0.4 to 0.9 m off to the side for about 2 s on the way back to the second pass. The vehicle's gyro stayed within about 10 degrees of the map's heading, but pictures
   with about four corners had turned the filter's heading by up to 47 degrees. In flight the heading is now left almost entirely to the gyro. With the recording played back, the largest error during the laps
   goes from 0.70 to 1.19 m down to 0.40 m (`tests/test_gate_filter.py`).
-- That does not explain the touch in the second flight. In the video the vehicle rises after the pass and stays behind the gate's upper right corner for about a second. Over the stool the range had grown from
-  0.26 to 0.43 m while the filter and the vehicle itself both had an unchanged height. It probably missed a climb. Not fixed yet.
+- That does not explain the touch in the second flight. In the video the vehicle rises after the pass and stays behind the gate's upper right corner for about a second. Set beside the three passes of the
+  first flight, height and range are the same until 0.2 s after the pass. Then the range changed from 0.30 to 0.39 m within 0.1 s, which it did not in the first flight. Whether that was a climb or something else
+  below is not known. About 1.2 s after the pass it was higher than in the first flight. When and why it rose is not known.
 - The spin during the first landing begins, as far as the video shows, without touching anything. No other recorded landing has it. The cause is not known.
