@@ -81,6 +81,8 @@ def parse_args(argv=None):
     ap.add_argument("--land-at", type=float, nargs=2, metavar=("U", "V"), help="[m] after the last pass down to the floor at this place beside the gate "
                     "(behind it, to its right), with a policy that works the throttle itself. U < 0, in front of it: the policy flies on until it "
                     "sees the gate again, and the vehicle looks at it on the way down (setup loop_corners, no map of the room)")
+    ap.add_argument("--wait-for-pictures", type=float, metavar="S", help="[s] with --gate-policy: no picture for so long, the gate in view before and room "
+                    "to stop in front of it: stop there and wait for the next, instead of going through blind")
     ap.add_argument("--find-timeout", type=float, default=12.0, help="[s] in the hold to find the gate, or land")
     ap.add_argument("--telem-to", nargs="?", const="127.0.0.1:5612", metavar="HOST:PORT",
                     help="pass every telemetry frame on to a dashboard on this computer (python -m dashboard --telem)")
@@ -219,7 +221,7 @@ def gate_phase(a, pilot, tracker, hover):
         return RoundPhase(pilot, tracker, hover, a.duration, tracker.half, a.hand_over, laps=a.laps, side=1 if a.round == "right" else -1,
                           back=dict(zip(("behind", "beside", "front", "speed", "glance"), a.way)), leave=a.leave, turn=a.turn)
     own = dict(lane=None, no_brake=None) if a.land_at and a.laps > 1 else {}      # these policies were trained and measured without that help
-    return GatePhase(pilot, tracker, hover, a.duration, tracker.half, a.hand_over, laps=a.laps, **own, seen=in_front(a), beside=0.45 if a.land_at and a.laps > 1 and not in_front(a) else None)
+    return GatePhase(pilot, tracker, hover, a.duration, tracker.half, a.hand_over, laps=a.laps, **own, seen=in_front(a), wait=a.wait_for_pictures, beside=0.45 if a.land_at and a.laps > 1 and not in_front(a) else None)
 
 
 def in_front(a):

@@ -286,3 +286,67 @@ def test_without_a_picture_of_the_gate_it_flies_one_more_lap_and_no_more(checkpo
     tr.s = state(-0.6, v=0.3, age=1.8)
     kind, why, _ = phase.step(t, TELEM)
     assert kind == "end" and why == "through the gate 3 times" and phase.passes == 3
+
+
+def coming(u, taken, now, vu=0.6, v=0.1):
+    """On the way to the gate; the last picture was taken at `taken` and showed it."""
+    return State(np.array([u, v, 0.0]), np.array([vu, 0.0, 0.0]), 0.0, np.full(10, 0.02), now - taken)
+
+
+def gap_phase(checkpoint, wait=0.25, mirror=False):
+    tr = Tracker(state(-1.0))
+    tr.filter = SimpleNamespace(used=8, t=0.0, careful=True)
+    return tr, GatePhase(StatePilot(checkpoint, 0.78, mirror=mirror), tr, 0.7, 60.0, 0.205, hand_over=0.15, laps=3, no_brake=None, lane=None, seen=True, wait=wait)
+
+
+def step_at(tr, phase, now, u, taken, **kw):
+    tr.filter.t, tr.s = taken, coming(u, taken, now, **kw)
+    return phase.step(now, TELEM)
+
+
+def test_pictures_held_up_well_in_front_of_the_gate_are_waited_for(checkpoint):
+    """1.5 s without a picture just before the gate, flown on blind: 9 cm to the side and into the frame."""
+    tr, phase = gap_phase(checkpoint)
+    step_at(tr, phase, 1.0, -0.90, 0.9)
+    assert phase.waiting is None
+    kind, sticks, _ = step_at(tr, phase, 1.2, -0.80, 0.9)
+    assert kind == "sticks" and phase.waiting is not None and phase.waits == 1
+    assert sticks[2] > 0.1                                                     # nose up: it brakes
+    assert -0.80 < phase.waiting[0] < -0.55                                    # to where it can stop
+    assert np.allclose(phase.pilot.act_hist[0], sticks)                        # what was sent, for when the policy has them again
+    assert step_at(tr, phase, 2.6, -0.62, 0.9, vu=0.0)[0] == "sticks"          # 1.7 s: it goes on waiting, before the first pass too
+    step_at(tr, phase, 2.62, -0.62, 2.55, vu=0.0)
+    assert phase.waiting is None and phase.waits == 1                          # there is one
+
+
+def test_too_near_to_stop_it_flies_through(checkpoint):
+    tr, phase = gap_phase(checkpoint)
+    step_at(tr, phase, 1.0, -0.50, 0.9)
+    step_at(tr, phase, 1.2, -0.42, 0.9, vu=0.7)
+    assert phase.waiting is None
+
+
+def test_out_of_view_of_the_gate_there_is_nothing_to_wait_for(checkpoint):
+    """Behind the gate, or coming round with pictures that did not show it, a wait would only make the blind time longer."""
+    tr, phase = gap_phase(checkpoint)
+    tr.filter.t, tr.s = 0.9, coming(-0.9, 0.0, 1.2)                            # corners last seen 0.9 s before the last picture
+    phase.step(1.2, TELEM)
+    assert phase.waiting is None
+    step_at(tr, phase, 1.3, 0.3, 0.9)
+    assert phase.waiting is None
+
+
+def test_it_does_not_wait_for_ever_nor_unasked(checkpoint):
+    tr, phase = gap_phase(checkpoint)
+    step_at(tr, phase, 1.2, -0.80, 0.9)
+    kind, why, _ = step_at(tr, phase, 4.2, -0.65, 0.9, vu=0.0)
+    assert kind == "end" and "no picture" in why
+    tr, phase = gap_phase(checkpoint, wait=None)
+    step_at(tr, phase, 1.2, -0.80, 0.9)
+    assert phase.waiting is None
+
+
+def test_the_mirrored_policys_history_has_the_wait_mirrored(checkpoint):
+    tr, phase = gap_phase(checkpoint, mirror=True)
+    sticks = step_at(tr, phase, 1.2, -0.80, 0.9, v=0.3)[1]
+    assert np.allclose(phase.pilot.act_hist[0], np.array(sticks) * [1, -1, 1, -1])

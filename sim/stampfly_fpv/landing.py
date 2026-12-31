@@ -4,6 +4,30 @@ import numpy as np
 G = 9.81
 
 
+def sticks_for(acc, yaw, hover, turn=0.0):
+    """The sticks that accelerate a vehicle by acc (3,) [m/s2] in the gate frame."""
+    fwd, right = np.cos(yaw) * acc[0] + np.sin(yaw) * acc[1], -np.sin(yaw) * acc[0] + np.cos(yaw) * acc[1]
+    tilt = [float(np.clip(np.arctan2(x, G), -0.3, 0.3)) for x in (right, -fwd)]
+    thr = hover * (1.0 - acc[2] / G) / (np.cos(tilt[0]) * np.cos(tilt[1]))
+    return float(np.clip(thr, 0.25, 1.0)), tilt[0] / np.radians(30.0), tilt[1] / np.radians(30.0), turn
+
+
+def stop_at(p, v, lag=0.15, brake=3.0):
+    """Where a vehicle at p that moves with v can stop: it brakes with `brake` [m/s2], `lag` [s] from now."""
+    v = np.asarray(v, float)
+    return np.asarray(p, float) + v * lag + v * np.hypot(*v) / (2 * brake)
+
+
+def hold_sticks(s, place, hover):
+    """The sticks that stop a vehicle at `place` (u, v), at the height of the gate's middle, looking at the gate."""
+    p, v = np.asarray(s.p, float), np.asarray(s.v, float)
+    want = 1.0 * (np.asarray(place) - p[:2])
+    want *= min(1.0, 0.4 / max(np.hypot(*want), 1e-6))
+    acc = np.r_[3.5 * (want - v[:2]) - getattr(s, "pull", (0.0, 0.0)), 5.0 * (np.clip(-1.5 * p[2], -0.3, 0.3) - v[2])]
+    off = (np.arctan2(-p[1], -p[0]) - s.yaw + np.pi) % (2 * np.pi) - np.pi
+    return sticks_for(acc, s.yaw, hover, float(np.clip(2.5 * off, -2.0, 2.0)) / 5.0)
+
+
 class LandPhase:
     """From wherever the last pass left the vehicle to `home` (u, v) beside the gate at the height it has, then down over it to `low` m
     above the floor; the motors' stop is the caller's. The same protocol as GatePhase; "end" with "down at home". The way there leads
@@ -63,7 +87,4 @@ class LandPhase:
         if self.look:
             err_yaw = (np.arctan2(-p[1], -p[0]) - s.yaw + np.pi) % (2 * np.pi) - np.pi
             turn = float(np.clip(2.5 * err_yaw, -2.0, 2.0)) / 5.0
-        fwd, right = np.cos(s.yaw) * acc[0] + np.sin(s.yaw) * acc[1], -np.sin(s.yaw) * acc[0] + np.cos(s.yaw) * acc[1]
-        tilt = [float(np.clip(np.arctan2(x, G), -0.3, 0.3)) for x in (right, -fwd)]
-        thr = self.hover * (1.0 - acc[2] / G) / (np.cos(tilt[0]) * np.cos(tilt[1]))
-        return "sticks", (float(np.clip(thr, 0.25, 1.0)), tilt[0] / np.radians(30.0), tilt[1] / np.radians(30.0), turn), info
+        return "sticks", sticks_for(acc, s.yaw, self.hover, turn), info

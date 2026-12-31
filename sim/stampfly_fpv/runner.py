@@ -19,6 +19,7 @@ import numpy as np
 from . import jpeg_strict
 from .deploy import height_stick, pitch_floor, policy_image
 from .gate_filter import body_rot
+from .landing import hold_sticks, stop_at
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "host"))
@@ -160,6 +161,9 @@ class PolicyPhase:
         return "sticks", tuple(float(x) for x in self.pilot.act(now, pitch_floor=floor)), info
 
 
+WAIT_FRONT, WAIT_MOST = 0.35, 3.0     # [m] a wait in front of the gate is no nearer than this; [s] and no longer
+
+
 class GatePhase:
     """A state policy has the sticks, flying on the tracker's position (gate_tracker.py). The same protocol as
     PolicyPhase. It ends, and the vehicle's position hold takes over,
@@ -175,7 +179,7 @@ class GatePhase:
 
     def __init__(self, pilot, tracker, hover_thr, duration, half, hand_over=0.3, clearance=0.05, max_blind=1.2, send=True, max_blind_pass=2.0,
                  laps=1, max_blind_loop=5.0, no_brake=0.35, no_brake_below=1.1, back_lift=0.0,
-                 lane=(-0.35, 0.30), edge_until=None, fastest=None, beside=None, seen=False):
+                 lane=(-0.35, 0.30), edge_until=None, fastest=None, beside=None, seen=False, wait=None):
         self.fastest = fastest                # [m/s] towards the gate, or None: as fast as the policy likes
         # with a stand whose edge the range sensor sees: not through before that edge, or before the estimate is `edge_until` [m] behind the
         # gate. 0.27 m ahead of itself it took itself for through 0.2 m in front of the gate, and turned into the post
@@ -184,6 +188,8 @@ class GatePhase:
         self.pilot, self.tracker, self.duration, self.half = pilot, tracker, duration, half
         self.hand_over, self.clearance, self.max_blind, self.send = hand_over, clearance, max_blind, send
         self.seen, self.sees, self.saw = seen, 0, None       # ... or until it is in front of the gate again and sees it: so many pictures, the last taken then
+        # [s] no picture for so long, the last ones with the gate in view and room to stop in front of it: it stops and waits for the next
+        self.wait, self.waiting, self.waits = wait, None, 0                   # waiting: where (u, v)
         self.beside = beside                  # [m] after the last lap the policy flies its turn on until it is so far beside the gate's middle
         self.max_blind_pass = max_blind_pass
         # from this far in front of the gate on the policy cannot brake, unless it is faster than no_brake_below [m/s]
@@ -243,7 +249,11 @@ class GatePhase:
             return "end", "duration", info
         loop = max(self.max_blind_loop, 8.0) if getattr(self.tracker.filter, "careful", False) else self.max_blind_loop     # (it reckons well)
         blind = loop if self.passes else self.max_blind_pass if s.p[0] > -0.4 else self.max_blind
-        if s.age > blind:
+        self._wait_for_pictures(now, s)
+        if self.waiting is not None:
+            if now - self.tracker.filter.t > WAIT_MOST:
+                return "end", f"no picture for {now - self.tracker.filter.t:.1f} s", info
+        elif s.age > blind:
             return "end", f"no corner for {s.age:.1f} s", info
         if self.edge_until is not None and s.p[0] < -0.5 and getattr(telem, "late", 0.0) > 2 * BackPhase.LATE:
             return "end", f"the telemetry is {1e3 * telem.late:.0f} ms late", info       # still far enough in front to wait
@@ -264,6 +274,11 @@ class GatePhase:
             back = self.passes and self.passes < self.laps and (s.p[0] > 0.3 or abs(s.p[1]) > 0.35)
             self.pilot.lift = self.back_lift if back else 0.0
         self.pilot.blind = max(float(s.age), 0.0)
+        if self.waiting is not None:
+            sticks = hold_sticks(s, self.waiting, self.pilot.hover)
+            own = np.array(sticks) * ([1.0, -1.0, 1.0, -1.0] if self.pilot.mirror else 1.0)            # as the policy, mirrored or not, remembers it
+            self.pilot.act_hist = np.concatenate([own[None], self.pilot.act_hist[:-1]])
+            return "sticks", tuple(float(x) for x in sticks), info
         sticks = list(self.pilot.act(s.p, s.v, R, gyro))
         # in a loop only in the opening itself: behind it the way back begins with a brake, and without one it drifted off for good
         opening = self.laps == 1 or (s.p[0] < 0.25 and coming)
@@ -285,6 +300,20 @@ class GatePhase:
             if hasattr(self.pilot, "act_hist"):
                 self.pilot.act_hist[0][1] = -sticks[1] if getattr(self.pilot, "mirror", False) else sticks[1]
         return "sticks", tuple(float(x) for x in sticks), info
+
+
+    def _wait_for_pictures(self, now, s):
+        """Flown on blind, 1.3 s before and in the gate put it 9 cm to the side (simulated flights with the delays of real pictures)."""
+        if self.wait is None:
+            return
+        gap = now - self.tracker.filter.t                          # since the last picture was taken, whatever it showed
+        if self.waiting is not None:
+            if gap < self.wait:
+                self.waiting = None
+        elif gap >= self.wait and s.age - gap < 0.1 and s.p[0] > -1.6 and abs(s.p[1]) < 1.0:
+            place = stop_at(s.p[:2], s.v[:2])
+            if place[0] < -WAIT_FRONT:
+                self.waiting, self.waits = place, self.waits + 1
 
 
 def lane_roll(v, vv, kp=7.0, kd=5.0, max_tilt=0.30):
