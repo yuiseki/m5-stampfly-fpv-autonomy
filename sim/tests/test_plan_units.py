@@ -503,3 +503,19 @@ def test_V02_without_pictures_it_still_knows_its_height(careful):
         sc.step()
     s = sc.tr.state()
     assert s.p[2] == pytest.approx(0.44, abs=0.08) and s.v[2] == pytest.approx(0.3, abs=0.08)
+
+
+def test_M08_a_position_newer_than_the_last_picture_is_held_against_where_it_has_come_to():
+    """Without pictures for 0.8 s, flying at 0.5 m/s, right positions 10 times a second: they were refused, for the place of the last picture."""
+    sc = Scene().found()
+    last = sc.k / 30
+    sc.hold, u, off = (lambda t: t > last + 1e-6), -1.05, body_rot(0, 0, 0) @ sc.tr.filter.off
+    n = 0
+    for i in range(40):
+        sc.telem.vel, sc.telem.att = [0.5, 0.0, 0.0], [0.0, 0.0, 0.0]
+        sc.step()
+        u += 0.01
+        if i % 5 == 4:
+            n += bool(sc.tr.position(sc.now, np.array([u, 0.0, 0.0]) + off))
+    s = sc.tr.state()
+    assert n == 8 and abs(s.p[0] - u) < 0.05 and np.abs(s.p[1:]).max() < 0.03

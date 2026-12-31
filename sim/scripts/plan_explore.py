@@ -74,7 +74,7 @@ def M06(layer, seeds):
     for seed in seeds:
         for name, off in (("right", 0.0), ("wrong", -0.30)):
             b = B.Model(B.LAPS, seed)
-            b.lost = lambda t, gone=b.now: t > gone
+            b.bad = lambda t, uv, use, gone=b.now: (uv, use & (t <= gone))        # pictures, but no corner in them
             f, rows, sent, t0 = b.gate_phase(1), [], 0, b.now
             for i in range(60):
                 kind, s, _ = f.step(b.now, b.telem)

@@ -427,16 +427,19 @@ class GateFilter:
             return
         if t <= self.t:
             return
-        gain = self._advance(self.x, self.C, self.t, t, correct=False)[0][3:6] - self.x[3:6]     # by tilt and throttle, not by corrections
-        self.went.append((self.t, t, gain))
-        self.x, self.C = self._advance(self.x, self.C, self.t, t, correct=True)
-        self.t = t
+        self._on_to(t)
         if self.x[PU] > 0 and not (self.rear and self.x[PU] > REAR_FROM):    # in the opening there is nothing to see
             return
         self._corners(t, uv, use)
         if self.used >= 4 and np.isfinite(self.stepped):       # the height of a step is only roughly known: the corners tell
             self.floor += 0.05 * (self.hgate - self.x[PW] - self.ranges[-1][1] - self.floor) if self.tel[-1][4] else 0.0
         self._check(t, uv, use)
+
+    def _on_to(self, t):
+        gain = self._advance(self.x, self.C, self.t, t, correct=False)[0][3:6] - self.x[3:6]     # by tilt and throttle, not by corrections
+        self.went.append((self.t, t, gain))
+        self.x, self.C = self._advance(self.x, self.C, self.t, t, correct=True)
+        self.t = t
 
     def position(self, t, cam, sd=0.03):
         """Where the camera was at t in the gate frame, from something other than the gate (pictures matched against a
@@ -450,6 +453,8 @@ class GateFilter:
             return False
         if self.C[AX, AX] == 0.0:
             self.C[AX, AX] = self.C[AY, AY] = PULL_SD ** 2           # from here on there is something to learn it from
+        if t > self.t:                                             # newer than the last picture: on to then first, by what was measured since.
+            self._on_to(t)                                         # Held against the place and speed of then, right ones were refused
         att = self._at(t)[1]
         p = cam - body_rot(att[0], att[1], att[2] + self.x[PSI]) @ self.off
         back = self.t - t

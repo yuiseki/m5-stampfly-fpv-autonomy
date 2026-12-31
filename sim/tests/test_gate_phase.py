@@ -65,7 +65,8 @@ def state(u, v=0.0, w=0.0, age=0.02, sd=0.02):
 class Tracker:
     """Flies through the gate at 1.5 m/s of test time as soon as it is asked."""
     half, n = 0.205, 0
-    filter = SimpleNamespace(used=8, over_stand=lambda u, more=0.0, v=0.0: abs(u) < 0.27 + more)
+    filter = SimpleNamespace(used=8, over_stand=lambda u, more=0.0, v=0.0: abs(u) < 0.27 + more, order=lambda t, *a, lift=None: Tracker.lifts.append(lift))
+    lifts = []
 
     def __init__(self, s=None):
         self.s, self.t0 = s, None
@@ -122,6 +123,7 @@ def test_a_flight_through_the_gate_over_the_table(checkpoint, tmp_path):
     rows = list(__import__("csv").DictReader(open(tmp_path / "g.csv")))
     pol = [r for r in rows if r["phase"] == "policy"]
     assert link.calls == ["takeoff", "hover", "land"] and float(pol[-1]["est_u"]) > 0.2
+    assert len(tr.lifts) >= len(pol) - 1 and None not in tr.lifts                # the filter was told every throttle
 
 
 def test_it_lands_when_it_cannot_find_the_gate(checkpoint, tmp_path, capsys):

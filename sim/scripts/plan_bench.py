@@ -160,6 +160,8 @@ class Model(Bench):
                                                         (env._tick(c, x)[0]), s, None, length=env.n_ctrl))
             _ENVS[setup] = env, tick, jax.jit(env.reset)(jax.random.PRNGKey(0))
         env, self.tick, s = _ENVS[setup]
+        vp = s.domain.vp                                                # the air holds it back as measured on the real one (1.1 /s), and as the filter reckons
+        s = s.replace(domain=s.domain.replace(vp=vp.replace(drag_xy=jnp.asarray(1.1 * float(vp.mass), jnp.float32))))
         if volts:
             vp = s.domain.vp.replace(v_oc=jnp.asarray(volts, jnp.float32))
             vh = V.hover_voltage(vp)
