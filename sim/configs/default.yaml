@@ -97,6 +97,9 @@ estimator:                      # errors of the estimated state a state policy s
   coast_from: 0.30              # [m] in front of the gate: nearer than this its corners leave the view
   min_corners: 0                # in a loop, above 0: in view while this many of the 8 corners are inside the picture (replaces see_deg, coast_from, rear_from)
   careful: false                # the gate filter believes the vehicle's velocity and tilt as far as measured, and learns what its tilt is wrong by
+  heading_sure: 0.0             # [deg] above 0: once a policy flies, a careful filter's heading is the gyro's to this, whatever the corners say. Over two
+                                #   flights of 28 and 6 s the gyro stayed within 10 deg, while pictures with four corners turned the filter by 47 deg and
+                                #   put it 0.8 m wrong. But a heading wrong at the start then stays wrong for seconds, and laps in the simulator are no better
   background: false             # with min_corners: pictures matched against a map of the room give a position whatever the camera sees ...
   background_miss: 0.1          # ... except in this share of the stretches ...
   background_gap: 0.3           # [s] ... of this length

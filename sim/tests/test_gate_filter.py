@@ -1305,16 +1305,18 @@ def test_pictures_that_come_all_at_once_afterwards_are_used_as_of_when_they_were
 LAPS = np.load(Path(__file__).parent / "data" / "laps_20261231.npz")
 
 
-def flown_again(flight, work):
+def flown_again(flight, work, sure=0.0, wrong=0.0):
     """The recorded flight through the filter, one look at a time at the newest picture, `work` s long. Rows of t, place, heading."""
     tel, pic = LAPS["tel_" + flight].astype(float), LAPS["pic_" + flight].astype(float)
-    f, k, free, out = GateFilter(config.load(overrides=["setup=loop_corners_treadmill"])), 0, -9.0, []
+    f, k, free, out = GateFilter(config.load(overrides=["setup=loop_corners_treadmill", f"estimator.heading_sure={sure}"])), 0, -9.0, []
     f.careful = True
     for t, roll, pitch, yaw, vx, vy, vz, z, tof, *sticks in tel:
         while k < len(pic) and (begin := max(free, pic[k, 1])) + work <= t:
             k = max(int(np.searchsorted(pic[:, 1], begin, "right")), k + 1)
             free, c = begin + work, pic[k - 1]
             f.frame(c[0], c[2:18].reshape(8, 2), c[18:] > 0.4)
+        if t >= 0 and wrong:                                       # [deg] put on its heading when the policy takes over
+            f.x, wrong = f.x + np.radians(wrong) * np.eye(N)[6], 0.0
         f.go_on = f.go_on or t >= 0
         f.telemetry(t, np.array([roll, pitch, yaw]), np.array([vx, vy, vz]), -z, tof=tof / 1000)
         if np.isfinite(sticks[0]):
@@ -1329,10 +1331,20 @@ def flown_again(flight, work):
 def test_pictures_with_few_corners_do_not_turn_it_against_the_gyro(work):
     """2026-12-31, the flight that made three laps: coming round to the second it had itself 0.4 to 0.9 m too far to the right for two seconds.
     Four corners at a time had turned its heading by up to 40 deg; the vehicle's own had been right within 10 deg all along."""
-    o, m = flown_again("112943", work), LAPS["map_112943"].astype(float)
+    o, m = flown_again("112943", work, sure=0.5), LAPS["map_112943"].astype(float)
     m = m[(m[:, 0] > 0) & (m[:, 0] < 18)]
     off = np.hypot(*(np.interp(m[:, 0], o[:, 0], o[:, j]) - m[:, j] for j in (1, 2)))
     assert np.percentile(off, 90) < 0.30 and off.max() < 0.50, np.percentile(off, [50, 90, 100])
+
+
+@pytest.mark.parametrize("wrong", [10.0, -10.0])
+def test_a_heading_wrong_at_the_start_is_corrected_unless_it_is_left_to_the_gyro(wrong):
+    """Why estimator.heading_sure is off: 10 deg wrong when the policy takes over, as before the crash of 2026-12-31, stay for seconds with it."""
+    left = {}
+    for sure in (0.0, 0.5):
+        a, b = (flown_again("112943", 0.031, sure=sure, wrong=w) for w in (0.0, wrong))
+        left[sure] = max(abs(np.degrees(np.interp(t, b[:, 0], np.unwrap(b[:, 4])) - np.interp(t, a[:, 0], np.unwrap(a[:, 4])))) for t in (1.5, 2.0, 3.0))
+    assert left[0.0] < 4.0 < 5.5 < left[0.5], left
 
 
 def test_the_same_position_heard_again_changes_nothing():

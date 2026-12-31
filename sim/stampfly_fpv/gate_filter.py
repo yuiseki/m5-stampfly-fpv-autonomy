@@ -93,8 +93,6 @@ EDGE_ON = 0.22                # and none at all while the gate is seen this much
                              # three corners "found" there after 3 s without any put the vehicle 0.8 m wrong
 CAREFUL_MOST = 0.60          # [m] corners of one picture do not move a careful filter farther at once
 SURELY = 7                   # so many corners that fit one place, picture after picture, are the gate, however far from where it thinks it is
-HEADING_SURE = np.radians(0.5)    # a careful filter in flight: its heading is the gyro's to this. Over two flights of 28 and 6 s the gyro stayed within 10 deg of
-                             # the heading by a map of the room, while pictures with four corners turned the filter by 47 deg and put it 0.8 m wrong
 CAREFUL_JUMP = 0.15          # [m] ... for one that reckons well (careful): 2 to 3 cm off after 3 s without corners, in the simulator
 CAREFUL_TURN = np.radians(15)     # ... or heading: the heading is the gyro's, and does not jump either
 JUMP = 0.25                  # [m] more than this from one picture to the next, with the gate in view: that picture is wrong
@@ -167,6 +165,7 @@ class GateFilter:
         # its velocity and its tilt believed as far as measured on real flights, and what the tilt is wrong by learned: with a map always, with
         # the gate's corners alone if asked for (it has not flown so). It is then to be told the orders with their lift
         self.careful = bool(cfg["estimator"].get("careful", False))
+        self.heading_sure = np.radians(cfg["estimator"].get("heading_sure", 0.0))
         self.same = SAME_STEADY if self.steady_climb else SAME
         self.edges = (t["front"], t["back"], t["side"]) if self.stand is not None and "shape" in t and self.steady_climb else None
         # course.floor_boxes: what else lies on the floor, and where: [from, to (behind the gate's plane), from, to (to its right), height] each.
@@ -708,9 +707,9 @@ class GateFilter:
 
     def _corners(self, t, uv, use):
         """Correct with the corners that lie where the filter expects them, linearising twice (iterated EKF)."""
-        if self.careful and self.go_on and (sd := np.sqrt(self.C[PSI, PSI])) > HEADING_SURE:
-            self.C[PSI, :] *= HEADING_SURE / sd
-            self.C[:, PSI] *= HEADING_SURE / sd
+        if self.heading_sure and self.careful and self.go_on and (sd := np.sqrt(self.C[PSI, PSI])) > self.heading_sure:
+            self.C[PSI, :] *= self.heading_sure / sd
+            self.C[:, PSI] *= self.heading_sure / sd
         att = self._at(t)[1]
         x = self.x
         if t - self.last_fix > AGAIN:
