@@ -99,7 +99,7 @@ class FakeLink:
 
 
 def rehearse(monkeypatch, tmp_path, capsys, battery=4000, laps=1, keep=None):
-    a = fly.argparse.Namespace(land_at=None, wait_for=None, shadow=False, min_start_bat=3.9, min_hover_bat=3.75, max_hover_duty=0.83, hold=0.4, find_timeout=4.0,
+    a = fly.argparse.Namespace(land_at=None, wait_for_pictures=None, wait_for=None, shadow=False, min_start_bat=3.9, min_hover_bat=3.75, max_hover_duty=0.83, hold=0.4, find_timeout=4.0,
                                hold_height=None, min_bat=3.4, max_alt=1.5, min_alt=0.25, duration=8.0, hand_over=0.1, hover_throttle=0.5, laps=laps, keep=keep, round=None)
     link, went = FakeLink(battery), []
     seen = lambda: types.SimpleNamespace(p=(-1.0, 0.0, 0.76 - link.z), age=0.01, std=np.full(7, 0.01), yaw=0.0)      # noqa: E731
@@ -135,11 +135,11 @@ def test_laps_are_passed_on_and_the_free_space_is_kept(monkeypatch, tmp_path, ca
     assert not went and "out of the free space" in out and link.said == ["land"]
 
 
-def orders(monkeypatch, land_at, laps=3):
+def orders(monkeypatch, land_at, laps=3, wait=None):
     said = {}
     monkeypatch.setattr(fly, "GatePhase", lambda *_, **k: said.update(gate=k) or "gate")
     monkeypatch.setattr(fly, "LandPhase", lambda *_, **k: said.update(land=k) or "land")
-    a = fly.argparse.Namespace(round=None, duration=36.0, hand_over=0.15, laps=laps, land_at=land_at)
+    a = fly.argparse.Namespace(round=None, duration=36.0, hand_over=0.15, laps=laps, land_at=land_at, wait_for_pictures=wait)
     tracker = types.SimpleNamespace(half=0.2, filter=types.SimpleNamespace(hgate=0.76))
     fly.gate_phase(a, None, tracker, 0.5)
     if land_at:
@@ -149,7 +149,8 @@ def orders(monkeypatch, land_at, laps=3):
 
 def test_down_in_front_of_the_gate_it_flies_on_until_it_sees_it_and_looks_at_it(monkeypatch):
     said = orders(monkeypatch, [-1.05, 0.40])
-    assert said["gate"]["seen"] and said["gate"]["beside"] is None and said["land"]["look"]
+    assert said["gate"]["seen"] and said["gate"]["beside"] is None and said["land"]["look"] and said["gate"]["wait"] is None
+    assert orders(monkeypatch, [-1.05, 0.40], wait=0.25)["gate"]["wait"] == 0.25
 
 
 def test_down_behind_the_gate_it_only_gets_clear_of_it(monkeypatch):
