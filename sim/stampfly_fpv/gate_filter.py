@@ -291,7 +291,7 @@ class GateFilter:
                          down if tof is not None and tof > 0.0 else None, self.floor))
         while self.waiting and (self.waiting[0][0] <= t + BEHIND):
             self._frame(*self.waiting.pop(0))
-        if self.careful and self.x is not None and t - HELD_UP > self.t:
+        if self.x is not None and t - HELD_UP > self.t:
             self._without_pictures(t - HELD_UP)
         if tof is not None and self.edges and self.x is not None:
             self._stand_top(t, down if tof > STRAY else None)
@@ -299,10 +299,11 @@ class GateFilter:
     def _without_pictures(self, t):
         """On to t with the height, climb rate and velocity the vehicle has measured. Beside the filter's own state, which stays at the last
         picture: those held up on the way come later, all at once, and count as of when they were taken. Before, the filter went by the
-        throttle alone until the next picture, and did not see a climb of 0.6 m in 1.3 s that the range showed all the time."""
+        throttle alone until the next picture, and did not see a climb of 0.6 m in 1.3 s that the range showed all the time. Its horizontal
+        velocity only where its errors are reckoned with (careful): for half a second without a corner the tilt tells more."""
         x, C, since = self._latest()
         if t > since:
-            self.ahead = (*self._advance(x, C, since, t, correct=True), t, self.x)
+            self.ahead = (*self._advance(x, C, since, t, correct=True, sideways=self.careful), t, self.x)
 
     def _latest(self):
         """(x, C, t) with everything measured so far."""
@@ -539,8 +540,9 @@ class GateFilter:
                 return t, a[1] + f * d, a[2] + f * (b[2] - a[2]), a[3] + f * (b[3] - a[3]), a[4] and b[4], a[5] and b[5], b[6], b[7]
         return T[0]
 
-    def _advance(self, x, C, t0, t1, correct):
-        """Predict from t0 to t1 in steps of at most 20 ms, with the velocity and height corrections if asked."""
+    def _advance(self, x, C, t0, t1, correct, sideways=True):
+        """Predict from t0 to t1 in steps of at most 20 ms, with the velocity (the horizontal one if `sideways`) and height corrections if
+        asked."""
         x, C = x.copy(), C.copy()
         n = max(1, int(np.ceil((t1 - t0) / 0.02))) if t1 > t0 else 0
         flow, push = FLOW_WITH_MAP if self.careful or t0 - self.last_map < MAP_FRESH else (0.15, 0.6)
@@ -608,6 +610,8 @@ class GateFilter:
                 # rows come at 50 Hz and their errors last longer than one row, hence the wide noise
                 x0 = x
                 for j, sd in enumerate((flow, flow, 0.08, 0.2)):
+                    if j < 2 and not sideways:
+                        continue
                     if j < 2 and held and abs(r[j]) > TOP_BELIEVE:           # over the stand: only if it fits how the tilt says it flies
                         continue
                     if j != 2 and not self.use_velocity or near and (j == 3 and not self.steady_climb or j == 2 and down_range is None):

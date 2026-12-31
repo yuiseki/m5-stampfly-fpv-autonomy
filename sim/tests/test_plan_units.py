@@ -488,3 +488,18 @@ def test_X05_a_position_that_is_no_number_among_good_corners_changes_no_order(ba
         sc.room.close()
         runs.append(out)
     assert runs[0] == runs[1] == runs[2]
+
+
+@pytest.mark.parametrize("careful", [False, True])
+def test_V02_without_pictures_it_still_knows_its_height(careful):
+    """On the firmware it sank to the floor while it waited, with a filter that is not `careful`: that went on at the climb rate of the last
+    picture and saw nothing of what the vehicle measured."""
+    sc = Scene().found()
+    sc.tr.filter.careful = careful
+    last = sc.k / 30
+    sc.hold = lambda t: t > last + 1e-6
+    for i in range(75):                                          # 1.5 s, sinking at 0.3 m/s
+        sc.telem.vel, sc.telem.pos = [0.0, 0.0, 0.3], [0.0, 0.0, -0.779 + 0.006 * i]
+        sc.step()
+    s = sc.tr.state()
+    assert s.p[2] == pytest.approx(0.44, abs=0.08) and s.v[2] == pytest.approx(0.3, abs=0.08)

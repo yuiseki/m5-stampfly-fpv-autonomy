@@ -34,7 +34,7 @@ AUTHORS_PARAMS = "altitude.vel.kp 0.24\neskf.gate.tof_innov 0.7\nhover.thrust_co
 
 class SilsVehicle:
     def __init__(self, exe=None, noise="off", seed=1, env=None, mem="4G", cpu="200%", duration_s=3600, log=None, mass=None):
-        self.exe = Path(exe) if exe else REPO / "build" / "sils-app" / "emu_vehicle"
+        self.exe = Path(exe or os.environ.get("SILS_EXE") or REPO / "build" / "sils-app" / "emu_vehicle")      # SILS_EXE: another build of it, to compare
         if not self.exe.exists():
             raise RuntimeError(f"{self.exe} not found: run sim/sils_app/build.sh")
         sils = REPO / "ecosystem" / "simulator" / "sils"

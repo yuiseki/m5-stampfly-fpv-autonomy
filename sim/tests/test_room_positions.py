@@ -76,9 +76,11 @@ def test_the_filter_is_told_what_the_policy_orders_and_how_much_it_lifts():
     assert t == 1.0 and np.degrees([roll, pitch]) == pytest.approx([15.0, -15.0]) and yaw == pytest.approx(0.5) and k["lift"] == pytest.approx(1.1)
     tell_orders(tr, 1.0, (0.5, 0.0, 0.0, 0.0), guide=True)                       # there the vehicle works the throttle
     assert said[1][1]["lift"] is None
-    tr.room = None                                                               # without a map all stays as it was
-    tell_orders(tr, 1.0, (0.88, 0.0, 0.0, 0.0), guide=False)
+    tr.room = None
+    tell_orders(tr, 1.0, (0.5, 0.0, 0.0, 0.0), guide=True)                       # without a map a guided flight stays as it was
     assert len(said) == 2
+    tell_orders(tr, 1.0, (0.88, 0.0, 0.0, 0.0), guide=False)                     # but whoever works the throttle always says so
+    assert len(said) == 3 and said[2][1]["lift"] == pytest.approx(1.1)
 
 
 def test_a_position_that_is_no_number_is_no_position():
