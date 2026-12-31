@@ -141,7 +141,7 @@ def test_background_prob_switches_the_background_per_episode(tmp_path):
                                  "randomize.background_prob=0.5"])
     env = Env(cfg, randomize=True)
     assert float(env.nominal_domain().use_bg) == 1.0
-    doms = jax.vmap(env.sample_domain)(jax.random.split(jax.random.PRNGKey(5), 256))
+    doms = jax.jit(jax.vmap(env.sample_domain))(jax.random.split(jax.random.PRNGKey(5), 256))
     frac = float(np.asarray(doms.use_bg).mean())
     assert 0.35 < frac < 0.65
     # an episode without the background renders as if there were none
@@ -172,7 +172,7 @@ def test_several_backgrounds_one_per_episode(tmp_path):
     ov = ["setup=cardboard_table_short", f"course.background=[{paths[0]},{paths[1]}]"]
     env = Env(config.load(overrides=ov), randomize=True)
     assert int(env.nominal_domain().bg_index) == 0
-    idx = np.asarray(jax.vmap(env.sample_domain)(jax.random.split(jax.random.PRNGKey(2), 200)).bg_index)
+    idx = np.asarray(jax.jit(jax.vmap(env.sample_domain))(jax.random.split(jax.random.PRNGKey(2), 200)).bg_index)
     assert set(idx.tolist()) == {0, 1} and 0.3 < idx.mean() < 0.7
     s = env.reset(jax.random.PRNGKey(0))
     fi = {"back": jnp.asarray(0), "back_exposure": jnp.asarray(0)}

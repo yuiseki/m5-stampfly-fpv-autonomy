@@ -15,6 +15,7 @@ few degrees.
 """
 from typing import NamedTuple
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 
@@ -57,6 +58,7 @@ def face_dir(face, u, v):
     return d / np.linalg.norm(d)
 
 
+@jax.jit
 def dir_to_face(d):
     """d (N, 3) -> face (N,) int, u (N,), v (N,) in [-1, 1]."""
     ad = jnp.abs(d)
@@ -71,6 +73,7 @@ def dir_to_face(d):
     return face, u, v
 
 
+@jax.jit
 def lookup(bg, o, d, k=0):
     """Colour (N, 3) in [0, 1] and depth (N,) of rays from o (N, 3) along unit d (N, 3), both in the grid's frame.
     k: which background of a stack (ignored for a single one)."""

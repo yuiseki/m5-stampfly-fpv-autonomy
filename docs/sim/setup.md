@@ -23,7 +23,8 @@ To train the approach that flies now (corners, state estimate, state policy), go
 
 ```sh
 LIM="systemd-run --user --scope -q -p MemoryMax=24G -p MemorySwapMax=0 -p CPUQuota=2400% --"
-$LIM .venv/bin/python -m pytest -q                         # tests (about 10 minutes)
+$LIM .venv/bin/python -m pytest -q                         # tests (serial; reuses .jax_cache from the second run)
+$LIM .venv/bin/python scripts/run_tests.py                 # tests (parallel runner, about 1-2 minutes)
 $LIM .venv/bin/python scripts/replay_baselines.py          # before training: videos of a random and a hand-written policy
 $LIM .venv/bin/python scripts/train_teacher.py --steps 80e6 # teacher (about 45 min)
 $LIM .venv/bin/python scripts/train_student.py --iters 40 --beta_iters 15   # student (40 iterations, about 85 min)

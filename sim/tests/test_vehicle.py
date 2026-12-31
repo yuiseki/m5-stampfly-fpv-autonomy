@@ -1,4 +1,6 @@
 """The JAX vehicle model against the ecosystem sources it ports (firmware PID, mixer, SILS motor)."""
+import functools
+
 import numpy as np
 import jax
 import jax.numpy as jnp
@@ -91,6 +93,17 @@ def _pid_ref(sps, meas, dt, kp, ti, td, limit, eta=0.125):
     return np.array(out)
 
 
+@jax.jit
+def _pid_scan(sps, meas, kp, ti, td, lim):
+    kp_a, ti_a, td_a, lim_a = jnp.array([kp]), jnp.array([ti]), jnp.array([td]), jnp.array([lim])
+
+    def step(st, xy):
+        st, o = V.pid_compute(st, xy[0:1], xy[1:2], 0.0025, kp_a, ti_a, td_a, lim_a)
+        return st, o[0]
+    _, outs = jax.lax.scan(step, V.pid_init(1), jnp.stack([sps, meas], 1))
+    return outs
+
+
 @pytest.mark.parametrize("loop", ["att_roll", "rate_pitch", "rate_yaw"])
 def test_pid_matches_firmware(loop):
     kp, ti, td = V.GAINS[loop]
@@ -100,22 +113,24 @@ def test_pid_matches_firmware(loop):
     sps = np.repeat(rng.uniform(-1, 1, 8), n // 8) * (0.5 if loop == "att_roll" else 4.0)
     meas = np.cumsum(rng.normal(0, 0.02, n))
     ref = _pid_ref(sps, meas, 0.0025, kp, ti, td, lim)
-    st = V.pid_init(1)
-    outs = []
-    for s, y in zip(sps, meas):
-        st, o = V.pid_compute(st, jnp.array([s]), jnp.array([y]), 0.0025, jnp.array([kp]), jnp.array([ti]),
-                              jnp.array([td]), jnp.array([lim]))
-        outs.append(float(o[0]))
+    outs = np.asarray(_pid_scan(jnp.asarray(sps, jnp.float32), jnp.asarray(meas, jnp.float32), kp, ti, td, lim))
     np.testing.assert_allclose(outs, ref, rtol=2e-4, atol=1e-7)
 
 
-def _spool(p, d0, d1, v=3.87, dt=1 / 800, n=400):
-    w = V.steady_omega(p, d0, v)
-    ws = []
-    for _ in range(n):
+@functools.partial(jax.jit, static_argnums=(4,))
+def _spool_scan(p, d0, d1, v, n, dt=1 / 800):
+    w0 = V.steady_omega(p, d0, v)
+
+    def step(w, _):
         w = w + dt * V.omega_dot(p, w, d1, v)
-        ws.append(float(w))
-    return np.array(ws), float(V.steady_omega(p, d0, v)), float(V.steady_omega(p, d1, v))
+        return w, w
+    _, ws = jax.lax.scan(step, w0, None, length=n)
+    return ws, w0, V.steady_omega(p, d1, v)
+
+
+def _spool(p, d0, d1, v=3.87, dt=1 / 800, n=400):
+    ws, w0, w1 = _spool_scan(p, d0, d1, v, n, dt)
+    return np.asarray(ws), float(w0), float(w1)
 
 
 def test_motor_lag_converges_and_scales_with_inertia(p37):
@@ -129,7 +144,8 @@ def test_motor_lag_converges_and_scales_with_inertia(p37):
     assert tau2 / tau == pytest.approx(1.3, rel=0.1)
 
 
-def _fly(p, sticks, seconds):
+@functools.partial(jax.jit, static_argnums=(2,))
+def _fly_jax(p, sticks, n_steps):
     v = V.hover_voltage(p)
     b = V.Body(jnp.array([0.0, 0, -1.0]), jnp.zeros(3), jnp.array([1.0, 0, 0, 0]), jnp.zeros(3),
                jnp.full(4, V.steady_omega(p, V.hover_duty(p), p.v_oc)))
@@ -142,7 +158,12 @@ def _fly(p, sticks, seconds):
         b, v = V.body_step(p, b, duty, 1 / 800, v)
         b, v = V.body_step(p, b, duty, 1 / 800, v)
         return (b, fw, v), (b.pos, V.quat_to_euler(b.quat))
-    _, (pos, eul) = jax.lax.scan(tick, (b, fw, v), None, length=int(seconds * 400))
+    _, (pos, eul) = jax.lax.scan(tick, (b, fw, v), None, length=n_steps)
+    return pos, eul
+
+
+def _fly(p, sticks, seconds):
+    pos, eul = _fly_jax(p, sticks, int(seconds * 400))
     return np.asarray(pos), np.asarray(eul)
 
 
@@ -182,7 +203,8 @@ def test_yaw_stick_rate_and_heading_hold(p37):
 MEASURED_HOVER_THR = (0.66, 0.74)
 
 
-def _fly_duties(p, sticks, seconds):
+@functools.partial(jax.jit, static_argnums=(2,))
+def _fly_duties_jax(p, sticks, n_steps):
     v = V.hover_voltage(p)
     b = V.Body(jnp.array([0.0, 0, -1.0]), jnp.zeros(3), jnp.array([1.0, 0, 0, 0]), jnp.zeros(3),
                jnp.full(4, V.steady_omega(p, V.hover_duty(p), p.v_oc)))
@@ -194,7 +216,12 @@ def _fly_duties(p, sticks, seconds):
         b, v = V.body_step(p, b, duty, 1 / 800, v)
         b, v = V.body_step(p, b, duty, 1 / 800, v)
         return (b, fw, v), (duty, V.quat_to_euler(b.quat), b.pos)
-    _, (duty, eul, pos) = jax.lax.scan(tick, (b, V.fw_init(), v), None, length=int(seconds * 400))
+    _, (duty, eul, pos) = jax.lax.scan(tick, (b, V.fw_init(), v), None, length=n_steps)
+    return duty, eul, pos
+
+
+def _fly_duties(p, sticks, seconds):
+    duty, eul, pos = _fly_duties_jax(p, sticks, int(seconds * 400))
     return np.asarray(duty), np.asarray(eul), np.asarray(pos)
 
 
@@ -205,7 +232,7 @@ def test_xiao_nominal_hover_throttle_is_the_measured_one(pxiao):
 def test_randomised_hover_throttle_contains_the_measured_range():
     from stampfly_fpv.env import Env
     env = Env(config.load(), randomize=True)
-    doms = jax.vmap(env.sample_domain)(jax.random.split(jax.random.PRNGKey(0), 512))
+    doms = jax.jit(jax.vmap(env.sample_domain))(jax.random.split(jax.random.PRNGKey(0), 512))
     lo, hi = np.percentile(np.asarray(doms.hover_thr), [10, 90])
     assert lo < MEASURED_HOVER_THR[0] and hi > MEASURED_HOVER_THR[1]
 
@@ -228,7 +255,7 @@ def test_yaw_torque_bias_splits_the_diagonals_and_heading_holds(pxiao):
 def test_randomised_yaw_bias_is_sampled():
     from stampfly_fpv.env import Env
     env = Env(config.load(), randomize=True)
-    doms = jax.vmap(env.sample_domain)(jax.random.split(jax.random.PRNGKey(1), 256))
+    doms = jax.jit(jax.vmap(env.sample_domain))(jax.random.split(jax.random.PRNGKey(1), 256))
     b = np.asarray(doms.vp.yaw_bias)
     r = config.load()["randomize"]["yaw_torque_bias"]
     assert b.min() < -0.5 * r and b.max() > 0.5 * r and np.abs(b).max() <= r

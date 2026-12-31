@@ -39,7 +39,7 @@ def test_stands_differ_and_carry_the_gate(many):
 
 def test_no_episode_starts_in_a_collision(many):
     env, s = many
-    assert not np.asarray(jax.vmap(env._collides)(s.body.pos, s.course)).any()
+    assert not np.asarray(jax.jit(jax.vmap(env._collides))(s.body.pos, s.course)).any()
 
 
 def _collides(cfg, rel):

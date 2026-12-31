@@ -137,6 +137,24 @@ def load_wall_images(entries, max_side=128):
 OUTCOMES = ["running", "success", "collision", "missed_gate", "flip", "timeout"]
 
 
+class _JitMethod:
+    """Cache a per-instance jax.jit wrapper lazily so eager calls do not recompile inner scans/vmaps."""
+
+    def __init__(self, fn):
+        self.fn = fn
+        self.attr = f"_jit_{fn.__name__}"
+
+    def __get__(self, obj, objtype=None):
+        if obj is None:
+            return self.fn
+        j = obj.__dict__.get(self.attr)
+        if j is None:
+            fn = self.fn
+            j = jax.jit(lambda *a, **kw: fn(obj, *a, **kw))
+            obj.__dict__[self.attr] = j
+        return j
+
+
 class Env:
     STATE_HOVER = 0.6            # the hover throttle as a state policy sees it, whatever the vehicle's really is
 
@@ -324,6 +342,7 @@ class Env:
                     wb=jax.random.uniform(wbk, (3,), minval=1 - w, maxval=1 + w), use_bg=use_bg,
                     bg_index=jax.random.randint(jax.random.fold_in(bgk, 1), (), 0, self.n_bg).astype(jnp.int32))
 
+    @_JitMethod
     def sample_domain(self, key):
         r = self.rc
         k = iter(jax.random.split(key, 32))
@@ -370,6 +389,7 @@ class Env:
         return jax.tree.map(lambda x: x[i], doms)
 
     # ------------------------------------------------------------------------------------------ reset
+    @_JitMethod
     def reset(self, key):
         kd, kc, ks = jax.random.split(key, 3)
         dom = self._flyable_domain(kd) if self.randomize else self.nominal_domain()
@@ -457,6 +477,7 @@ class Env:
             return s.blind
         return jnp.where(self._out_of_view(s), s.blind + self.n_ctrl * self.ctrl_dt, 0.0)
 
+    @_JitMethod
     def next_estimate_error(self, s, salt=0):
         """One policy step on. Far from the gate its corners hold the error at its usual size. Nearer than
         coast_from they are out of view, and the position error grows with the velocity error."""
@@ -485,6 +506,7 @@ class Env:
         yaw = f * e[9:] + q * jnp.radians(ec["yaw_deg"]) * jax.random.normal(k[2], (1,))
         return jnp.concatenate([e[:3], wander, vel, yaw])
 
+    @_JitMethod
     def state_obs(self, s):
         """What a policy can know in flight: the estimated position and velocity in the gate frame, the vehicle's
         attitude (roll and pitch its own, with their bias; heading estimated) and rates, and its last sticks with the
@@ -544,6 +566,7 @@ class Env:
         down = jax.random.uniform(jax.random.fold_in(s.key, 783), (), minval=lo, maxval=hi) + self.rc["rough_climb"] * jax.random.normal(key(782, 0.1), ())
         return turn, jnp.array([0.0, 0.0, 1.0]) * down
 
+    @_JitMethod
     def _tick(self, s, sticks):
         dom, vp = s.domain, s.domain.vp
         i = s.tick
@@ -574,6 +597,7 @@ class Env:
         pring = s.pose_ring.at[(i + 1) % POSE_RING].set(jnp.concatenate([b.pos, b.quat]))
         return s.replace(body=b, fw=fw, tick=i + 1, stick_ring=ring, duty_ring=dring, pose_ring=pring, vbat=v, vbat_fw=vbat_fw), used
 
+    @_JitMethod
     def _collides(self, pos, crs):
         r = self.radius
         lo = jnp.array([-self.room[0] / 2, -self.room[1] / 2, -self.room[2]])
@@ -621,6 +645,7 @@ class Env:
     def gate_index(self, s):
         return self._gate_index(s.gate, s.course)
 
+    @_JitMethod
     def step(self, s, action):
         """One policy step. action in [-1, 1]^4. Returns (state, reward, done, info). Once done, the state is
         frozen (reward 0)."""
@@ -747,6 +772,7 @@ class Env:
         dropped = jax.random.uniform(k2) < s.domain.frame_drop
         return lat, dropped
 
+    @_JitMethod
     def frame_info(self, s):
         """The frame the policy sees now: latest-captured frame that has arrived. Returns dict with the frame
         index (-1 if none yet), capture time, arrival time, age at the policy (now - capture) and the
@@ -774,6 +800,7 @@ class Env:
         return p[:3], p[3:]
 
     # ------------------------------------------------------------------------------------------ observations
+    @_JitMethod
     def privileged_obs(self, s):
         """Teacher observation: true state relative to the current gate (no delay), the next gate, the previous
         sticks, and the domain parameters a teacher may use (it is privileged)."""

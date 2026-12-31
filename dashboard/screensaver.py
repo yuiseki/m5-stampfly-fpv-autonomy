@@ -26,6 +26,7 @@ class Saver:
 
     def __init__(self, after, now, logo="~/images/dvd-logo.png"):
         self.after, self.t_touch, self.mask = after, now, load_logo(logo)
+        self._tiles = [(self.mask[..., None] / 255.0 * c).astype(np.uint8) for c in LOGO_COLORS]
         self.x, self.y, (self.vx, self.vy) = 40.0, 40.0, LOGO_SPEED
         self.color, self.t = 0, None
 
@@ -47,5 +48,5 @@ class Saver:
         if (self.vx, self.vy) != v:
             self.color = (self.color + 1) % len(LOGO_COLORS)
         im, x, y = np.zeros((H, W, 3), np.uint8), int(self.x), int(self.y)
-        im[y:y + LOGO_H, x:x + LOGO_W] = self.mask[..., None] / 255.0 * LOGO_COLORS[self.color]
+        im[y:y + LOGO_H, x:x + LOGO_W] = self._tiles[self.color]
         return im

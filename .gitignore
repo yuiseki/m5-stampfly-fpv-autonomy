@@ -14,6 +14,7 @@ __pycache__/
 # sim outputs that are not results
 sim/logs/
 sim/runs/
+sim/.jax_cache/
 # viz
 viz/node_modules/
 viz/dist/

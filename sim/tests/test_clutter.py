@@ -189,7 +189,7 @@ def test_a_ray_at_a_box_returns_its_colour_and_depth(cenv, resets):
 
 
 def test_boxes_collide_and_the_start_does_not(cenv, resets):
-    starts = jax.vmap(cenv._collides)(resets.course.start_pos, resets.course)
+    starts = jax.jit(jax.vmap(cenv._collides))(resets.course.start_pos, resets.course)
     assert not np.any(np.asarray(starts))
     checked = 0
     for i in range(16):
@@ -212,12 +212,12 @@ WALL_IN = {0: np.array([-1.0, 0, 0]), 2: np.array([1.0, 0, 0]), 1: np.array([0, 
 WALL_RIGHT = {0: np.array([0, 1.0, 0]), 2: np.array([0, -1.0, 0]), 1: np.array([-1.0, 0, 0]), 3: np.array([1.0, 0, 0])}
 
 
-def test_panels_are_on_the_walls_and_change_their_colour(ccfg):
+def test_panels_are_on_the_walls_and_change_their_colour(ccfg, cenv):
     e = Env(ccfg)
     dom = e.nominal_domain()
     rect = np.asarray(dom.panel_rect)
     assert rect.shape == (4, 3, 4) and dom.panel_rgb.shape == (4, 3, 3) and dom.panel_kind.shape == (4, 3)
-    doms = jax.vmap(Env(ccfg, randomize=True).sample_domain)(jax.random.split(jax.random.PRNGKey(2), 32))
+    doms = jax.jit(jax.vmap(cenv.sample_domain))(jax.random.split(jax.random.PRNGKey(2), 32))
     kinds = np.asarray(doms.panel_kind)
     assert set(np.unique(kinds)) == {0, 1, 2}                           # windows, curtains, posters
     X, Y, Z = ccfg["course"]["room"]

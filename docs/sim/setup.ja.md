@@ -21,7 +21,8 @@ uv pip install --python .venv/bin/python -e .
 
 ```sh
 LIM="systemd-run --user --scope -q -p MemoryMax=24G -p MemorySwapMax=0 -p CPUQuota=2400% --"
-$LIM .venv/bin/python -m pytest -q                         # テスト (約 10 分)
+$LIM .venv/bin/python -m pytest -q                         # テスト (逐次、2回目以降は .jax_cache を再利用)
+$LIM .venv/bin/python scripts/run_tests.py                 # テスト (並列実行、約 1〜2 分)
 $LIM .venv/bin/python scripts/replay_baselines.py          # 学習前: ランダム方策と手書き方策のリプレイ動画
 $LIM .venv/bin/python scripts/train_teacher.py --steps 80e6 # 教師 (約 45 分)
 $LIM .venv/bin/python scripts/train_student.py --iters 40 --beta_iters 15   # 生徒 (40 反復、約 85 分)
