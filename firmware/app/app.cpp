@@ -168,7 +168,8 @@ sfa::LinkCore::View view_now()
 {
     const sf::SystemMode m = sf::api::current_mode();
     const sf::StateEstimate e = sf::api::estimate_latest();
-    return {m.state, m.armed, -e.position[2], std::hypot(e.velocity[0], e.velocity[1])};
+    const sf::SensorSnapshot snap = sf::sensor_snapshot.latest();
+    return {m.state, m.armed, -e.position[2], std::hypot(e.velocity[0], e.velocity[1]), snap.tof_valid ? snap.tof_distance : 0.0f};
 }
 
 uint16_t to_u16(float x, float lo, float hi)

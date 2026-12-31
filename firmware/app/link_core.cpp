@@ -140,10 +140,13 @@ void LinkCore::handle_stick(float vertical, bool guide, float roll, float pitch,
         stick_first_us_ = now_us;
     }
     if (elapsed_ms(now_us, stick_first_us_) < cfg_.stick_prime_ms) return; // tick() is showing "position hold"
-    const bool low = v.altitude_m < cfg_.stick_floor_m;
+    const bool ranged = std::isfinite(v.range_m) && v.range_m > 0.1f;       // less is a stray reading
+    const bool low = v.altitude_m < cfg_.stick_floor_m && !(ranged && v.range_m > cfg_.stick_floor_m);
+    const bool high = v.altitude_m > cfg_.stick_ceiling_m &&
+                      !(ranged && v.range_m < cfg_.stick_ceiling_m - cfg_.stick_doubt_m && v.altitude_m <= cfg_.stick_far_m);
     if (low && !stick_low_) stick_low_us_ = now_us;
     stick_low_ = low;
-    if ((low && elapsed_ms(now_us, stick_low_us_) >= cfg_.stick_low_ms) || v.altitude_m > cfg_.stick_ceiling_m ||
+    if ((low && elapsed_ms(now_us, stick_low_us_) >= cfg_.stick_low_ms) || high ||
         !std::isfinite(v.altitude_m) ||
         !(v.speed_h_mps <= cfg_.stick_max_speed)) { // also true for NaN
         stick_inhibit_ = true;

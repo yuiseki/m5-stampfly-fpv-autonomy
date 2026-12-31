@@ -944,6 +944,24 @@ void test_L10_unknown_height_ends_the_sticks_at_the_next_frame()
     }
 }
 
+void test_a_height_that_the_range_contradicts_does_not_end_the_sticks()
+{   // {estimated height, speed, range} and whether the sticks go on
+    struct { float alt, range; bool goes_on; } cases[] = {{1.61f, 0.89f, true}, {1.61f, 1.03f, true},          // the third flight on the corners; the simulator
+                                                          {1.61f, 1.15f, false}, {1.61f, 1.6f, false},         // over a bed, over the floor: so high
+                                                          {1.61f, 0.0f, false}, {1.61f, 0.05f, false},         // no range, a stray one
+                                                          {1.61f, std::nanf(""), false}, {2.41f, 0.89f, false}};
+    for (auto& c : cases) {
+        Vehicle v(1000000u);
+        v.sticks(v.last + 20000u, {5, true, c.alt, 0.0f, c.range});
+        assert(v.on_sticks() == c.goes_on && !(v.core.flags() & SFA_TF_STICK_INHIBIT) == c.goes_on);
+    }
+    for (float range : {0.9f, 0.19f, 0.0f}) {                                  // low by its own estimate for 2 s
+        Vehicle v(1000000u);
+        for (int i = 0; i < 100; i++) v.sticks(v.last + 20000u, {5, true, 0.15f, 0.0f, range});
+        assert(v.on_sticks() == (range > 0.2f));
+    }
+}
+
 int main()
 {
     test_velocity_is_passed_through_in_si_units_when_flying();
@@ -1008,6 +1026,7 @@ int main()
     test_L08_staying_low_ends_the_sticks_until_a_hover();
     test_L09_L10_limits_of_height_and_speed();
     test_L10_unknown_height_ends_the_sticks_at_the_next_frame();
+    test_a_height_that_the_range_contradicts_does_not_end_the_sticks();
     std::printf("link_core tests OK\n");
     return 0;
 }

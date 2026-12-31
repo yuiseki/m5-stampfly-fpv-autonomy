@@ -519,3 +519,22 @@ def test_M08_a_position_newer_than_the_last_picture_is_held_against_where_it_has
             n += bool(sc.tr.position(sc.now, np.array([u, 0.0, 0.0]) + off))
     s = sc.tr.state()
     assert n == 8 and abs(s.p[0] - u) < 0.05 and np.abs(s.p[1:]).max() < 0.03
+
+
+def higher(tool, own=0.54, tof=1.06, careful=True, seconds=1.0):
+    """What Limits says of a vehicle that takes itself for `own` m high over a range of `tof`, while the flight tool's filter says `tool`."""
+    s = SimpleNamespace(p=np.array([-0.7, 0.4, 0.95 - tool])) if tool else None
+    tr = SimpleNamespace(state=lambda *_: s, filter=SimpleNamespace(over_stand=lambda *_: False, hgate=0.95, careful=careful))
+    li, tm = Limits(tr), SimpleNamespace(tof_bottom_mm=1000 * tof, pos=[0, 0, -own], att=(0.0, 0.0, 0.0))
+    li(-0.02, SimpleNamespace(tof_bottom_mm=1000 * own, pos=[0, 0, -own], att=(0.0, 0.0, 0.0)))
+    return next((why for i in range(int(seconds * 50)) if (why := li(0.02 * i, tm))), None)
+
+
+def test_a_flight_is_not_ended_for_the_vehicles_wrong_height_while_the_filter_that_flies_it_has_it_right():
+    """15 of 16 simulated flights that were ended for a height had the filter right within 0.1 m and only the vehicle's own estimate wrong
+    (2026-12-31); so had the third real flight on the corners."""
+    assert higher(1.06) is None and higher(0.95) is None
+    assert higher(0.60).startswith("higher than it thinks")                       # neither knows
+    assert higher(None).startswith("higher than it thinks")
+    assert higher(1.06, careful=False).startswith("higher than it thinks")        # a guided flight is held at the vehicle's own height
+    assert higher(1.55, own=1.0, tof=1.55).startswith("too high")                 # and the ceiling is the ceiling

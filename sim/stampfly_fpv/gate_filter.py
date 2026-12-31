@@ -84,6 +84,10 @@ MAP_KNOWS = 0.6             # [s] so long after a position from the map the filt
 MAP_STRIDE = 0.08           # [m] ... nor lets one picture's corners take it farther than this at once
 MAP_HEIGHT = 0.8            # [s] after a position from a map of the room the range to the floor does not correct the height: what lies
                             #   under the vehicle is not known everywhere, the camera's height is
+TALL = 0.4                  # [m] over the edge of something this high (a bed) the range tells height and place across together:
+SPOT, EDGE_NEAR = 0.10, 0.30     # [m] the sensor sees a spot, so the edge is a slope this wide (standard deviation); [m] and it is dealt with so near to it
+EDGE_PLACE = 0.12           # [m] the place is no better known than this there, whatever the filter thinks
+EDGE_CLIMB = 1.0            # [m/s] nor is the vehicle's own climb rate: it takes the slope for its own movement, or its movement for the slope
 KNOWN = 0.08                 # [m] ... and a step that ends this near to a height known there ends on it
 EDGE = 8.0                   # [px] nearer than this to the picture's edge a corner is as often a bar that the edge cuts off
 NEW, NEW_TIME = 3.0, 0.3     # so many times the usual pixel error for so long [s] after such a spell: the first image may be wrong
@@ -329,6 +333,23 @@ class GateFilter:
         if self.ahead is not None and self.ahead[3] is self.x and self.ahead[2] > self.t:
             return self.ahead[:3]
         return self.x, self.C, self.t
+
+    def _tall_edge(self, u, v):
+        """Near the edge of something tall: the height of what the range sensor sees at (u, v), and how it changes along u and v. Else None."""
+        if not (self.careful and self.go_on) or math.hypot(u, v) < 0.45:                        # (the gate's own stand is dealt with elsewhere)
+            return None
+
+        def side(x):
+            return 0.5 * (1.0 + math.erf(x / SPOT / math.sqrt(2.0))), math.exp(-0.5 * (x / SPOT) ** 2) / SPOT / math.sqrt(2.0 * math.pi)
+        best = None
+        for u0, u1, v0, v1, h in self.boxes:
+            if h < TALL or not (u0 - EDGE_NEAR < u < u1 + EDGE_NEAR and v0 - EDGE_NEAR < v < v1 + EDGE_NEAR) \
+                    or min(abs(u - u0), abs(u - u1), abs(v - v0), abs(v - v1)) >= EDGE_NEAR:
+                continue
+            (a, da), (b, db), (c, dc), (d, dd) = side(u - u0), side(u1 - u), side(v - v0), side(v1 - v)
+            here = h * a * b * c * d, h * c * d * (da * b - a * db), h * a * b * (dc * d - c * dd)
+            best = here if best is None or here[0] > best[0] else best
+        return best
 
     def _range_rate(self, t):
         """[m/s] by which the range to whatever lies below grows, if it does so evenly: then it is the vehicle that climbs. Over the stand the
@@ -622,7 +643,13 @@ class GateFilter:
                 H[2, PW], H[3, VW] = -1.0, 1.0
                 here = self.known_at(x[PU], x[PV])
                 near = bool(here)
-                if near and down_range is not None:
+                edge = self._tall_edge(x[PU], x[PV]) if down_range is not None and down_range > STRAY else None
+                sd_h, sd_climb = 0.08, 0.2
+                if edge is not None:
+                    h, trust_h = down_range + edge[0], True
+                    sd_h, sd_climb = math.hypot(sd_h, EDGE_PLACE * math.hypot(edge[1], edge[2])), EDGE_CLIMB
+                    H[2, PU], H[2, PV] = -edge[1], -edge[2]
+                elif near and down_range is not None:
                     own = self.hgate - x[PW]
                     # floor: what it found on the way, as it was then, is none of these (a treadmill's motor hood, 15 cm higher than its belt)
                     h = min((down_range + f for f in (*here, floor)), key=lambda z: abs(z - own))
@@ -635,7 +662,7 @@ class GateFilter:
                 r = np.r_[vel[:2] - x[K] * vt - x[[BX, BY]], h - (self.hgate - x[PW]), vel[2] - x[VW]]
                 # rows come at 50 Hz and their errors last longer than one row, hence the wide noise
                 x0 = x
-                for j, sd in enumerate((flow, flow, 0.08, 0.2)):
+                for j, sd in enumerate((flow, flow, sd_h, sd_climb)):
                     if j < 2 and not sideways:
                         continue
                     if j < 2 and held and abs(r[j]) > TOP_BELIEVE:           # over the stand: only if it fits how the tilt says it flies

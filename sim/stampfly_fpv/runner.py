@@ -648,12 +648,18 @@ class Limits:
     unless they jump by more than 0.7 m, has to be low as well; or the ranges stay low for `lasting` s, zeros (no range) in between or not.
     And when the vehicle does not know its height: no believable range for `lost` s, or one that is `above` m more than its own height for
     0.3 s. No floor lies lower than the one it started from, so it is higher than it thinks. Holding such a height it went up to the ceiling
-    in 2.4 s after its first three laps (2026-12-28 21:50)."""
+    in 2.4 s after its first three laps (2026-12-28 21:50). Not so while a careful filter, whose height the policy flies by, has it right: the
+    vehicle's own height then holds nothing."""
 
     def __init__(self, tracker=None, keep=None, min_alt=0.25, max_alt=1.5, lasting=1.0, near=0.2, lost=0.8, above=0.3):
         self.tracker, self.keep, self.min_alt, self.max_alt = tracker, Keep(*keep) if keep else None, min_alt, max_alt
         self.lasting, self.near, self.since = lasting, near, None
         self.lost, self.above, self.heard, self.higher = lost, above, None, None
+
+    def _filters_height(self):
+        if not getattr(getattr(self.tracker, "filter", None), "careful", False) or (s := self.tracker.state()) is None:
+            return -np.inf
+        return self.tracker.filter.hgate - float(s.p[2])
 
     def _height_unknown(self, now, tof, telem):
         if tof > 0.08 or self.heard is None:
@@ -661,7 +667,8 @@ class Limits:
         if now - self.heard >= self.lost and -telem.pos[2] > 0.3:
             return f"no range for {now - self.heard:.1f} s"
         att = getattr(telem, "att", (0.0, 0.0, 0.0))
-        if tof * np.cos(att[0]) * np.cos(att[1]) > -telem.pos[2] + self.above:
+        down = tof * np.cos(att[0]) * np.cos(att[1])
+        if down > max(-telem.pos[2], self._filters_height()) + self.above:
             self.higher = now if self.higher is None else self.higher
             if now - self.higher >= 0.3:
                 return f"higher than it thinks: tof {1000 * tof:.0f} mm, {-telem.pos[2]:.2f} m by its own estimate"

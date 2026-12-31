@@ -1376,3 +1376,31 @@ def test_what_is_no_number_does_not_get_in():
         assert len(f.tel) == rows and np.isfinite(f.state(0.1).p).all()
     f.x[0] = np.nan
     assert not f.ready                                             # should it happen all the same: it knows nothing, and the phases end
+
+
+BED = np.load(Path(__file__).parent / "data" / "laps_by_the_bed_sim.npz")
+
+
+@pytest.mark.parametrize("flight, before, after", [("a", 0.128, 0.03), ("b", 0.068, 0.01)])
+def test_over_the_edge_of_a_bed_its_height_stays(flight, before, after):
+    """Three laps on the vehicle's firmware in the simulator, everything the filter was told, and the true height. The turn round the gate leads
+    right along the edge of a bed 0.5 m high. Taken for one height or the other, whichever fitted better, that edge was behind most of the
+    height errors above 0.2 m in 96 such flights; `before`: the share of the time spent more than 0.2 m off then."""
+    f, at = GateFilter(config.load(overrides=["setup=loop_corners_case"])), [0, 0, 0]
+    rows, truth, off = [BED[f"{k}_{flight}"].astype(float) for k in ("telemetry", "frame", "order")], BED["truth_" + flight].astype(float), []
+    for k in BED["seq_" + flight]:
+        r = rows[k][at[k]]
+        at[k] += 1
+        if k == 0:
+            f.go_on, f.use_velocity = bool(r[9]), bool(r[10])
+            f.telemetry(r[0], r[1:4], r[4:7], r[7], tof=r[8])
+            h = np.interp(r[0], truth[:, 0], truth[:, 3])
+            if f.ready and f.go_on and h > 0.2:
+                off.append(f.hgate - f.state(r[0]).p[2] - h)
+        elif k == 1:
+            f.frame(r[0], r[1:17].reshape(8, 2), r[17:] > 0.5)
+        else:
+            f.order(*r[:4], lift=None if np.isnan(r[4]) else r[4])
+    share = (np.abs(off) > 0.2).mean()
+    print(f"{share:.3f} of the time, before {before}")
+    assert len(off) > 500 and share < after
