@@ -143,6 +143,7 @@ class SimLink:
             d = PD.measured(a.delays)
             self.pictures = PD.PictureQueue(d, fps=41.0, work=a.work, decode=PD.DECODE, start=int(np.random.default_rng([a.seed, a.episode, 14]).integers(len(d))))
         self.jump, self.jump_rng = np.zeros(2), np.random.default_rng([a.seed, a.episode, 13])
+        self.wander, self.wander_rng = np.zeros(2), np.random.default_rng([a.seed, a.episode, 9])
         self._pose()
 
     # ---- time
@@ -186,7 +187,11 @@ class SimLink:
         for f in got:
             if f.type == "telem":
                 self.jump = self.jump * np.exp(-1 / 3) + self.a.flow_jumps * np.sqrt(1 - np.exp(-2 / 3)) * self.jump_rng.normal(0, 1, 2)
-                f.fields["vel"] = (f.vel[0] + self.jump[0], f.vel[1] + self.jump[1], f.vel[2])
+                if self.a.flow_wander:
+                    sd, tau = self.a.flow_wander
+                    keep = np.exp(-0.02 / tau)
+                    self.wander = self.wander * keep + sd * np.sqrt(1 - keep ** 2) * self.wander_rng.normal(0, 1, 2)
+                f.fields["vel"] = (f.vel[0] + self.jump[0] + self.wander[0], f.vel[1] + self.jump[1] + self.wander[1], f.vel[2])
                 self.queue.append((now, f))
             elif f.type == "ack":
                 self.acks[(f.ref_type, f.ref_seq)] = f
@@ -411,6 +416,8 @@ def main():
     ap.add_argument("--extra-latency", type=float, default=0.049, help="[s] without --delays: of the pictures, on top of the set-up's. So they are 94 ms old (median) when the policy "
                     "first uses them, as in 22 real flights on the Raspberry Pi 5")
     ap.add_argument("--keep-frames", type=float, default=0.70, help="share of the camera's pictures the flight tool gets to look at (29 of 41 a second in the real flights)")
+    ap.add_argument("--flow-wander", type=float, nargs=2, metavar=("SD", "TIME"), help="[m/s] a slow error of the velocity the vehicle reports, each axis, and how long it "
+                    "lasts [s]. In the laps of the flight of 2026-12-31 the velocity was 0.28 m/s off (rms) against a map of the room, here 0.13 without this")
     ap.add_argument("--map-fix", type=float, nargs=4, metavar=("RATE", "LATE", "SD", "MISS"), help="positions from a map of the room: [1/s] [s] [m] and the share "
                     "of 0.3 s stretches without any (as measured: 5 0.28 0.02 0.10)")
     ap.add_argument("--override", action="append", default=[])

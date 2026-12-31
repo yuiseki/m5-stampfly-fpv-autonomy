@@ -1,0 +1,8 @@
+# loop_corners.yaml with the gate between the author's treadmill and bed: a stool 0.4475 m high on a suitcase (0.61 x 0.37 x 0.22 m) that
+# lies on the floor. The treadmill touches the suitcase on the left, the bed begins 0.40 m to the right of the gate's outer edge.
+# Measured by the author on 2026-12-31: the suitcase, the bed's height and the distance to it. The treadmill is that of
+# loop_corners_treadmill.yaml, 0.46 m farther to the left.
+base: loop_corners.yaml
+course:
+  table: {shape: round, front: 0.16, back: 0.16, side: 0.16, height: 0.6675, thickness: 0.022, leg: 0.03, stands_on: 0.22, stands_on_front: 0.31}
+  floor_boxes: [[-0.31, 0.31, -0.19, 0.19, 0.22], [-0.60, 0.70, -0.82, -0.19, 0.13], [-0.58, -0.20, -0.79, -0.22, 0.27], [0.42, 0.70, -0.79, -0.22, 0.22], [-1.70, 0.35, 0.685, 2.0, 0.50]]
