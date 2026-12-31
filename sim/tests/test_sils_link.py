@@ -206,3 +206,20 @@ def test_as_heavy_as_the_real_vehicle_it_hovers_at_the_real_throttle(tmp_path):
             ordered.append(v.telem.thrust_n)
             duty.append(np.mean(v.telem.motor))
     assert 0.47 < np.mean(ordered) < 0.54 and 740 < np.mean(duty) < 860, (np.mean(ordered), np.mean(duty))
+
+
+def test_errors_of_the_corners_that_last_are_the_same_from_picture_to_picture():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("sils_laps", REPO / "sim" / "scripts" / "sils_laps.py")
+    laps = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(laps)
+    now = [0.0]
+    look = laps.lasting(lambda img: (np.zeros((8, 2)), np.ones(8)), 5.0, 2.0, np.random.default_rng(0), lambda: now[0])
+    a, _ = look(None)
+    now[0] = 0.03
+    b, _ = look(None)
+    many = []
+    for i in range(400):
+        now[0] += 20.0
+        many.append(look(None)[0])
+    assert np.abs(a).mean() > 2 and np.abs(b - a).mean() < 1.5 and 4.5 < np.std(many) < 5.5

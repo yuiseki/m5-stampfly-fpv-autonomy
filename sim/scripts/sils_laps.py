@@ -304,6 +304,21 @@ class SimLink:
         return 0.005
 
 
+def lasting(find, sd, tau, rng, clock):
+    """The corner network with errors that last: every corner off by sd [px], each axis, for about tau [s]. A filter that takes the errors of its
+    pictures for independent grows surer with every one of them, and no better."""
+    off, last = rng.normal(0, sd, (8, 2)), [None]
+
+    def look(img):
+        nonlocal off
+        uv, conf = find(img)
+        now = clock()
+        keep = 1.0 if last[0] is None else np.exp(-max(now - last[0], 0.0) / tau)
+        last[0], off = now, off * keep + sd * np.sqrt(1 - keep ** 2) * rng.normal(0, 1, (8, 2))
+        return uv + off, conf
+    return look
+
+
 def episode(a, cfg, env, draw, reset, find, ep, tool_args):
     rng = np.random.default_rng([a.seed, ep])
     s = reset(jax.random.PRNGKey(1000 * a.seed + ep))
@@ -339,6 +354,8 @@ def episode(a, cfg, env, draw, reset, find, ep, tool_args):
         with SilsVehicle(noise=a.noise, seed=1000 * a.seed + ep, env=e, log=str(Path(tmp) / "console.log"), mass=a.mass) as v:
             v.idle(4.0)
             clock = [None]
+            if a.corner_wander:
+                find = lasting(find, *a.corner_wander, np.random.default_rng([a.seed, ep, 10]), lambda: clock[0].t)
             tracker = GateTracker(cfg, find, frames, clock=lambda: clock[0].t)
             tracker.half = cfg["course"]["gate_inner"] / 2
             SimLink.cam_at = np.asarray(cfg["vehicle"]["camera"]["position"], float)
@@ -418,6 +435,8 @@ def main():
     ap.add_argument("--keep-frames", type=float, default=0.70, help="share of the camera's pictures the flight tool gets to look at (29 of 41 a second in the real flights)")
     ap.add_argument("--flow-wander", type=float, nargs=2, metavar=("SD", "TIME"), help="[m/s] a slow error of the velocity the vehicle reports, each axis, and how long it "
                     "lasts [s]. In the laps of the flight of 2026-12-31 the velocity was 0.28 m/s off (rms) against a map of the room, here 0.13 without this")
+    ap.add_argument("--corner-wander", type=float, nargs=2, metavar=("SD", "TIME"), help="[px of 640] errors of the corners that last, each corner and axis, and for how long "
+                    "[s]. On the flight of 2026-12-31 the part that lasted for 1 to 3 s was 4 to 9 px, the map's own errors included")
     ap.add_argument("--map-fix", type=float, nargs=4, metavar=("RATE", "LATE", "SD", "MISS"), help="positions from a map of the room: [1/s] [s] [m] and the share "
                     "of 0.3 s stretches without any (as measured: 5 0.28 0.02 0.10)")
     ap.add_argument("--override", action="append", default=[])
