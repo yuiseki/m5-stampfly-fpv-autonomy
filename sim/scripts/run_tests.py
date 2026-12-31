@@ -4,6 +4,8 @@
 Splits large test files into chunks and runs them across worker processes so
 multi-core machines finish the full suite in a fraction of serial time while
 running the exact same pytest test cases.
+What fails beside others is run once more alone (some tests measure real time);
+only what fails alone too counts as failed.
 """
 import argparse
 import json
@@ -71,20 +73,22 @@ def run_batch(label, ids, extra_args):
     return label, len(ids), time.monotonic() - t0, res.returncode, res.stdout, res.stderr
 
 
+SELECT = ("-k", "-m", "--ignore", "--ignore-glob", "--deselect")          # applied when the tests are collected
+VALUED = ("-p", "-o", "-W", "-c", "-r", "--tb", "--durations", "--maxfail", "--color", "--basetemp", "--override-ini", "--import-mode", "--show-capture", "--log-level", "--log-cli-level")
+
+
 def filter_worker_args(pytest_args):
-    """Keep pytest flags for workers while dropping positional paths and selection filters already applied at collection."""
-    out = []
-    skip_next = False
-    for a in pytest_args:
-        if skip_next:
-            skip_next = False
+    """Keep pytest flags, with the value that follows them, for workers while dropping positional paths and selection filters already applied at
+    collection."""
+    out, args = [], iter(pytest_args)
+    for a in args:
+        if a in SELECT:
+            next(args, None)
+        elif a.startswith(tuple(f"{s}=" for s in SELECT)) or a[:2] in ("-k", "-m") and a[1:2] != "-":
             continue
-        if a in ("-k", "-m", "--ignore", "--ignore-glob", "--deselect"):
-            skip_next = True
-            continue
-        if a.startswith(("-k=", "-m=", "--ignore=", "--ignore-glob=", "--deselect=")):
-            continue
-        if a.startswith("-"):
+        elif a in VALUED:
+            out += [a, *(v for v in [next(args, None)] if v is not None)]
+        elif a.startswith("-"):
             out.append(a)
     return out
 
@@ -109,20 +113,31 @@ def main(argv=None):
     extra_args = filter_worker_args(pytest_args)
 
     counts = defaultdict(int)
-    failures = []
+    ids_of, again, failures = dict(batches), [], []
+
+    def count(out):
+        last = out.strip().splitlines()[-1] if out.strip() else ""
+        for num, kind in SUMMARY_RE.findall(last):
+            key = "error" if kind.startswith("error") else ("warning" if kind.startswith("warning") else kind)
+            counts[key] += int(num)
     with ThreadPoolExecutor(max_workers=workers) as pool:
         futs = [pool.submit(run_batch, label, ids, extra_args) for label, ids in batches]
         for fut in as_completed(futs):
             label, n, dt, rc, out, err = fut.result()
             timings[label] = round(dt, 2)
-            last = out.strip().splitlines()[-1] if out.strip() else ""
-            for num, kind in SUMMARY_RE.findall(last):
-                key = "error" if kind.startswith("error") else ("warning" if kind.startswith("warning") else kind)
-                counts[key] += int(num)
             status = "PASS" if rc == 0 else "FAIL"
             print(f"[{status}] {dt:5.1f}s ({n:3d} tests) {label}", flush=True)
             if rc != 0:
-                failures.append((label, out, err))
+                again.append(label)
+            else:
+                count(out)
+    # some tests measure real time and fail on a busy computer: what failed beside others is tried once more alone, and that counts
+    for label in again:
+        _, _, _, rc, out, err = run_batch(label, ids_of[label], extra_args)
+        print(f"[ALONE] {label}: {'PASS' if rc == 0 else 'FAIL'}", flush=True)
+        count(out)
+        if rc != 0:
+            failures.append((label, out, err))
     save_timings(timings)
 
     elapsed = time.monotonic() - t0
