@@ -368,6 +368,6 @@ Changed after it, together, and not flown yet:
   successful ones instead of 30 %. On the recordings of the three real flights it is not worse.
 - Flight tool: "higher than it thinks" is judged against the filter's height, by which the policy flies. In 15 of 16 simulated flights ended for their height that one was right and only the vehicle's own was wrong.
 - Vehicle: a range well below the ceiling keeps stick mode alive although its own height is over the limit, up to 2.4 m. The mistake about the floor itself is not mended: a replacement for that logic made the simulation much worse.
-- Simulated, camera 3 to 9 degrees down, landed after three laps: 85 of 96 instead of 74, but on the seeds the change was worked out on, and with the vehicle's program changed too. On two seeds not used before, with the same vehicle
-  program: 37 of 48 instead of 35. No worse; that it is better is not shown.
-- One of those 48 climbed to the ceiling after losing the corners over the bed. Its own height was too low then, not too high, so the old limit would not have ended it either.
+- Simulated, camera 3 to 9 degrees down, landed after three laps: 85 of 96 instead of 74, but on the seeds the change was worked out on, and with the vehicle's program changed too. On four seeds not used before, with the same vehicle
+  program: 77 of 96 instead of 72 (15 flights only the new version landed, 10 only the old). No worse; that it is better is not shown.
+- One of those 96 climbed to the ceiling after losing the corners over the bed, and so did one with the old version. In the new version's flight the vehicle's own height was too low then, not too high, so the old limit would not have ended it either.
