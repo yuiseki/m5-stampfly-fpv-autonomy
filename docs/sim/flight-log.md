@@ -361,3 +361,13 @@ The gate stood on a stool on a suitcase, its middle 0.95 m high, 0.40 m from its
   failed and in 21 % of the others. There most of them begin over the edge of the bed, which lies right under the turn, not behind the gate.
 - Simulated beforehand with this version and the camera 0 to 5 degrees down: 39 of 48 made three laps, 36 landed as well. In the hover before the policy took over the camera looked about 6 degrees down by the map.
 - Of three flights one made three laps and landed.
+
+Changed after it, together, and not flown yet:
+
+- Filter: near the edge of anything 0.4 m high or more, a range tells height and place together, the edge taken as a slope. On the recorded input of 96 simulated flights the height was more than 0.25 m off at some time in 14 % of the
+  successful ones instead of 30 %. On the recordings of the three real flights it is not worse.
+- Flight tool: "higher than it thinks" is judged against the filter's height, by which the policy flies. In 15 of 16 simulated flights ended for their height that one was right and only the vehicle's own was wrong.
+- Vehicle: a range well below the ceiling keeps stick mode alive although its own height is over the limit, up to 2.4 m. The mistake about the floor itself is not mended: a replacement for that logic made the simulation much worse.
+- Simulated, camera 3 to 9 degrees down, landed after three laps: 85 of 96 instead of 74, but on the seeds the change was worked out on, and with the vehicle's program changed too. On two seeds not used before, with the same vehicle
+  program: 37 of 48 instead of 35. No worse; that it is better is not shown.
+- One of those 48 climbed to the ceiling after losing the corners over the bed. Its own height was too low then, not too high, so the old limit would not have ended it either.
