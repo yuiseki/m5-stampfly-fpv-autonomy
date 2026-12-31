@@ -140,6 +140,7 @@ scripts/build.sh xiao    && scripts/flash.sh xiao
 | [docs/field.ja.md](docs/field.ja.md) | Raspberry Pi で場所を選ばず飛ばす構成、出先での書き込み、無線の問題 |
 | [docs/sim/gate-state.ja.md](docs/sim/gate-state.ja.md) | 方式 (角の検出、状態推定、方策) と、訓練と飛行の手順 |
 | [docs/sim/corner-laps.ja.md](docs/sim/corner-laps.ja.md) | ゲートの角だけで 3〜7 周して着陸する方式。機体のファームウェアを動かすシミュレーターでの結果。実機では 2 回飛ばし、1 回は 3 周して着陸、1 回は 1 回くぐった後に墜落した |
+| [docs/sim/plan-results.ja.md](docs/sim/plan-results.ja.md) | 障害を 1 つずつ入れた 62 件の試験。計算機上と、機体のファームウェアを動かすシミュレーターでの結果と、どこから崩れるか |
 | [docs/sim/room-map.ja.md](docs/sim/room-map.ja.md) | 部屋の地図 (3D Gaussian Splatting) から位置を求めて周回する方式。角だけでは足りない理由、測った値、まだしていないこと。いまはシミュレーターの中だけ |
 | [docs/sim/flight-log.ja.md](docs/sim/flight-log.ja.md) | 方策で実機を飛ばした全記録。失敗と原因 |
 | [docs/sim/setup.ja.md](docs/sim/setup.ja.md) | シミュレーターの準備とコマンド |
