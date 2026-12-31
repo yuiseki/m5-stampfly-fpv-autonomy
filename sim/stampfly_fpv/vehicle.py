@@ -143,10 +143,10 @@ def mixer_priority(p, thrust, torque, vbat, yaw_keep=0.5):
     top = duty_to_thrust(p, vbat)
     rp = mixer(p, 0.0, torque.at[2].set(0.0))
     yaw = mixer(p, 0.0, jnp.array([0.0, 0.0, 1.0]) * torque)
-    room = top - thrust / 4 - rp                              # for the yaw part, per motor
-    k = jnp.min(jnp.where(yaw > 0, jnp.maximum(room, 0.0) / jnp.maximum(yaw, 1e-9), 1.0))
+    room = jnp.where(yaw > 0, top - thrust / 4 - rp, thrust / 4 + rp)      # for the yaw part, per motor: up, or down to nothing
+    k = jnp.min(jnp.where(yaw != 0, jnp.maximum(room, 0.0) / jnp.maximum(jnp.abs(yaw), 1e-9), 1.0))
     part = rp + jnp.clip(k, yaw_keep, 1.0) * yaw
-    return jnp.maximum(jnp.minimum(thrust / 4, top - jnp.max(part)), 0.0) + part
+    return jnp.maximum(jnp.minimum(thrust / 4, top - jnp.max(part)), -jnp.min(part)) + part
 
 
 @struct.dataclass

@@ -815,6 +815,135 @@ void test_never_zero_thrust_should_the_vehicle_be_in_stabilize_during_guide()
     assert(fx.sticks_out.back().thr > 0.6f);
 }
 
+// ---- the cases of docs/SIMULATION_PLAN.ja.md, by their numbers. Times in ms after the last good command, on a clock that may wrap (L07)
+
+struct Vehicle {     // flying on sticks at 50 Hz; `last`: when the last frame of any kind came [us]
+    LinkCore core{LinkCore::Config{}};
+    Fake fx;
+    uint32_t last = 0;
+    uint16_t seq = 0;
+    explicit Vehicle(uint32_t start_us, LinkCore::View v = flying(0.8f))
+    {
+        for (int i = 0; i < 10; i++) sticks(start_us + static_cast<uint32_t>(i) * 20000u, v);
+        assert(core.flags() & SFA_TF_STICK_ACTIVE);
+        fx.lines.clear(); fx.vels.clear(); fx.modes.clear(); fx.sticks_out.clear();
+    }
+    void sticks(uint32_t t_us, LinkCore::View v) { feed(core, fx, stick(++seq, 0.6f, 0.2f, 0.0f, 0.0f), t_us, v); last = t_us; }
+    void tick(float ms, LinkCore::View v = flying(0.8f)) { core.tick(last + static_cast<uint32_t>(ms * 1000.0f), v, fx); }
+    long lands() const { return std::count(fx.lines.begin(), fx.lines.end(), std::string("land")); }
+    bool on_sticks() const { return core.flags() & SFA_TF_STICK_ACTIVE; }
+};
+
+const uint32_t kStarts[] = {1000000u, 0xFFFFFFFFu - 180000u - 50000u};    // L07: the clock wraps 50 ms after the last command
+
+void test_L01_sticks_99_ms_apart_go_on()
+{
+    for (uint32_t start : kStarts) {
+        Vehicle v(start);
+        for (int ms = 1; ms <= 99; ms++) v.tick(static_cast<float>(ms));
+        assert(v.on_sticks() && v.fx.modes.empty());
+        v.sticks(v.last + 99000u, flying(0.8f));
+        assert(v.on_sticks() && v.fx.modes.back() == LinkCore::Mode::Stabilize);
+    }
+}
+
+void test_L02_L04_L07_silence_holds_then_lands()
+{
+    for (uint32_t start : kStarts) {
+        Vehicle v(start);
+        v.tick(99.999f);
+        assert(v.on_sticks());
+        v.tick(100);
+        assert(!v.on_sticks() && v.fx.modes.back() == LinkCore::Mode::PosHold && v.lands() == 0);
+        assert(v.fx.sticks_out.back().roll == 0.0f && v.fx.sticks_out.back().pitch == 0.0f);
+        for (int ms = 101; ms < 2000; ms++) v.tick(static_cast<float>(ms));
+        assert(v.lands() == 0 && !v.on_sticks());
+        assert(std::count(v.fx.lines.begin(), v.fx.lines.end(), std::string("stop")) >= 1);
+        v.tick(2000);
+        assert(v.lands() == 1);
+    }
+}
+
+void test_L03_L07_an_old_velocity_does_not_go_on()
+{
+    for (uint32_t start : kStarts) {
+        Vehicle v(start);
+        v.last += 20000u;
+        feed(v.core, v.fx, vel(99, 0.3f, 0.0f, 0.0f, 0.0f), v.last, flying(0.8f));
+        v.tick(299);
+        assert(v.fx.vels.size() == 1 && (v.core.flags() & SFA_TF_VEL_ACTIVE));
+        v.tick(300);
+        assert(v.fx.vels.size() == 2 && v.fx.vels[1].vx == 0.0f && v.fx.vels[1].vyaw == 0.0f && !(v.core.flags() & SFA_TF_VEL_ACTIVE));
+        for (int ms = 301; ms < 1999; ms++) v.tick(static_cast<float>(ms));
+        for (size_t i = 1; i < v.fx.vels.size(); i++) assert(v.fx.vels[i].vx == 0.0f);
+    }
+}
+
+void test_L05_L06_land_until_it_lands()
+{
+    for (uint32_t start : kStarts) {
+        Vehicle v(start);
+        for (int ms = 20; ms < 2000; ms += 20) v.tick(static_cast<float>(ms));
+        v.fx.ring_full = true;
+        v.tick(2000);
+        assert(v.lands() == 0 && !(v.core.flags() & SFA_TF_LINK_LAND));
+        v.fx.ring_full = false;
+        v.tick(2020);                                                 // L05: at the next tick
+        assert(v.lands() == 1);
+        v.tick(3019);
+        assert(v.lands() == 1);
+        v.tick(3020);                                                 // L06: a second later, still flying
+        assert(v.lands() == 2);
+        const LinkCore::View landing = {6 /*LANDING*/, true, 0.5f};
+        for (int ms = 3040; ms < 8000; ms += 20) v.tick(static_cast<float>(ms), landing);
+        assert(v.lands() == 2);
+    }
+}
+
+void test_L08_staying_low_ends_the_sticks_until_a_hover()
+{
+    Vehicle v(1000000u);
+    const uint32_t t0 = v.last + 20000u;
+    v.sticks(t0, flying(0.19f));
+    while (v.last + 20000u < t0 + 1500000u) { v.sticks(v.last + 20000u, flying(0.19f)); assert(v.on_sticks()); }
+    v.sticks(t0 + 1500000u, flying(0.19f));
+    assert(!v.on_sticks() && (v.core.flags() & SFA_TF_STICK_INHIBIT));
+    for (int i = 0; i < 100; i++) v.sticks(v.last + 20000u, flying(0.8f));
+    assert(!v.on_sticks() && (v.core.flags() & SFA_TF_STICK_INHIBIT));
+    feed(v.core, v.fx, action(200, SFA_ACT_HOVER), v.last + 20000u, flying(0.8f));
+    v.sticks(v.last + 40000u, flying(0.8f));
+    assert(v.on_sticks() && !(v.core.flags() & SFA_TF_STICK_INHIBIT));
+}
+
+void test_L09_L10_limits_of_height_and_speed()
+{
+    const float nan = std::nanf(""), inf = INFINITY;
+    struct { float alt, speed; bool allowed; } cases[] = {{1.6f, 0.0f, true}, {0.8f, 2.0f, true}, {1.601f, 0.0f, false}, {0.8f, 2.001f, false},
+                                                          {nan, 0.0f, false}, {0.8f, nan, false}, {inf, 0.0f, false}, {-inf, 0.0f, false}, {0.8f, inf, false}};
+    for (auto& c : cases) {
+        Vehicle v(1000000u);
+        v.sticks(v.last + 20000u, {5, true, c.alt, c.speed});
+        assert(v.on_sticks() == c.allowed && !(v.core.flags() & SFA_TF_STICK_INHIBIT) == c.allowed);
+        v.sticks(v.last + 20000u, flying(0.8f));
+        assert(v.on_sticks() == c.allowed);                           // good values alone do not give it back
+        feed(v.core, v.fx, action(200, SFA_ACT_HOVER), v.last + 20000u, flying(0.8f));
+        v.sticks(v.last + 40000u, flying(0.8f));
+        assert(v.on_sticks());
+        for (auto& s : v.fx.sticks_out) assert(std::isfinite(s.thr) && std::isfinite(s.climb) && std::isfinite(s.roll) && std::isfinite(s.pitch) && std::isfinite(s.yaw));
+        for (auto& x : v.fx.vels) assert(std::isfinite(x.vx) && std::isfinite(x.vy) && std::isfinite(x.vz) && std::isfinite(x.vyaw));
+    }
+}
+
+void test_L10_unknown_height_ends_the_sticks_at_the_next_frame()
+{
+    for (auto bad : {LinkCore::View{5, true, std::nanf(""), 0.0f}, LinkCore::View{5, true, 0.8f, std::nanf("")}}) {
+        Vehicle v(1000000u);
+        for (int ms = 1; ms < 20; ms++) v.tick(static_cast<float>(ms), bad);
+        v.sticks(v.last + 20000u, bad);
+        assert(!v.on_sticks() && v.fx.modes.back() == LinkCore::Mode::PosHold);
+    }
+}
+
 int main()
 {
     test_velocity_is_passed_through_in_si_units_when_flying();
@@ -872,6 +1001,13 @@ int main()
     test_guide_flies_in_altitude_hold_with_a_climb_rate();
     test_guide_ends_like_stick_mode();
     test_never_zero_thrust_should_the_vehicle_be_in_stabilize_during_guide();
+    test_L01_sticks_99_ms_apart_go_on();
+    test_L02_L04_L07_silence_holds_then_lands();
+    test_L03_L07_an_old_velocity_does_not_go_on();
+    test_L05_L06_land_until_it_lands();
+    test_L08_staying_low_ends_the_sticks_until_a_hover();
+    test_L09_L10_limits_of_height_and_speed();
+    test_L10_unknown_height_ends_the_sticks_at_the_next_frame();
     std::printf("link_core tests OK\n");
     return 0;
 }

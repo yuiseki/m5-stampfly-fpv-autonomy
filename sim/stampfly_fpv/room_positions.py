@@ -38,7 +38,7 @@ class RoomPositions:
         self.sock.settimeout(0.2)
         self.port = self.sock.getsockname()[1]
         self.received = self.weak = self.bad = self.taken = self.again = 0
-        self.heard = deque(maxlen=50)                            # the pictures it had a position of: each counts once, however often it comes
+        self.heard = deque(maxlen=50)                            # when the pictures were taken that it had a position of: each counts once, whatever its number
         self.last, self.late = None, []                          # when the last one was taken, how old each was then [s]
         self._stop = threading.Event()
         self._th = threading.Thread(target=self._run, daemon=True, name="room-positions")
@@ -56,15 +56,15 @@ class RoomPositions:
 
     def handle(self, b):
         try:
-            t, fid, p, n = unpack(b)
+            t, _, p, n = unpack(b)
         except ValueError:
             self.bad += 1
             return
         self.received += 1
-        if (t, fid) in self.heard:
+        if t in self.heard:
             self.again += 1
             return
-        self.heard.append((t, fid))
+        self.heard.append(t)
         if n < self.min_inliers:
             self.weak += 1
             return

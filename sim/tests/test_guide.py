@@ -95,3 +95,29 @@ def test_at_the_motors_limit_roll_and_pitch_are_kept():
     got = np.asarray(mix @ m)
     assert float(m.max()) <= top * 1.0001 and np.allclose(got[1:3], tau[:2], rtol=1e-3)     # roll, pitch whole
     assert 0.49 * 6e-4 < got[3] < 6e-4 and got[0] < 0.98 * 4 * top
+
+
+def test_the_mixer_here_is_the_vehicles():
+    """firmware/app/mixer_priority.hpp, compiled, against vehicle.mixer_priority, over all of their range (A02, A06 of docs/SIMULATION_PLAN.ja.md)."""
+    import ctypes
+    import subprocess
+    import tempfile
+    from pathlib import Path
+    from stampfly_fpv import vehicle as V
+    head = Path(__file__).resolve().parents[2] / "firmware" / "app" / "mixer_priority.hpp"
+    F = ctypes.c_float * 4
+    with tempfile.TemporaryDirectory() as d:
+        (Path(d) / "w.cpp").write_text(f'#include "{head}"\nextern "C" void mix(float t, const float* rp, const float* y, float top, float* o) {{ sfa::mixer_priority(t, rp, y, top, o); }}\n')
+        subprocess.run(["c++", "-std=c++17", "-shared", "-fPIC", "-o", f"{d}/w.so", f"{d}/w.cpp"], check=True)
+        lib = ctypes.CDLL(f"{d}/w.so")
+    lib.mix.argtypes = [ctypes.c_float, F, F, ctypes.c_float, F]
+    p, rng = V.params_from_config(config.load()["vehicle"]), np.random.default_rng(1)
+    here = jax.jit(lambda thrust, tau, v: (V.mixer_priority(p, thrust, tau, v), V.mixer(p, 0.0, tau.at[2].set(0.0)), V.mixer(p, 0.0, tau * jnp.array([0.0, 0.0, 1.0])),
+                                           V.duty_to_thrust(p, v)))
+    for _ in range(300):
+        tau = rng.uniform(-1, 1, 3) * [V.MAX_RP_TORQUE, V.MAX_RP_TORQUE, V.MAX_YAW_TORQUE]
+        thrust = rng.uniform(0, 0.67)
+        m, rp, yaw, top = (np.asarray(x) for x in here(thrust, jnp.array(tau), rng.uniform(3.4, 4.2)))
+        o = F()
+        lib.mix(thrust, F(*rp), F(*yaw), float(top), o)
+        assert np.allclose(np.array(o), m, atol=2e-6)
