@@ -323,3 +323,14 @@ simulator 23 of 24 flights with the same arguments made three laps and landed.
   0.38 s). Both say that the vehicle was nearer to the gate than it reckoned. By how much is not measured (from the size of the post, an estimate: 0.2 m or more).
 - One picture just before the touch moved the place 0.52 m to the side. That does not fit a post right beside it.
 - Of two flights one made three laps and landed.
+
+### After both flights: checked with a video from outside and a map of the room
+
+The vehicle's pictures were matched against a 3D map of the room (243 and 79 of them could be placed), and we watched a video taken from outside.
+
+- In the first flight the filter was 0.4 to 0.9 m off to the side for about 2 s on the way back to the second pass. The vehicle's gyro stayed within about 10 degrees of the map's heading, but pictures
+  with about four corners had turned the filter's heading by up to 47 degrees. In flight the heading is now left almost entirely to the gyro. With the recording played back, the largest error during the laps
+  goes from 0.70 to 1.19 m down to 0.40 m (`tests/test_gate_filter.py`).
+- That does not explain the touch in the second flight. In the video the vehicle rises after the pass and stays behind the gate's upper right corner for about a second. Over the stool the range had grown from
+  0.26 to 0.43 m while the filter and the vehicle itself both had an unchanged height. It probably missed a climb. Not fixed yet.
+- The spin during the first landing begins, as far as the video shows, without touching anything. No other recorded landing has it. The cause is not known.

@@ -1,4 +1,6 @@
 """The estimator that turns corners and telemetry into the vehicle's position relative to the gate."""
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -1289,3 +1291,38 @@ def test_pictures_that_come_all_at_once_afterwards_are_used_as_of_when_they_were
     f, off, after = held_up(5.0, then=5.3)
     assert off < 0.10 and after < 0.10
     assert f.used == 8 and f.state(f.t).age < 0.05
+
+
+# two flights on the corners alone. tel: t, roll, pitch, yaw, velocity, z, range [mm], sticks; pic: taken, came, corners, confidence;
+# map: t, the camera's place and heading by a map of the room, that knows nothing of the filter
+LAPS = np.load(Path(__file__).parent / "data" / "laps_20261231.npz")
+
+
+def flown_again(flight, work):
+    """The recorded flight through the filter, one look at a time at the newest picture, `work` s long. Rows of t, place, heading."""
+    tel, pic = LAPS["tel_" + flight].astype(float), LAPS["pic_" + flight].astype(float)
+    f, k, free, out = GateFilter(config.load(overrides=["setup=loop_corners_treadmill"])), 0, -9.0, []
+    f.careful = True
+    for t, roll, pitch, yaw, vx, vy, vz, z, tof, *sticks in tel:
+        while k < len(pic) and (begin := max(free, pic[k, 1])) + work <= t:
+            k = max(int(np.searchsorted(pic[:, 1], begin, "right")), k + 1)
+            free, c = begin + work, pic[k - 1]
+            f.frame(c[0], c[2:18].reshape(8, 2), c[18:] > 0.4)
+        f.go_on = f.go_on or t >= 0
+        f.telemetry(t, np.array([roll, pitch, yaw]), np.array([vx, vy, vz]), -z, tof=tof / 1000)
+        if np.isfinite(sticks[0]):
+            f.order(t, *(np.radians(30) * np.array(sticks[1:3])), 5 * sticks[3], lift=sticks[0] / 0.777)
+        if f.ready:
+            s = f.state(t)
+            out.append(np.r_[t, s.p, s.yaw])
+    return np.array(out)
+
+
+@pytest.mark.parametrize("work", [0.025, 0.031, 0.037])
+def test_pictures_with_few_corners_do_not_turn_it_against_the_gyro(work):
+    """2026-12-31, the flight that made three laps: coming round to the second it had itself 0.4 to 0.9 m too far to the right for two seconds.
+    Four corners at a time had turned its heading by up to 40 deg; the vehicle's own had been right within 10 deg all along."""
+    o, m = flown_again("112943", work), LAPS["map_112943"].astype(float)
+    m = m[(m[:, 0] > 0) & (m[:, 0] < 18)]
+    off = np.hypot(*(np.interp(m[:, 0], o[:, 0], o[:, j]) - m[:, j] for j in (1, 2)))
+    assert np.percentile(off, 90) < 0.30 and off.max() < 0.50, np.percentile(off, [50, 90, 100])
