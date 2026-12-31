@@ -49,8 +49,31 @@ of 1893 pictures). So we repeated the flights with older pictures, the 3 laps wi
 | 5 laps, as late as the real ones | 94, 108 ms | 16 | 15 |
 | 3 laps, later still, 6 of 10 pictures used | 122, 136 ms | 24 | 20 |
 
-The four failures of the last row had flown their 3 laps, did not see the gate well enough to land, and flew on until they touched
-something. The other conditions have not been repeated.
+The four failures of the last row had flown their 3 laps and saw the gate again, but did not land: the rule wanted a picture younger than
+0.12 s, and none was. They flew on until they touched something. Now two pictures with the gate's corners are enough, however late they
+come, and it flies one lap more at most. The same 24 flights again: 24 landed.
+
+### With the delays of real flights
+
+A constant delay is too kind. On 25 real flights (240 s) no picture came for more than 0.1 s 67 times, for more than 0.2 s 18 times, once
+for 1.5 s, and then all came at once. The simulator now plays back these delays, picture by picture (`configs/measured/picture_delays.txt`).
+That showed a second fault: while no picture came, the filter went by the throttle alone and did not use the height the vehicle measured.
+In one flight the vehicle climbed 0.6 m unnoticed. Now what it measures counts after 0.15 s without a picture. Before and after are the
+same flights:
+
+| Condition | Flown | Before | After |
+|---|---|---|---|
+| 3 laps | 24 | 23 | 23 |
+| 3 laps, new seed | 32 | | 31 |
+| 5 laps | 24 | 23 | 23 |
+| 7 laps | 16 | 16 | 16 |
+| 3 laps, slower computer (a picture is 118 ms old, median) | 16 | 14 | 15 |
+| 3 laps, telemetry up to 0.3 s late every 8 s | 16 | 16 | not repeated |
+| 3 laps, only the delays of the flight with the 1.5 s, over and over | 24 | 11 | 17 |
+
+Of the four failures after the change outside the last row, two were that one gap of 1.5 s just before the gate: the vehicle flew on blind,
+9 cm off to the side, and touched the frame. One was ended by the vehicle's own height or speed limit after the third lap, one turned too
+wide on the slower computer after 1.8 s without corners.
 
 16 of 16 is compatible with a true rate of 80 %. The same map of the room with the same filter setting: 15 of 16 and 16 of 16. So the map
 adds nothing that these numbers could show.
@@ -99,5 +122,6 @@ number below 0 is the landing in front of the gate. Trained weights are not publ
 - The corners come from drawn pictures. On real pictures the filter was tested by replaying flights, not in closed loop.
 - The drag is from one flight, the velocity error too.
 - Behind the stand the simulated vehicle's own height goes wrong more often than the real one's (3 of 10 real passes by 0.2 m).
-- 5 % of the real pictures were older than 165 ms, held up on the way. The simulator has no such pictures (its 95 % point is 108 ms).
-- Late telemetry is the weakest point: 14 of 16.
+- The delays are from one room and its Wi-Fi. A gap of more than 1 s just before the gate is the weakest point: nothing makes the vehicle
+  wait in front of it.
+- Late telemetry: 14 of 16, and 16 of 16 in other flights with the delays of real pictures. Too few to say more.
