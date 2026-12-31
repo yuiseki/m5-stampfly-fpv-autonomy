@@ -32,7 +32,7 @@ cases that need one are skipped.
 
 The set-up of the two flights of 2026-12-31 is `careful` and told the throttle: V02, V03 and W01 were not what went wrong there.
 
-**The new mixer has been on the vehicle since 2026-12-31, 17:18, and has not flown yet.** In the simulator it made no difference to the laps: 59 of 72 against 60 of 72
+**The new mixer has been on the vehicle since 2026-12-31 and has flown once.** In the simulator it made no difference to the laps: 59 of 72 against 60 of 72
 flights with three laps and a landing. In 17 real flights a motor stood at zero 0.4 % of the time.
 
 ## Where it begins to go wrong

@@ -3,7 +3,7 @@
 English | [日本語](corner-laps.ja.md)
 
 Status 2026-12-31: three to seven laps through one gate and a landing, on the vehicle's firmware in a simulator, flown by the
-flight tool itself. Flown twice on the real vehicle: once three laps and a landing, once a crash after the first pass ([flight log](flight-log.md)). No map of the room and no second computer: the same corner detector as in
+flight tool itself. Flown three times on the real vehicle: once three laps and a landing, once a crash after the first pass, once two laps, ended by the vehicle's own height limit ([flight log](flight-log.md)). No map of the room and no second computer: the same corner detector as in
 [gate-state.md](gate-state.md), which has flown on a Raspberry Pi 5 alone.
 
 [room-map.md](room-map.md) says that the corners are not enough. That was true of the filter and policies of that time: seven

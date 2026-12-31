@@ -329,7 +329,7 @@ simulator 23 of 24 flights with the same arguments made three laps and landed.
 The vehicle's pictures were matched against a 3D map of the room (243 and 79 of them could be placed), and we watched a video taken from outside.
 
 - In the first flight the filter was 0.4 to 0.9 m off to the side for about 2 s on the way back to the second pass. The vehicle's gyro stayed within about 10 degrees of the map's heading, but pictures
-  with about four corners had turned the filter's heading by up to 47 degrees. In flight the heading is now left almost entirely to the gyro. With the recording played back, the largest error during the laps
+  with about four corners had turned the filter's heading by up to 47 degrees. Left almost entirely to the gyro in flight (`estimator.heading_sure`, off since the third flight), with the recording played back, the largest error during the laps
   goes from 0.70 to 1.19 m down to 0.40 m (`tests/test_gate_filter.py`).
 - That does not explain the touch in the second flight. In the video the vehicle rises after the pass and stays behind the gate's upper right corner for about a second. Set beside the three passes of the
   first flight, height and range are the same until 0.2 s after the pass. Then the range changed from 0.30 to 0.39 m within 0.1 s, which it did not in the first flight. Whether that was a climb or something else
@@ -346,3 +346,18 @@ The same numbers from the logs of both, with the version that flew.
 - With the angle right, the filter's heading still moves by 6 degrees (median) against the gyro (real: 56 and 15) and its place jumps by 0.18 m (real: 0.5). The angle alone does not explain these flights.
 - The corner network on 139 real pictures and on pictures drawn from the same places: of the corners in the picture it found about nine in ten on the real ones, in front and coming round, and nearly all on
   the drawn ones. It does not look like the main cause.
+
+### Third flight (the 18th), the gate between treadmill and bed
+
+The gate stood on a stool on a suitcase, its middle 0.95 m high, 0.40 m from its outer edge to the bed (`setups/loop_corners_case.yaml`). New since the second flight: the mixer, the fixes of the
+[test plan](plan-results.md), and `--wait-for-pictures 0.3`. The heading is no longer left to the gyro (`estimator.heading_sure`, off): one wrong at the start stayed wrong for seconds.
+
+- Through the gate at 1.9 s and 7.7 s. On the third lap, at 9.6 s, the vehicle took itself for 1.60 m high, its own limit, and ended stick mode. It landed on the floor behind the gate, undamaged.
+- By the map of the room (332 pictures) it was about 1.0 m high then. After the second pass it had sunk to about 0.55 m, and its own estimate had stayed at 1.1 m: it took the shorter range for a higher floor.
+- The recorded accelerometers and ranges, played back through the vehicle's own height logic (`firmware/app/floor_step.hpp`), go wrong in the same way. By the map its height was up to 0.66 m off in the
+  first flight too, the one with three laps.
+- While it sank, the flight tool's filter refused the right ranges for about 0.3 s as too far from what it thought.
+- The simulator has errors of this kind: in 24 % of 168 flights the vehicle's own height was more than 0.25 m off at some time. In 260 flights with this placement the filter's height was more than 0.25 m off in 57 % of those that
+  failed and in 21 % of the others. There most of them begin over the edge of the bed, which lies right under the turn, not behind the gate.
+- Simulated beforehand with this version and the camera 0 to 5 degrees down: 39 of 48 made three laps, 36 landed as well. In the hover before the policy took over the camera looked about 6 degrees down by the map.
+- Of three flights one made three laps and landed.
