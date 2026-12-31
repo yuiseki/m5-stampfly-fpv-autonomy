@@ -10,6 +10,7 @@ Every flight of a learned policy on the real vehicle, with the failures and what
 | 2026-12-26 | Position from the gate's corners | 3 of 7 passed |
 | 2026-12-27 | The same, computed on a Raspberry Pi 5 alone | 8 of 10 passed. The last two without touching the gate and without a sudden climb |
 | 2026-12-28 | Three laps through one gate | 11 flights. The tenth passed the gate three times in 15.6 s, then failed to land. The eleventh hit the gate after two passes |
+| 2026-12-31 | Three laps on the gate's corners alone ([how](corner-laps.md)) | 1 flight. Passed the gate three times and landed in front of it. The vehicle spun on the way down |
 
 The program or its settings changed between flights, so none of these numbers is a success rate.
 
@@ -301,3 +302,16 @@ The laps flown so far lose sight of the gate for two seconds and more, and keep 
 - Carried by hand round the real gate for two minutes, the corner network found four or more corners in 84 % of 1,870 pictures, all eight in 70 %: from in front, at 60 degrees, and from behind. It fails edge-on, as rendered pictures had said (12 to 35 % within 15 degrees of edge-on, 95 to 100 % elsewhere).
 - First policies trained this way do not fly yet: 29 % of three laps in the training environment. Of the hits on the gate, three in four are on the post it comes round, flown at sideways: the turn was 0.45 m wide, to fit beside a curtain.
 - Not flown with on the real vehicle.
+
+## 2026-12-31: the first flight on the corners alone (16)
+
+Policy 21a on the Raspberry Pi 5 alone, without a map of the room. The arguments are those of [corner-laps.md](corner-laps.md) with `--hold 0.4 --find-timeout 6`. In the
+simulator 23 of 24 flights with the same arguments made three laps and landed.
+
+- It passed the gate 1.9, 9.6 and 15.2 s after the policy took over. The video and the range, down to 0.22 to 0.34 m over the stool, both show all three. By the filter's reckoning
+  it was 1 to 4 cm beside and 1 to 6 cm above or below the centre.
+- The laps took 7.7 and 5.6 s. The longest time without a corner was 2.5 s.
+- It came down at (-0.91, 0.42) by its reckoning, told to at (-1.05, 0.40).
+- From 24.7 s on, about 0.6 m up, it turned against its orders, at 2.5 rad/s and near the floor at almost 6. M1 and M3 were at their limit, M2 and M4 at about 60 %: nothing was left to
+  hold the heading with. The difference grew within the second before. Why is not known. The battery was at 3.82 V. It stayed level within 3 degrees and kept its place.
+- One flight says nothing about the success rate.

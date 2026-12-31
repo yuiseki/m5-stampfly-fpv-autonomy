@@ -17,7 +17,7 @@ Nobody is steering. The drone finds the gate in its own video ([how it works](#h
 | Task | Real vehicle | Simulation |
 |---|---|---|
 | Take off, find the gate, fly through it once, land behind it | Works. 8 of the 10 flights on 2026-12-27 went through, all computed on a Raspberry Pi 5. The last two did not touch the gate and did not jump up behind it | 40 of 40 |
-| Three laps through the same gate, round its side | Once, in the tenth flight of 2026-12-28: through the gate three times in 15.6 s. The landing after it failed: the vehicle rose to the ceiling | 119 of 120 in a model of the room, before that flight. On the real firmware in the simulator, landing at home included: 43 of 60 |
+| Three laps through the same gate, round its side | Twice. In the tenth flight of 2026-12-28, three times through in 15.6 s, then the landing failed. On 2026-12-31, in the first flight on the corners alone, three times through and a landing in front of the gate | On the corners alone, on the real firmware in the simulator, landing included: 23 of 24. The way before: 119 of 120 in a model of the room, before that flight. On the real firmware in the simulator, landing at home included: 43 of 60 |
 
 The software changed between flights, so the real numbers are a record of what happened, not a success rate. Every flight, the failed ones included, is in the [flight log](docs/sim/flight-log.md) with what we found out about the cause.
 
@@ -139,7 +139,7 @@ We do not publish the weights of the corner network and the policy that flew. We
 | [docs/flying.md](docs/flying.md) | Flying over ESP-NOW, the control modes, the safeguards, the settings we changed |
 | [docs/field.md](docs/field.md) | Flying anywhere with a Raspberry Pi, flashing in the field, radio problems |
 | [docs/sim/gate-state.md](docs/sim/gate-state.md) | The method: corners, state estimate, policy. How to train it and fly it |
-| [docs/sim/corner-laps.md](docs/sim/corner-laps.md) | Three to seven laps and a landing on the gate's corners alone, on the vehicle's firmware in the simulator. Not flown yet |
+| [docs/sim/corner-laps.md](docs/sim/corner-laps.md) | Three to seven laps and a landing on the gate's corners alone, on the vehicle's firmware in the simulator. Flown once: three laps and a landing |
 | [docs/sim/room-map.md](docs/sim/room-map.md) | Laps with the position from a map of the room (a 3D Gaussian splat): why the corners are not enough, what was measured, what is not done. Simulator only so far |
 | [docs/sim/flight-log.md](docs/sim/flight-log.md) | Every real flight of a policy, with failures and causes |
 | [docs/sim/setup.md](docs/sim/setup.md) | Simulator setup and commands |
