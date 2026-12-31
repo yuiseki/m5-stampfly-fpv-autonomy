@@ -335,3 +335,14 @@ The vehicle's pictures were matched against a 3D map of the room (243 and 79 of 
   first flight, height and range are the same until 0.2 s after the pass. Then the range changed from 0.30 to 0.39 m within 0.1 s, which it did not in the first flight. Whether that was a climb or something else
   below is not known. About 1.2 s after the pass it was higher than in the first flight. When and why it rose is not known.
 - The spin during the first landing begins, as far as the video shows, without touching anything. No other recorded landing has it. The cause is not known.
+- Correction: on the way back to its second pass the first flight touched the curtain (the video, and the author who watched). The second fell onto the luggage beyond the treadmill.
+
+### Where the simulator and the real vehicle differ
+
+The same numbers from the logs of both, with the version that flew.
+
+- The camera looked 20 to 22 degrees down. The simulator has it from 11 down to 3 up. From in front, the upper four corners are out of the picture.
+- With nothing but that angle changed in the simulator, 23 of 24 flights made three laps and landed at about 4 degrees down, 21 at 14 and 19 at 21. A trend, but too few flights to be sure of it.
+- With the angle right, the filter's heading still moves by 6 degrees (median) against the gyro (real: 56 and 15) and its place jumps by 0.18 m (real: 0.5). The angle alone does not explain these flights.
+- The corner network on 139 real pictures and on pictures drawn from the same places: of the corners in the picture it found about nine in ten on the real ones, in front and coming round, and nearly all on
+  the drawn ones. It does not look like the main cause.
