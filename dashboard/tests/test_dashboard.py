@@ -120,13 +120,14 @@ def test_the_logo_stays_on_the_screen_and_changes_colour_at_each_wall(tmp_path):
         color = s.color
         vx, vy = s.vx, s.vy
         im = s.draw(i / 30.0)
-        ys, xs = np.nonzero(im.any(2))
-        assert im.shape == (D.H, D.W, 3) and len(xs) > 200
+        x, y = int(s.x), int(s.y)
+        assert im.shape == (D.H, D.W, 3)
         assert 0 <= s.x <= D.W - D.LOGO_W and 0 <= s.y <= D.H - D.LOGO_H
-        assert xs.min() >= int(s.x) and xs.max() < int(s.x) + D.LOGO_W and ys.min() >= int(s.y) and ys.max() < int(s.y) + D.LOGO_H
+        assert np.count_nonzero(im[y:y + D.LOGO_H, x:x + D.LOGO_W].any(2)) > 200
+        assert not (im[:y].any() or im[y + D.LOGO_H:].any() or im[y:y + D.LOGO_H, :x].any() or im[y:y + D.LOGO_H, x + D.LOGO_W:].any())
         assert (s.color != color) == ((s.vx, s.vy) != (vx, vy))
         seen.add(s.color)
-        places.add((int(s.x), int(s.y)))
+        places.add((x, y))
     assert len(seen) == len(D.LOGO_COLORS) and len(places) > 1000
     s.draw(5000.0)                                                          # a long pause does not throw it off the screen
     assert 0 <= s.x <= D.W - D.LOGO_W and 0 <= s.y <= D.H - D.LOGO_H

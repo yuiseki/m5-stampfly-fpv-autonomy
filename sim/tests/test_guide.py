@@ -12,9 +12,10 @@ G = ["setup=milk_carton_gate", "action.guide=true"]
 
 def fly(env, sticks, seconds=1.0, seed=0, s=None):
     s = env.reset(jax.random.PRNGKey(seed)) if s is None else s
-    step, out = jax.jit(env.step), []
+    a = env.sticks_to_action(jnp.asarray(sticks, jnp.float32))
+    out = []
     for _ in range(int(seconds / 0.02)):
-        s, *_ = step(s, env.sticks_to_action(jnp.asarray(sticks, jnp.float32)))
+        s, *_ = env.step(s, a)
         out.append((-float(s.body.pos[2]), -float(s.body.vel[2])))
     return np.array(out), s
 

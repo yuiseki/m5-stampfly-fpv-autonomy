@@ -42,18 +42,23 @@ def test_the_policys_throttle_is_an_offset_from_the_hover_throttle(env):
 def test_the_errors_have_the_configured_size_and_grow_at_the_gate(env):
     ec = env.cfg["estimator"]
     n = 256
-    s = jax.vmap(env.reset)(jax.random.split(jax.random.PRNGKey(3), n))
+    s = jax.jit(jax.vmap(env.reset))(jax.random.split(jax.random.PRNGKey(3), n))
     e0 = np.asarray(s.est)
     assert np.abs(e0[:, :3]).max() <= ec["bias"] + 1e-6 and e0[:, 3:6].std() == pytest.approx(ec["wander"], rel=0.2)
 
-    def at(s, x, steps):
-        """Hold the vehicle x in front of the gate and let the errors run."""
-        for _ in range(steps):
-            Rg = jax.vmap(C.gate_rot)(s.course.yaw[:, 0])
-            pos = s.course.pos[:, 0] + jnp.einsum("nij,j->ni", Rg, jnp.array([x, 0.0, 0.0]))
-            s = s.replace(est=jax.vmap(env.next_estimate_error)(s.replace(body=s.body.replace(pos=pos)), jnp.arange(n)), tick=s.tick + 8)
-        return np.asarray(s.est)
-    far, near = at(s, -0.9, 50), at(s, -0.15, 50)
+    salts = jnp.arange(n)
+
+    @jax.jit
+    def run_at(s, x):
+        Rg = jax.vmap(C.gate_rot)(s.course.yaw[:, 0])
+        pos = s.course.pos[:, 0] + jnp.einsum("nij,j->ni", Rg, jnp.array([x, 0.0, 0.0]))
+
+        def body(st, _):
+            est = jax.vmap(env.next_estimate_error)(st.replace(body=st.body.replace(pos=pos)), salts)
+            return st.replace(est=est, tick=st.tick + 8), None
+        return jax.lax.scan(body, s, None, length=50)[0].est
+
+    far, near = np.asarray(run_at(s, -0.9)), np.asarray(run_at(s, -0.15))
     size = lambda e: np.sqrt(((e[:, :3] + e[:, 3:6]) ** 2).mean())        # noqa: E731
     assert size(far) < 1.3 * size(e0) and size(near) > 1.3 * size(far)
 
@@ -112,6 +117,6 @@ def test_the_job_ends_behind_the_gate():
 
 def test_vehicles_that_can_hardly_hover_are_drawn_again():
     e = Env(config.load(overrides=["setup=cardboard_table_short_measured", "randomize.max_hover_duty=0.87"]), randomize=True)
-    s = jax.vmap(e.reset)(jax.random.split(jax.random.PRNGKey(6), 256))
-    duty = np.asarray(jax.vmap(lambda p: V.hover_duty(p, V.hover_voltage(p)))(s.domain.vp))
+    s = jax.jit(jax.vmap(e.reset))(jax.random.split(jax.random.PRNGKey(6), 256))
+    duty = np.asarray(jax.jit(jax.vmap(lambda p: V.hover_duty(p, V.hover_voltage(p))))(s.domain.vp))
     assert duty.max() <= 0.87 + 1e-3 and duty.min() < 0.70

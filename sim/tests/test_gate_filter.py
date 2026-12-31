@@ -1205,8 +1205,14 @@ def test_just_behind_the_stool_a_range_that_grows_steadily_is_a_climb(trouble):
     assert 0.3 < climb < 0.6 if trouble else climb < 0.2             # without such trouble before it the vehicle's own rate is the better one
 
 
+_PATH_CACHE = {}
+
+
 def path(flight, careful):
     """The recorded flight's path by the filter: rows of t, place, corners used."""
+    key = (flight, careful)
+    if key in _PATH_CACHE:
+        return _PATH_CACHE[key]
     tel, pic = REAL["tel_" + flight], REAL["pic_" + flight]
     f, k, out = GateFilter(config.load(overrides=["setup=loop_corners_treadmill"])), 0, []
     f.careful = careful
@@ -1218,7 +1224,8 @@ def path(flight, careful):
         f.telemetry(t, np.array([roll, pitch, yaw]), np.array([vx, vy, vz]), -z, tof=tof / 1000)
         if f.ready:
             out.append(np.r_[t, f.state(t).p, f.used])
-    return np.array(out)
+    _PATH_CACHE[key] = res = np.array(out)
+    return res
 
 
 @pytest.mark.parametrize("flight", sorted(OVER_THE_STOOL))

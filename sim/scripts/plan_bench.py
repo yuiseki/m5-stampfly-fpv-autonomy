@@ -31,6 +31,21 @@ POLICY = HERE.parent / "checkpoints" / "state_orbit21a" / "teacher.pkl"         
 DT, RATE, LATE, PIXELS = 0.02, 30.0, 0.05, 1.5
 
 
+def _quat_to_rot_np(q):
+    w, x, y, z = float(q[0]), float(q[1]), float(q[2]), float(q[3])
+    return np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
+                     [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)],
+                     [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)]])
+
+
+def _quat_to_euler_np(q):
+    w, x, y, z = float(q[0]), float(q[1]), float(q[2]), float(q[3])
+    roll = np.arctan2(2 * (w * x + y * z), 1 - 2 * (x * x + y * y))
+    pitch = np.arcsin(np.clip(2 * (w * y - z * x), -1.0, 1.0))
+    yaw = np.arctan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
+    return np.array([roll, pitch, yaw])
+
+
 class Bench:
     """What both vehicles share. Faults: attributes to replace.
       lost(t): the picture taken at t never comes          bad(t, uv, use): the corners found in it, changed
@@ -184,7 +199,7 @@ class Model(Bench):
 
     def truth(self):
         b = self.s.body
-        return self.Rg.T @ (np.asarray(b.pos, float) - self.gp), self.Rg.T @ np.asarray(b.vel, float), self.Rg.T @ np.asarray(V.quat_to_rot(b.quat), float)
+        return self.Rg.T @ (np.asarray(b.pos, float) - self.gp), self.Rg.T @ np.asarray(b.vel, float), self.Rg.T @ _quat_to_rot_np(np.asarray(b.quat, float))
 
     def _advance(self, sticks):
         if sticks is None:
@@ -194,7 +209,7 @@ class Model(Bench):
             a = np.zeros(3) if self.force is None else np.asarray(self.force(self.now, p), float)
             self.s, self.duty = self.tick(self.s, jnp.asarray(sticks, jnp.float32), jnp.asarray(self.Rg @ a, jnp.float32))
         p, v, R = self.truth()
-        e = np.asarray(V.quat_to_euler(jnp.asarray(self.s.body.quat)), float) - [0.0, 0.0, float(self.s.course.yaw[0])]
+        e = _quat_to_euler_np(np.asarray(self.s.body.quat, float)) - [0.0, 0.0, float(self.s.course.yaw[0])]
         h = self.world.hgate - p[2]
         down = max(h - self.under(p[0], p[1]), 0.0) / (np.cos(e[0]) * np.cos(e[1]))
         vel = self.felt(self.now + DT, v + np.r_[self.rng.normal(0, self.own[0], 2), self.rng.normal(0, self.own[1])])
@@ -264,7 +279,7 @@ class Firmware(Bench):
         g = self.world.gate_frame(t["pos"])
         c, s = np.cos(self.world.yaw), np.sin(self.world.yaw)
         to = np.array([[c, s, 0], [-s, c, 0], [0, 0, 1]])
-        return np.array([g[0], g[1], self.world.hgate - g[2]]), to @ np.asarray(t["vel"]), to @ np.asarray(V.quat_to_rot(jnp.asarray(t["quat"])), float)
+        return np.array([g[0], g[1], self.world.hgate - g[2]]), to @ np.asarray(t["vel"]), to @ _quat_to_rot_np(t["quat"])
 
     def _advance(self, sticks):
         """sticks: four numbers, "vel" (self.order), None (a ping: the link lives) or "cut" (nothing at all)."""

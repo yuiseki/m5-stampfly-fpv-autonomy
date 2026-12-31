@@ -7,6 +7,8 @@
       brightness / contrast / noise at VGA, JPEG encode/decode at libjpeg quality 75 (= XIAO q8, measured from
       its DQT), then area downsampling to the policy resolution, as the host would do.
 """
+import functools
+
 import cv2
 import jax
 import jax.numpy as jnp
@@ -131,6 +133,7 @@ def _clutter_hits(o, d, crs):
     return jnp.min(t, 1), crs.clutter_rgb[j] * shade[:, None]
 
 
+@jax.jit
 def render_rays(xy, pos, quat, dom, crs, boxes, room, light=1.0, images=None, bg=None):
     """Colours (N, 3) in [0, 1] (linear, before exposure effects) for normalised camera coordinates xy, and the
     depth along each ray. Clutter boxes (crs.clutter), wall panels (dom.panel_*) and, with images = Env.wall_images,
@@ -229,12 +232,14 @@ def _cam_rot_body(dom):
     return jnp.stack([right, down, fwd], axis=1)
 
 
+@functools.partial(jax.jit, static_argnums=(1, 2, 3))
 def render_image(xy, w, h, ss, pos, quat, dom, crs, boxes, room, images=None, bg=None):
     col, _ = render_rays(xy, pos, quat, dom, crs, boxes, room, images=images, bg=bg)
     return col.reshape(h, w, ss * ss, 3).mean(2)
 
 
 # ------------------------------------------------------------------------------------------ degradation
+@jax.jit
 def surrogate(img_a, img_b, dom, key):
     """Training-time degradation at policy resolution. img_a: capture pose, img_b: exposure start pose."""
     img = 0.5 * (img_a + img_b)

@@ -84,7 +84,7 @@ def test_frame_drop_all_and_some(env):
     assert not bool(env.frame_info(s.replace(tick=jnp.asarray(400)))["have"])
     s = _reset(env, cam_jitter=0.0, frame_drop=0.3, cam_latency=0.027)
     ticks = jnp.arange(100, 4100, 8)
-    ks = np.asarray(jax.vmap(lambda t: env.frame_info(s.replace(tick=t))["k"])(ticks))
+    ks = np.asarray(jax.jit(jax.vmap(lambda t: env.frame_info(s.replace(tick=t))["k"]))(ticks))
     seen = len(set(ks.tolist()))
     total = int((4100 * env.ctrl_dt - 0.027) * 41) - int((100 * env.ctrl_dt - 0.027) * 41)
     assert 0.6 * total < seen < 0.8 * total
@@ -93,7 +93,7 @@ def test_frame_drop_all_and_some(env):
 def test_every_frame_reaches_a_50hz_policy_without_drops(env):
     s = _reset(env, cam_jitter=0.004, frame_drop=0.0, cam_latency=0.027)
     ticks = jnp.arange(0, 4000, 8)                                  # 10 s of policy steps
-    ks = np.asarray(jax.vmap(lambda t: env.frame_info(s.replace(tick=t))["k"])(ticks))
+    ks = np.asarray(jax.jit(jax.vmap(lambda t: env.frame_info(s.replace(tick=t))["k"]))(ticks))
     ks = ks[ks >= 0]
     assert np.all(np.diff(ks) >= 0)                                 # never goes back in time
     assert len(set(ks.tolist())) >= 0.97 * (ks.max() - ks.min() + 1)  # jitter may hide a frame now and then

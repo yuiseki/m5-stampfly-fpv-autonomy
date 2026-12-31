@@ -77,42 +77,43 @@ def test_progress_reward_sign(env):
     assert float(r) > 0.1
 
 
-def test_speed_above_the_limit_costs_reward():
+def test_speed_above_the_limit_costs_reward(env):
     """reward.speed is off by default; with it on, flying faster than reward.speed_limit costs reward."""
-    def reward(overrides, speed):
-        e = Env(config.load(overrides=overrides))
+    e_on = Env(config.load(overrides=["reward.speed=1.0", "reward.speed_limit=1.0"]))
+
+    def reward(e, speed):
         s = e.reset(jax.random.PRNGKey(5))
         Rg = C.gate_rot(s.course.yaw[0])
         s = s.replace(body=s.body.replace(pos=s.course.pos[0] + Rg @ jnp.array([-1.5, 0, 0]),
                                           vel=Rg @ jnp.array([speed, 0, 0])))
         s = s.replace(prev_dist=jnp.linalg.norm(s.course.pos[0] - s.body.pos))
         return float(e.step(s, e.sticks_to_action(s.prev_action))[1])
-    on = ["reward.speed=1.0", "reward.speed_limit=1.0"]
-    assert reward(on, 3.0) < reward([], 3.0) - 1.0        # about (3 - 1)^2 per step
-    assert abs(reward(on, 0.8) - reward([], 0.8)) < 1e-4  # nothing below the limit
+    assert reward(e_on, 3.0) < reward(env, 3.0) - 1.0        # about (3 - 1)^2 per step
+    assert abs(reward(e_on, 0.8) - reward(env, 0.8)) < 1e-4  # nothing below the limit
 
 
 def test_time_before_the_gate_costs_reward():
     """reward.time is off by default; with it on, every step before the last gate costs that much, so lingering
     in front of the gate is no longer free."""
-    def reward(overrides, x, speed):
-        e = Env(config.load(overrides=["setup=cardboard_table_short"] + overrides))
+    e_on = Env(config.load(overrides=["setup=cardboard_table_short", "reward.time=0.03"]))
+    e_off = Env(config.load(overrides=["setup=cardboard_table_short"]))
+
+    def reward(e, x, speed):
         s = e.reset(jax.random.PRNGKey(5))
         Rg = C.gate_rot(s.course.yaw[0])
         s = s.replace(body=s.body.replace(pos=s.course.pos[0] + Rg @ jnp.array([x, 0, 0]),
                                           vel=Rg @ jnp.array([speed, 0, 0])))
         s = s.replace(prev_dist=jnp.linalg.norm(s.course.pos[0] - s.body.pos))
         s1, r, _, info = e.step(s, e.sticks_to_action(s.prev_action))
-        return float(r), bool(info["passed"]), s1, e
-    on = ["reward.time=0.03"]
-    r_on, _, _, _ = reward(on, -0.6, 0.0)
-    r_off, _, _, _ = reward([], -0.6, 0.0)
+        return float(r), bool(info["passed"]), s1
+    r_on, _, _ = reward(e_on, -0.6, 0.0)
+    r_off, _, _ = reward(e_off, -0.6, 0.0)
     assert r_on == pytest.approx(r_off - 0.03, abs=1e-5)
     # after the gate (the stop phase) there is no time cost
-    _, passed, s1, e = reward(on, -0.004, 0.5)
+    _, passed, s1 = reward(e_on, -0.004, 0.5)
     assert passed
-    r_after_on = float(e.step(s1, e.sticks_to_action(s1.prev_action))[1])
-    _, _, s1_off, e_off = reward([], -0.004, 0.5)
+    r_after_on = float(e_on.step(s1, e_on.sticks_to_action(s1.prev_action))[1])
+    _, _, s1_off = reward(e_off, -0.004, 0.5)
     r_after_off = float(e_off.step(s1_off, e_off.sticks_to_action(s1_off.prev_action))[1])
     assert r_after_on == pytest.approx(r_after_off, abs=1e-5)
 
@@ -120,8 +121,10 @@ def test_time_before_the_gate_costs_reward():
 def test_passing_with_speed_earns_reward_up_to_a_cap():
     """reward.pass_speed (per m/s along the gate normal, capped at reward.pass_speed_cap) is off by default; with
     it on, creeping through the gate earns less than passing at a walking pace."""
-    def pass_reward(overrides, speed):
-        e = Env(config.load(overrides=["setup=cardboard_table_short"] + overrides))
+    e_on = Env(config.load(overrides=["setup=cardboard_table_short", "reward.pass_speed=10.0", "reward.pass_speed_cap=0.4"]))
+    e_off = Env(config.load(overrides=["setup=cardboard_table_short"]))
+
+    def pass_reward(e, speed):
         s = e.reset(jax.random.PRNGKey(5))
         Rg = C.gate_rot(s.course.yaw[0])
         x = -0.5 * speed * e.cfg["timing"]["action_period"]      # crosses the gate plane within this step
@@ -131,16 +134,15 @@ def test_passing_with_speed_earns_reward_up_to_a_cap():
         _, r, _, info = e.step(s, e.sticks_to_action(s.prev_action))
         assert bool(info["passed"])
         return float(r)
-    on = ["reward.pass_speed=10.0", "reward.pass_speed_cap=0.4"]
     for v in (0.1, 0.3, 0.6):
-        bonus = pass_reward(on, v) - pass_reward([], v)
+        bonus = pass_reward(e_on, v) - pass_reward(e_off, v)
         assert bonus == pytest.approx(10.0 * min(v, 0.4), abs=0.15)
 
 
 def test_randomized_domains_differ_and_stay_in_range():
     cfg = config.load()
     env = Env(cfg, randomize=True)
-    doms = jax.vmap(env.sample_domain)(jax.random.split(jax.random.PRNGKey(0), 256))
+    doms = jax.jit(jax.vmap(env.sample_domain))(jax.random.split(jax.random.PRNGKey(0), 256))
     m = np.asarray(doms.vp.mass)
     assert m.min() >= cfg["randomize"]["mass"][0] and m.max() <= cfg["randomize"]["mass"][1]
     assert m.std() > 1e-3
@@ -153,7 +155,7 @@ def test_randomized_domains_differ_and_stay_in_range():
 def test_courses_inside_room():
     cfg = config.load(overrides=["course.num_gates=3"])
     keys = jax.random.split(jax.random.PRNGKey(0), 64)
-    crs = jax.vmap(lambda k: C.sample(k, cfg["course"], True, cfg["randomize"]))(keys)
+    crs = jax.jit(jax.vmap(lambda k: C.sample(k, cfg["course"], True, cfg["randomize"])))(keys)
     half = np.asarray(cfg["course"]["room"][:2]) / 2
     assert np.all(np.abs(np.asarray(crs.pos[:, :3, :2])) <= half - 0.5)
     assert np.all(np.abs(np.asarray(crs.start_pos[:, :2])) <= half - 0.5)

@@ -389,7 +389,7 @@ def test_accelerations_no_model_explains_are_as_large_as_asked():
     s = calm.reset(jax.random.PRNGKey(3))
     n = 400
     ks = jnp.arange(n) * 41                                       # ticks far enough apart to be drawn anew
-    a = jax.vmap(lambda k: jnp.concatenate(rough._rough(s.replace(tick=k))))(ks)
+    a = jax.jit(jax.vmap(lambda k: jnp.concatenate(rough._rough(s.replace(tick=k)))))(ks)
     assert np.std(np.asarray(a[:, 0:2]), axis=0) == pytest.approx([20.0, 20.0], rel=0.15) and float(jnp.std(a[:, 2])) == pytest.approx(2.0, rel=0.15)
     assert float(jnp.std(a[:, 5])) == pytest.approx(0.8, rel=0.15) and 0.2 < float(jnp.mean(a[:, 5])) < 0.6       # and some lift missing
     assert np.abs(np.asarray(a[:, 3:5])).max() == 0.0

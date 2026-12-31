@@ -13,6 +13,7 @@ when the corners are out of view, which they are close to the gate. A frame is a
 filter lives at the newest frame's time, and state(t) carries it forward to t through the buffered telemetry.
 """
 from collections import deque
+import math
 from typing import NamedTuple
 
 import cv2
@@ -23,11 +24,21 @@ from . import gate_corners as GC
 G = 9.80665
 PU, PV, PW, VU, VV, VW, PSI, MP, MR, K, BX, BY, AX, AY = range(14)
 N = 14                       # AX, AY: [m/s2] forward, right: what its tilt is wrong by and the like. Learned with positions from a map only
+_IDXN = np.arange(N)
+_EYEN = np.eye(N)
+_IDX6 = np.arange(6)
+_EYE6_EPS = 1e-5 * np.eye(6)
+_JCOLS = np.array([PU, PV, PW, PSI, MP, MR])
+_J_EPS = np.zeros((7, 6))
+_J_EPS[1:, :] = _EYE6_EPS
+_RING_UNIT = ((0.0, 0.0),) + tuple((f * math.cos(a), f * math.sin(a)) for f in (0.5, 1.0) for a in (i * math.pi / 4 for i in range(8)))
 
 
 def body_rot(roll, pitch, yaw):
     """Body FRD -> level frame (NED-like, w down)."""
-    cr, sr, cp, sp, cy, sy = np.cos(roll), np.sin(roll), np.cos(pitch), np.sin(pitch), np.cos(yaw), np.sin(yaw)
+    cr, sr = math.cos(roll), math.sin(roll)
+    cp, sp = math.cos(pitch), math.sin(pitch)
+    cy, sy = math.cos(yaw), math.sin(yaw)
     return np.array([[cy * cp, cy * sp * sr - sy * cr, cy * sp * cr + sy * sr],
                      [sy * cp, sy * sp * sr + cy * cr, sy * sp * cr - cy * sr],
                      [-sp, cp * sr, cp * cr]])
@@ -42,7 +53,11 @@ _AXES = np.array([[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])     # came
 
 def camera_rot(pitch, roll):
     """Camera (x right, y down, z forward) -> body FRD for a camera mounted at these angles (pitch < 0: down)."""
-    return body_rot(roll, pitch, 0.0) @ _AXES
+    cr, sr = math.cos(roll), math.sin(roll)
+    cp, sp = math.cos(pitch), math.sin(pitch)
+    return np.array([[sp * sr, sp * cr, cp],
+                     [cr, -sr, 0.0],
+                     [cp * sr, cp * cr, -sp]])
 
 
 class State(NamedTuple):
@@ -172,17 +187,22 @@ class GateFilter:
 
     def top_at(self, u, v):
         """[m] of what the filter knows to lie at (u, v): the highest of the stand's top, the gate's lower bar and the boxes there."""
-        top = max((h for u0, u1, v0, v1, h in self.boxes if u0 < u < u1 and v0 < v < v1), default=0.0)
+        top = 0.0
+        for u0, u1, v0, v1, h in self.boxes:
+            if u0 < u < u1 and v0 < v < v1 and h > top:
+                top = h
         if self.stand is not None:
-            on = np.hypot(u, v) < self.edges[0] if self.edges else self.over_stand(u, -0.12, v)
-            top = max(top, self.top_height if on else 0.0, self.bar[2] if abs(u) < self.bar[0] and abs(v) < self.bar[1] else 0.0)
+            on = math.hypot(u, v) < self.edges[0] if self.edges else self.over_stand(u, -0.12, v)
+            if on and self.top_height > top:
+                top = self.top_height
+            if abs(u) < self.bar[0] and abs(v) < self.bar[1] and self.bar[2] > top:
+                top = self.bar[2]
         return top
 
     def known_at(self, u, v, more=0.12):
         """The heights of what may be under a vehicle that the filter has at (u, v), give or take `more` m. Empty: nothing but the
         floor, anywhere near."""
-        ring = [(0.0, 0.0)] + [(f * more * np.cos(a), f * more * np.sin(a)) for f in (0.5, 1.0) for a in np.arange(8) * np.pi / 4]
-        out = tuple(dict.fromkeys(self.top_at(u + a, v + b) for a, b in ring))
+        out = tuple(dict.fromkeys(self.top_at(u + a * more, v + b * more) for a, b in _RING_UNIT))
         return () if out == (0.0,) else out
 
     def over_stand(self, u, more=0.0, v=0.0):
@@ -556,7 +576,7 @@ class GateFilter:
             a = a + np.array([cy * x[AX] - sy * x[AY], sy * x[AX] + cy * x[AY]])
             if self.careful or self.last_map > -np.inf:
                 a = a - DRAG * x[3:5]
-            F = np.eye(N)
+            F = _EYEN.copy()
             F[PU, VU] = F[PV, VV] = F[PW, VW] = dt
             F[VU, PSI], F[VV, PSI] = -a[1] * dt, a[0] * dt
             F[VU, AX], F[VU, AY], F[VV, AX], F[VV, AY] = cy * dt, -sy * dt, sy * dt, cy * dt
@@ -581,13 +601,15 @@ class GateFilter:
             q[PSI], q[MP], q[MR], q[K] = 0.004 ** 2 * dt, 0.002 ** 2 * dt, 0.002 ** 2 * dt, 0.01 ** 2 * dt
             if self.locked:
                 q[MP] = q[MR] = 0.0
-            keep = np.exp(-dt / FLOW_TAU)
+            keep = math.exp(-dt / FLOW_TAU)
             F[BX, BX] = F[BY, BY] = keep
-            x[[BX, BY]] *= keep
+            x[BX] *= keep
+            x[BY] *= keep
             q[BX] = q[BY] = FLOW_SD ** 2 * (1 - keep ** 2)
-            C = F @ C @ F.T + np.diag(q)
+            C = F @ C @ F.T
+            C[_IDXN, _IDXN] += q
             if correct and not (self.orders and t0 + (i + 0.5) * dt > self.tel[-1][0] + BEHIND):         # nothing was measured then
-                c, s = np.cos(x[PSI]), np.sin(x[PSI])
+                c, s = math.cos(x[PSI]), math.sin(x[PSI])
                 vt = np.array([c * x[VU] + s * x[VV], -s * x[VU] + c * x[VV]])
                 H = np.zeros((4, N))
                 H[0, [VU, VV, PSI, K]] = x[K] * c, x[K] * s, x[K] * vt[1], vt[0]
@@ -619,7 +641,7 @@ class GateFilter:
                     if j == 2 and (not trust_h or t0 + i * dt < self.map_until) or j == 3 and not trust_climb:
                         continue
                     x, C = self._scalar(x, C, H[j], r[j] - H[j] @ (x - x0), sd)      # what the row before has told is known
-                x[K] = np.clip(x[K], *K_RANGE)
+                x[K] = min(max(float(x[K]), K_RANGE[0]), K_RANGE[1])
         return x, C
 
     def _scalar(self, x, C, h, r, sd):
@@ -634,6 +656,51 @@ class GateFilter:
         Rb = body_rot(att[0], att[1], att[2] + x[PSI])
         return GC.project(self.P if x[PU] <= 0 else self.P_rear, x[:3] + Rb @ self.off, Rb @ camera_rot(x[MP], x[MR]), self.cam)
 
+    def _predict_uv_jac(self, x, att):
+        """Project corners at x and 6 finite-difference perturbations in one vectorised pass."""
+        if abs(x[PU]) <= 1e-5:
+            z, depth = self._predict_uv(x, att)
+            J = np.zeros((8, 2, N))
+            for j in (PU, PV, PW, PSI, MP, MR):
+                d = x.copy()
+                d[j] += 1e-5
+                J[:, :, j] = (self._predict_uv(d, att)[0] - z) / 1e-5
+            return z, depth, J
+        P = self.P if x[PU] <= 0 else self.P_rear
+        tilt = body_rot(att[0], att[1], 0.0)
+        off = tilt @ self.off
+        q = np.array([x[PU], x[PV], x[PW], att[2] + x[PSI], x[MP], x[MR]]) + _J_EPS
+        ang = q[:, 3:6]
+        ca, sa = np.cos(ang), np.sin(ang)
+        cy, cp, cr = ca[:, 0:1], ca[:, 1:2], ca[:, 2:3]
+        sy, sp, sr = sa[:, 0:1], sa[:, 1:2], sa[:, 2:3]
+        d0 = P[None, :, 0] - q[:, 0:1]
+        d1 = P[None, :, 1] - q[:, 1:2]
+        d2 = P[None, :, 2] - q[:, 2:3]
+        dx = cy * d0 + sy * d1 - off[0]
+        dy = -sy * d0 + cy * d1 - off[1]
+        dz = d2 - off[2]
+        b0 = dx * tilt[0, 0] + dy * tilt[1, 0] + dz * tilt[2, 0]
+        b1 = dx * tilt[0, 1] + dy * tilt[1, 1] + dz * tilt[2, 1]
+        b2 = dx * tilt[0, 2] + dy * tilt[1, 2] + dz * tilt[2, 2]
+        c0 = b0 * (sp * sr) + b1 * cr + b2 * (cp * sr)
+        c1 = b0 * (sp * cr) - b1 * sr + b2 * (cp * cr)
+        c2 = b0 * cp - b2 * sp
+        vis = c2 > 1e-3
+        zz = np.where(vis, c2, 1e-3)
+        xn, yn = c0 / zz, c1 / zz
+        r2 = np.minimum(xn * xn + yn * yn, 4.0)
+        cam = self.cam
+        f = 1.0 + (cam["k1"] + cam["k2"] * r2) * r2
+        u = np.where(vis, cam["fx"] * xn * f + cam["cx"], -1e4)
+        v = np.where(vis, cam["fy"] * yn * f + cam["cy"], -1e4)
+        z = np.empty((8, 2))
+        z[:, 0], z[:, 1] = u[0], v[0]
+        J = np.zeros((8, 2, N))
+        J[:, 0, _JCOLS] = ((u[1:] - u[0]) / 1e-5).T
+        J[:, 1, _JCOLS] = ((v[1:] - v[0]) / 1e-5).T
+        return z, c2[0], J
+
     def _corners(self, t, uv, use):
         """Correct with the corners that lie where the filter expects them, linearising twice (iterated EKF)."""
         if self.careful and self.go_on and (sd := np.sqrt(self.C[PSI, PSI])) > HEADING_SURE:
@@ -645,19 +712,19 @@ class GateFilter:
             self.found_again = t
         px = self.pixel_std * (NEW if t < self.found_again + NEW_TIME else 1.0)
         for _ in range(2):
-            z, depth = self._predict_uv(x, att)
-            J = np.zeros((8, 2, N))
-            for j in (PU, PV, PW, PSI, MP, MR):
-                d = x.copy()
-                d[j] += 1e-5
-                J[:, :, j] = (self._predict_uv(d, att)[0] - z) / 1e-5
+            z, depth, J = self._predict_uv_jac(x, att)
             r = uv - z + J @ (x - self.x)                                # residual against the prior
             # only corners that should be in the picture: near the gate they are not, and what is found then lies behind it
             seen = ((z > -MARGIN) & (z < np.array([640.0, 480.0]) + MARGIN)).all(1)
             ok = use & seen & (depth > 0.03) & np.isfinite(r).all(1)
+            px2 = px * px
+            g2 = self.gate_sigma * self.gate_sigma
             for i in np.flatnonzero(ok):
-                S = J[i] @ self.C @ J[i].T + np.eye(2) * px ** 2
-                ok[i] = r[i] @ np.linalg.solve(S, r[i]) < self.gate_sigma ** 2
+                Ji = J[i]
+                S = Ji @ self.C @ Ji.T
+                s00, s01, s11 = S[0, 0] + px2, S[0, 1], S[1, 1] + px2
+                r0, r1 = r[i, 0], r[i, 1]
+                ok[i] = (s11 * r0 * r0 - 2.0 * s01 * r0 * r1 + s00 * r1 * r1) < g2 * (s00 * s11 - s01 * s01)
             if t - self.last_fix > AGAIN and abs(self.x[PU]) < EDGE_ON * abs(self.x[PV]):
                 return
             if (self.careful or t - self.last_map < MAP_FRESH) and abs(self.x[PU]) < BESIDE * abs(self.x[PV]):     # its corners lie on two lines there
@@ -724,47 +791,77 @@ class GateFilter:
         w = np.r_[0.0, 0.0, 0.0, 0.0, 1 / (np.radians([1.5, 1.5]) if known else MOUNT_SD)]
 
         tilt, sd = body_rot(att[0], att[1], 0.0), self.pixel_std
+        t00, t01, t02 = tilt[0, 0], tilt[0, 1], tilt[0, 2]
+        t10, t11, t12 = tilt[1, 0], tilt[1, 1], tilt[1, 2]
+        t20, t21, t22 = tilt[2, 0], tilt[2, 1], tilt[2, 2]
         off = tilt @ self.off
+        off0, off1, off2 = off[0], off[1], off[2]
+        cam = self.cam
+        fx, fy, cx, cy_cam, k1, k2 = cam["fx"], cam["fy"], cam["cx"], cam["cy"], cam["k1"], cam["k2"]
         # where the map has the camera: without it a few corners from the side give place and heading wrong together
         there = self.map_at[1] if self.map_at is not None and abs(t - self.map_at[0]) < 1.0 and not self.go_on else None
+        prior45, w45 = prior[4:], w[4:]
 
         def misfit(q, P, uv):
             """In standard deviations, for each of the rows of q (M, 6): the corners (2 each), then the mounting angles."""
-            cy, sy, cp, sp, cr, sr = (g(q[:, k]) for k in (3, 4, 5) for g in (np.cos, np.sin))
-            d = P[None] - q[:, None, :3]                                                     # gate frame, from the vehicle
-            x = cy[:, None] * d[..., 0] + sy[:, None] * d[..., 1]                            # turned by the heading
-            y = -sy[:, None] * d[..., 0] + cy[:, None] * d[..., 1]
-            b = (np.stack([x, y, d[..., 2]], -1) - off) @ tilt                               # body FRD, from the camera
-            z0 = np.zeros_like(cp)
-            Rm = np.stack([np.stack([cp, sp * sr, sp * cr], -1), np.stack([z0, cr, -sr], -1), np.stack([-sp, cp * sr, cp * cr], -1)], 1)
-            c = (b @ Rm) @ _AXES
-            z = np.maximum(c[..., 2], 1e-3)
-            u, v = GC.distort(c[..., 0] / z, c[..., 1] / z, self.cam)
-            e = np.where((c[..., 2] > 1e-3)[..., None], np.stack([u, v], -1), -1e4) - uv
-            parts = [np.clip(e, -400.0, 400.0).reshape(len(q), -1) / sd]
+            M = len(q)
+            ang = q[:, 3:6]
+            ca, sa = np.cos(ang), np.sin(ang)
+            cy, cp, cr = ca[:, 0:1], ca[:, 1:2], ca[:, 2:3]
+            sy, sp, sr = sa[:, 0:1], sa[:, 1:2], sa[:, 2:3]
+            d0 = P[None, :, 0] - q[:, 0:1]
+            d1 = P[None, :, 1] - q[:, 1:2]
+            d2 = P[None, :, 2] - q[:, 2:3]
+            dx = cy * d0 + sy * d1 - off0
+            dy = -sy * d0 + cy * d1 - off1
+            dz = d2 - off2
+            b0 = dx * t00 + dy * t10 + dz * t20
+            b1 = dx * t01 + dy * t11 + dz * t21
+            b2 = dx * t02 + dy * t12 + dz * t22
+            c0 = b0 * (sp * sr) + b1 * cr + b2 * (cp * sr)
+            c1 = b0 * (sp * cr) - b1 * sr + b2 * (cp * cr)
+            c2 = b0 * cp - b2 * sp
+            vis = c2 > 1e-3
+            z = np.where(vis, c2, 1e-3)
+            xn, yn = c0 / z, c1 / z
+            r2 = np.minimum(xn * xn + yn * yn, 4.0)
+            f = 1.0 + (k1 + k2 * r2) * r2
+            eu = np.where(vis, fx * xn * f + cx, -1e4) - uv[:, 0]
+            ev = np.where(vis, fy * yn * f + cy_cam, -1e4) - uv[:, 1]
+            n2 = 2 * P.shape[0]
+            out = np.empty((M, n2 + (3 if there is not None else 0) + 2))
+            out[:, 0:n2:2] = np.clip(eu, -400.0, 400.0) / sd
+            out[:, 1:n2:2] = np.clip(ev, -400.0, 400.0) / sd
             if there is not None:
-                cam = q[:, :3] + np.stack([cy * off[0] - sy * off[1], sy * off[0] + cy * off[1], np.full(len(q), off[2])], -1)
-                parts.append((cam - there) / 0.05)
-            return np.concatenate([*parts, ((q - prior) * w)[:, 4:]], 1)
+                cy1, sy1 = ca[:, 0], sa[:, 0]
+                out[:, n2] = (q[:, 0] + cy1 * off0 - sy1 * off1 - there[0]) / 0.05
+                out[:, n2 + 1] = (q[:, 1] + sy1 * off0 + cy1 * off1 - there[1]) / 0.05
+                out[:, n2 + 2] = (q[:, 2] + off2 - there[2]) / 0.05
+            out[:, -2:] = (q[:, 4:] - prior45) * w45
+            return out
 
         def fit(q, idx):
             P, seen = self.P[idx], uv[idx]
             e, damp = misfit(q[None], P, seen)[0], 1e-3
+            e2 = float(e @ e)
             for _ in range(8):
-                J = (misfit(q + 1e-5 * np.eye(6), P, seen) - e).T / 1e-5
+                J = (misfit(q + _EYE6_EPS, P, seen) - e).T / 1e-5
                 H = J.T @ J
-                step = -np.linalg.solve(H + damp * np.diag(np.diag(H) + 1e-6), J.T @ e)
+                Hd = H.copy()
+                Hd[_IDX6, _IDX6] += damp * (H[_IDX6, _IDX6] + 1e-6)
+                step = -np.linalg.solve(Hd, J.T @ e)
                 e1 = misfit((q + step)[None], P, seen)[0]
-                if e1 @ e1 < e @ e:
-                    done = e @ e - e1 @ e1 < 1e-2
-                    q, e, damp = q + step, e1, damp * 0.2
+                e1_2 = float(e1 @ e1)
+                if e1_2 < e2:
+                    done = e2 - e1_2 < 1e-2
+                    q, e, e2, damp = q + step, e1, e1_2, damp * 0.2
                     if done:
                         break
                 else:
                     damp *= 10.0
                     if damp > 1e3:
                         break
-            return e @ e, q, e
+            return e2, q, e
 
         q = None
         while len(idx) >= min_corners:

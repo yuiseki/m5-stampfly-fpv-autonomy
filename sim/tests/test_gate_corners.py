@@ -40,15 +40,19 @@ def test_projection_agrees_with_the_renderer():
     assert (z > 0).all()
     Rw = Rg @ R
     q = GC.rot_to_quat(np.stack([Rw[:, 2], Rw[:, 0], Rw[:, 1]], 1))
-    xy = Rn.pixel_rays(CAM, 640, 480)
-    _, depth = Rn.render_rays(xy, jnp.asarray(np.asarray(s.course.pos[0]) + Rg @ p, jnp.float32),
-                              jnp.asarray(q, jnp.float32), dom, s.course, env.boxes, env.room)
-    depth = np.asarray(depth).reshape(480, 640)
     c = uv[:4].mean(0)
+    pts = []
     for i in range(4):
         out = (uv[i] - c) / np.linalg.norm(uv[i] - c)
-        a, b = np.round(uv[i] + 4 * out).astype(int), np.round(uv[i] - 16 * out).astype(int)
-        assert depth[a[1], a[0]] < 1.2 < depth[b[1], b[0]] + 0.05       # frame outside the corner; room inside,
+        pts.append(np.round(uv[i] + 4 * out).astype(int))
+        pts.append(np.round(uv[i] - 16 * out).astype(int))
+    pts = np.asarray(pts)
+    xy = Rn.pixel_rays(CAM, 640, 480)[pts[:, 1] * 640 + pts[:, 0]]
+    _, depth = Rn.render_rays(xy, jnp.asarray(np.asarray(s.course.pos[0]) + Rg @ p, jnp.float32),
+                              jnp.asarray(q, jnp.float32), dom, s.course, env.boxes, env.room)
+    depth = np.asarray(depth)
+    for i in range(4):
+        assert depth[2 * i] < 1.2 < depth[2 * i + 1] + 0.05       # frame outside the corner; room inside,
         #                                                     past the bars' inner sides (0.048 m deep)
 
 
@@ -102,8 +106,9 @@ def test_one_image_gives_the_same_as_in_a_batch():
     """GroupNorm takes the first axis for the batch: without one it would normalise over other axes."""
     net = GC.CornerNet(width=16)
     x = jax.random.uniform(jax.random.PRNGKey(1), (2, 240, 320, 3))
-    p = net.init(jax.random.PRNGKey(0), x)
-    both, one = net.apply(p, x), net.apply(p, x[0])
+    p = jax.jit(net.init)(jax.random.PRNGKey(0), x)
+    apply = jax.jit(net.apply)
+    both, one = apply(p, x), apply(p, x[0])
     assert one.shape == (120, 160, 8) and np.allclose(both[0], one, atol=1e-3)
 
 
@@ -125,7 +130,7 @@ def test_a_lap_is_seen_from_the_side_too():
     from pathlib import Path
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
     from train_corners import sample_loop_pose
-    p, R = jax.vmap(lambda k: sample_loop_pose(k, 0.86))(jax.random.split(jax.random.PRNGKey(0), 2000))
+    p, R = jax.jit(jax.vmap(lambda k: sample_loop_pose(k, 0.86)))(jax.random.split(jax.random.PRNGKey(0), 2000))
     p, R = np.asarray(p), np.asarray(R)
     side = np.degrees(np.arctan2(np.abs(p[:, 1]), -p[:, 0]))
     assert (p[:, 0] < 0).all() and (side > 60).mean() > 0.15 and (side < 20).mean() > 0.15

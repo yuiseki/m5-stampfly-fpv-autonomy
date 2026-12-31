@@ -100,7 +100,7 @@ def test_default_setup_keeps_its_colours():
 def test_colour_randomisation_ranges(cfg):
     e = Env(cfg, randomize=True)
     r = cfg["randomize"]
-    doms = jax.vmap(e.sample_domain)(jax.random.split(jax.random.PRNGKey(4), 256))
+    doms = jax.jit(jax.vmap(e.sample_domain))(jax.random.split(jax.random.PRNGKey(4), 256))
     g = np.asarray(doms.gate_rgb) / np.asarray(cfg["course"]["gate_rgb"])
     lo, hi = (1 - r["colour_jitter"]) * (1 - r["colour_tint"]), (1 + r["colour_jitter"]) * (1 + r["colour_tint"])
     assert g.min() >= lo - 1e-6 and g.max() <= hi + 1e-6
