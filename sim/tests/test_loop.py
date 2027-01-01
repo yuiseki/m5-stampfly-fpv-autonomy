@@ -382,6 +382,18 @@ def test_coming_at_the_gate_from_the_side_costs_and_from_straight_ahead_does_not
     assert r_at(0.0, (-0.1, 0.4, 0.0)) - r_at(0.2, (-0.1, 0.4, 0.0)) == pytest.approx(0.2, abs=0.02)   # at most cone
 
 
+def test_swinging_out_wide_costs_by_how_far_and_a_tight_way_round_does_not():
+    """reward.swing: each step on the side it goes round costs by how far out it is beyond swing_from. What stands there is a bed."""
+    def r_at(swing, rel):
+        env = Env(config.load(overrides=["setup=loop_one_gate", f"reward.swing={swing}", "reward.swing_from=0.6"]), randomize=False)
+        s0 = env.reset(jax.random.PRNGKey(0))
+        rel = (rel[0], rel[1] * env.loop_side, rel[2])
+        return float(env.step(put(env, s0, rel), hover(env, s0))[1])
+    cost = lambda *rel: r_at(0.0, rel) - r_at(1.0, rel)                     # noqa: E731
+    assert cost(-0.3, 1.0, 0.0) == pytest.approx(0.4, abs=0.02) and cost(0.4, 0.8, 0.0) == pytest.approx(0.2, abs=0.02)
+    assert cost(-0.3, 0.5, 0.0) == pytest.approx(0.0, abs=1e-4) and cost(-0.8, 0.0, 0.0) == pytest.approx(0.0, abs=1e-4)
+
+
 def test_accelerations_no_model_explains_are_as_large_as_asked():
     """randomize.rough: what another project saw on its real flights besides its model, as something to try a policy with."""
     base = ["setup=loop_one_gate"]

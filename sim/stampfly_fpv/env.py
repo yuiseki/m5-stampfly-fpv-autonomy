@@ -737,6 +737,7 @@ class Env:
              - rw.get("time", 0.0) * ~through
              - rw.get("cone", 0.0) * cone
              - (rw.get("wrong_turn", 0.0) * self.wrong_turn(p1, e[2] - gy) if self.loop else 0.0)
+             - (rw.get("swing", 0.0) * ~through * jnp.maximum(self.loop_side * p1[1] - rw.get("swing_from", 0.6), 0.0) if self.loop else 0.0)
              + rw.get("pass_speed", 0.0) * passed * jnp.clip((Rg.T @ s1.body.vel)[0], 0.0, rw.get("pass_speed_cap", 0.4)))
         new = s1.replace(gate=gate, prev_action=sticks,
                          act_hist=jnp.concatenate([sticks[None], s1.act_hist[:-1]]), prev_dist=dist,
