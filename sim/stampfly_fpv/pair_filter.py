@@ -96,6 +96,15 @@ class PairFilter(GateFilter):
         there = r[0] + self.other
         return (there, *r[1:]) if np.linalg.norm(there[:2] - self.x[:2]) < np.linalg.norm(r[0][:2] - self.x[:2]) else r
 
+    PUT_DOWN, HIGH = 0.25, 0.08      # [m] how far beside the first gate's axis it is put down, and how well its own height is known
+
+    def _first(self, r):
+        """It starts in front of the first gate, and knows its height: seen as from there or as from in front of the second, which is likelier?"""
+        def unlikely(p):
+            return (p[1] / self.PUT_DOWN) ** 2 + ((self.hgate - p[2] - self.tel[-1][3]) / self.HIGH) ** 2
+        there = r[0] + self.other
+        return (there, *r[1:]) if self.at == 0 and unlikely(there) < unlikely(r[0]) else r
+
     def _check(self, t, uv, use):
         self.whose = np.zeros(8, bool)                                            # what it asks there is about the gate ahead
         super()._check(t, uv, use)

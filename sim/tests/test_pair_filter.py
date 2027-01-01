@@ -188,3 +188,26 @@ def test_the_phase_goes_on_to_the_next_gate_and_tells_the_policy_its_height():
     assert g.passes == 1
     p, z = saw[-1]
     assert p[1] == pytest.approx(PAIR["apart"]) and z == pytest.approx(-(H1 - PAIR["drop"]))
+
+
+@pytest.mark.parametrize("aside", [0.0, 0.15, 0.3])
+@pytest.mark.parametrize("seed", range(2))
+def test_it_starts_in_front_of_the_first_gate_even_if_the_first_pictures_show_the_second(monkeypatch, aside, seed):
+    """Before it knows its place nothing says whose the corners are, but where it was put down: 4 of the first 12 whole flights in the
+    simulator began 0.8 m to the left of themselves, and landed at once (2027-01-01)."""
+    import sys
+    place = np.array([-1.05, aside, 0.05]), 0.25                                         # turned to the right: both are in the picture
+    monkeypatch.setattr(sys.modules[__name__], "truth", lambda t: place)
+    L = Laps(seed, mix=1.0, wrong=0.0, noise=1.0)
+    L.f = make_filter(CFG)
+    for k in range(80):
+        L.att = np.array([0.0, 0.0, 0.0])
+        t = 0.02 * (k + 1)
+        L.f.telemetry(t, L.att, np.zeros(3), H1 - 0.05, tof=H1 - 0.05)
+        p, yaw = place
+        R = body_rot(0.0, 0.0, yaw)
+        cam = p + R @ np.asarray(CFG["vehicle"]["camera"]["position"])
+        uv, z = GC.project(FRONT + SECOND, cam, R @ camera_rot(math.radians(-8), 0.0), CAM)
+        L.f.frame(t, uv + L.rng.normal(0, 1.0, uv.shape), (z > 0.1) & (uv > 10).all(1) & (uv < [629, 469]).all(1))
+    assert L.f.ready
+    assert np.linalg.norm(L.f.state(t).p[:2] - place[0][:2]) < 0.15 and L.f.hgate == pytest.approx(H1)

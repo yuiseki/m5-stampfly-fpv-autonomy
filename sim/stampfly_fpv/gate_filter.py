@@ -702,6 +702,10 @@ class GateFilter:
         """The place that an image alone gives (_alone), as near as it can mean to where the filter is."""
         return r
 
+    def _first(self, r):
+        """The place that an image alone gives, before the filter has one."""
+        return r
+
     def _predict_uv_jac(self, x, att):
         """Project corners at x and 6 finite-difference perturbations in one vectorised pass."""
         if abs(x[PU]) <= 1e-5:
@@ -937,6 +941,7 @@ class GateFilter:
         r = self._alone(t, uv, use, min_corners=4)
         if r is None:
             return
+        r = self._first(r)
         if not (use[:4].any() and use[4:].any()):                    # one square alone may be the other one: it fits as well, 0.3 m off
             if self.map_at is None or t - self.map_at[0] > 1.0 or np.linalg.norm(r[0] - self.map_at[1] + self.off * [0, 0, 1]) > MOVED:
                 return                                                # unless the map has the vehicle there too
