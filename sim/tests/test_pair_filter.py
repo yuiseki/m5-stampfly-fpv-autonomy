@@ -164,7 +164,7 @@ def test_the_free_space_is_measured_from_the_first_gate():
     assert Limits(tr, (1.6, 1.1, 0.3, 0.7)).outside() is not None
 
 
-def test_the_phase_goes_on_to_the_next_gate_and_tells_the_policy_its_height():
+def phase_between_the_gates():
     class Filter(PairFilter):
         def state(self, t):
             return SimpleNamespace(p=self.p.copy(), v=np.array([0.8, 0, 0]), yaw=0.0, std=np.zeros(14), age=0.0, pull=(0, 0))
@@ -182,6 +182,11 @@ def test_the_phase_goes_on_to_the_next_gate_and_tells_the_policy_its_height():
     tr = SimpleNamespace(filter=f, state=lambda t=None: f.state(t), n=5, next_gate=next_gate)
     g = GatePhase(pilot, tr, 0.7, 30.0, 0.2125, laps=4, lane=None, no_brake=None, seen=True)
     tel = SimpleNamespace(state_name="FLYING", stick_inhibit=False, att=(0, 0, 0), gyro=(0, 0, 0), late=0.0)
+    return g, f, tel, saw
+
+
+def test_the_phase_goes_on_to_the_next_gate_and_tells_the_policy_its_height():
+    g, f, tel, saw = phase_between_the_gates()
     for now, u in ((0.0, -0.3), (0.02, -0.1), (0.04, 0.01)):
         f.p = np.array([u, 0.0, 0.0])
         kind, *_ = g.step(now, tel)
@@ -189,6 +194,26 @@ def test_the_phase_goes_on_to_the_next_gate_and_tells_the_policy_its_height():
     assert g.passes == 1
     p, z = saw[-1]
     assert p[1] == pytest.approx(PAIR["apart"]) and z == pytest.approx(-(H1 - PAIR["drop"]))
+
+
+@pytest.mark.parametrize("v, w", [(0.18, 0.0), (-0.30, 0.0), (0.0, -0.18)])
+def test_of_a_pair_it_flies_on_though_it_takes_itself_for_too_far_aside_in_the_opening(v, w):
+    """2027-01-02: of 35 simulated flights that failed, 7 were ended by "17 cm off the centre at the gate" and the like with the vehicle
+    in the opening, and landing right there they came down on the gate's stand. Nothing is gained by coming down there."""
+    g, f, tel, _ = phase_between_the_gates()
+    for now, u in ((0.0, -0.3), (0.02, -0.1), (0.04, 0.01)):
+        f.p = np.array([u, v, w])
+        kind, why, _ = g.step(now, tel)
+        assert kind == "sticks", why
+    assert g.passes == 1
+
+
+def test_of_a_pair_it_still_ends_when_it_went_by_outside():
+    g, f, tel, _ = phase_between_the_gates()
+    for now, u in ((0.0, -0.3), (0.02, -0.1), (0.04, 0.01)):
+        f.p = np.array([u, -0.45, 0.0])
+        kind, why, _ = g.step(now, tel)
+    assert kind == "end" and "past the gate" in why and g.passes == 0
 
 
 @pytest.mark.parametrize("aside", [0.0, 0.15, 0.3])

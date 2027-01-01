@@ -225,10 +225,11 @@ class GatePhase:
             crossed = self.in_front and s.p[0] >= 0
             if crossed:
                 self.in_front = False
-            if crossed and np.abs(s.p[1:3]).max() >= self.half:
+            pair = bool(getattr(self.tracker.filter, "pair", None))
+            if crossed and np.abs(s.p[1:3]).max() >= (2 * self.half if pair else self.half):
                 return "end", f"past the gate, {100 * np.abs(s.p[1:3]).max():.0f} cm off its centre", info
             self.passes += crossed
-            if crossed and getattr(self.tracker.filter, "pair", None):      # from here on everything is as seen from the other gate
+            if crossed and pair:             # from here on everything is as seen from the other gate
                 self.tracker.next_gate()
                 self.pilot.gate_z = -self.tracker.filter.hgate
                 s = info["est"] = self.tracker.state(now)
@@ -264,7 +265,10 @@ class GatePhase:
             return "end", f"the telemetry is {1e3 * telem.late:.0f} ms late", info       # still far enough in front to wait
         off = float(np.abs(s.p[1:3]).max())
         coming = self.laps == 1 or (s.v[0] > 0 and off < 0.5)                      # not on the way back beside the gate
-        if -0.25 < s.p[0] < 0.0 and off > self.half - self.clearance and coming:
+        # round a pair it flies on: it was in the opening nearly every time, its estimate was not, and to land there is to come down on
+        # the gate's stand (simulated flights, 2027-01-02)
+        pair = self.laps > 1 and getattr(self.tracker.filter, "pair", None)
+        if -0.25 < s.p[0] < 0.0 and off > self.half - self.clearance and coming and not pair:
             return "end", f"{100 * off:.0f} cm off the centre at the gate", info
         if self.send:
             if telem.state_name != "FLYING":

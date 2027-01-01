@@ -159,12 +159,16 @@ def test_it_can_be_told_to_pass_beside_the_centre(checkpoint, mirror):
     for q in (a, b):
         q.reset(0.7)
     rest = np.array([0.6, 0.1, 0.0]), np.eye(3), np.zeros(3)
-    on, left = np.array([-0.5, 0.0, 0.1]), np.array([-0.5, -0.03, 0.1])
+    on, left = np.array([-0.3, 0.0, 0.1]), np.array([-0.3, -0.03, 0.1])
     assert np.allclose(b.act(left, *rest), a.act(on, *rest))          # 3 cm to the left is the middle to it, whichever way round it is flown
     for q in (a, b):
         q.reset(0.7)
     assert not np.allclose(b.act(on, *rest), a.act(on, *rest))
     assert on[1] == 0.0                                                # and the caller's place stays as it is
+    for q in (a, b):
+        q.reset(0.7)
+    far = np.array([-1.0, 0.0, 0.1])                                   # only at the gate: on the way back it came 3 cm nearer to a curtain
+    assert np.allclose(b.act(far, *rest), a.act(far, *rest))
 
 
 def test_the_climb_law_never_answers_the_wrong_way_either():

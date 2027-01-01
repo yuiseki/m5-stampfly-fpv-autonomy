@@ -162,7 +162,7 @@ class StatePilot:
     def act(self, p, v, R, omega):
         """The stick history is the policy's own, that is mirrored with it."""
         if self.aside:
-            p = np.asarray(p) - [0.0, self.aside, 0.0]
+            p = np.asarray(p) - [0.0, self.aside * np.clip((0.7 - abs(p[0])) / 0.3, 0.0, 1.0), 0.0]     # all of it from 0.4 m on
         if self.mirror:
             m = np.array([1.0, -1.0, 1.0])
             p, v, R, omega = np.asarray(p) * m, np.asarray(v) * m, np.asarray(R) * np.outer(m, m), np.asarray(omega) * -m
