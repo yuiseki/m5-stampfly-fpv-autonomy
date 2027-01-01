@@ -132,3 +132,15 @@ def test_going_out_after_a_pass_is_paid_and_sliding_towards_the_posts_is_not(env
     still = s.replace(body=s.body.replace(vel=jnp.zeros(3)))
     _, stay, _, _ = env.step(still, hover(env, s))
     assert float(out) > float(stay)
+
+
+def test_turning_deep_behind_or_before_the_gates_costs(env):
+    """What hangs behind the gates was touched in 6 of 24 whole flights in the simulator: half circles 0.8 m deep, 1.0 one time in ten."""
+    far = Env(config.load(overrides=PAIR + ["reward.reach=0.5", "reward.reach_from=0.6"]), randomize=False)
+    for g, u in ((0, 0.8), (0, -0.8), (1, -0.8)):
+        s = put(env, env.reset(jax.random.PRNGKey(0)).replace(gate=jnp.asarray(1)), g, (u, 0.4 * (1 if g else -1), 0.0))
+        _, plain, _, _ = env.step(s, hover(env, s))
+        _, dear, _, _ = far.step(s, hover(env, s))
+        assert float(plain - dear) == pytest.approx(0.5 * 0.2, abs=0.01)
+    s = put(env, env.reset(jax.random.PRNGKey(0)).replace(gate=jnp.asarray(1)), 0, (0.5, -0.4, 0.0))
+    assert float(env.step(s, hover(env, s))[1]) == pytest.approx(float(far.step(s, hover(env, s))[1]), abs=1e-6)
