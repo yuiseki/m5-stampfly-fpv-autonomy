@@ -83,12 +83,16 @@ class PairFilter(GateFilter):
         for other in (False, True):
             self.whose = np.full(8, other)
             z, depth, J = self._predict_uv_jac(self.x, att)
-            S = J @ self.C @ np.swapaxes(J, 1, 2) + self.pixel_std ** 2 * np.eye(2)
-            r = np.nan_to_num(uv - z, nan=1e4)
             there = (depth > self.BEFORE) & ((z > -self.OUTSIDE) & (z < np.array([640.0, 480.0]) + self.OUTSIDE)).all(1)
             # how likely, not how many standard deviations: beside the camera these are thousands of pixels, and nothing is far
-            odd = np.einsum("ni,nij,nj->n", r, np.linalg.inv(S), r) + np.linalg.slogdet(S)[1]
-            seen.append((np.where(there, odd, np.inf), z))
+            odd = np.full(8, np.inf)
+            for i in np.flatnonzero(there & use):                                 # (one in the plane of the lens has no such matrix)
+                S = J[i] @ self.C @ J[i].T
+                s00, s01, s11 = S[0, 0] + self.pixel_std ** 2, S[0, 1], S[1, 1] + self.pixel_std ** 2
+                det, (a, b) = s00 * s11 - s01 * s01, uv[i] - z[i]
+                if np.isfinite(det) and det > 0.0 and np.isfinite(a + b):
+                    odd[i] = (s11 * a * a - 2.0 * s01 * a * b + s00 * b * b) / det + math.log(det)
+            seen.append((odd, z))
         (mine, a), (others, b) = seen
         self.whose = others < mine
         both = np.isfinite(mine) & np.isfinite(others) & (np.linalg.norm(a - b, axis=1) < self.SAME_KIND)

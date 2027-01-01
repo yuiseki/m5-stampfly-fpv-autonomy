@@ -258,3 +258,33 @@ def test_settled_before_the_second_gate_it_begins_again_as_long_as_the_policy_do
             assert f.ready and np.linalg.norm(f.state(t).p[:2] - place[:2]) < 0.15
         else:
             assert f.ready and f.restarts == 0                                            # in flight it never knows nothing
+
+
+def test_nothing_it_can_see_from_anywhere_stops_it():
+    """A corner exactly beside the camera made a matrix singular, and the program ended in flight (the simulator, 2027-01-01)."""
+    rng = np.random.default_rng(0)
+    f = make_filter(CFG)
+    f.last_fix = f.t = 0.0
+    with np.errstate(all="raise"):
+        for k in range(3000):
+            if k % 2:
+                f.next_gate()
+            x = np.zeros(14)
+            x[:3], x[PSI], x[7], x[9] = rng.uniform([-1.6, -1.4, -0.5], [1.2, 1.4, 0.5]), rng.uniform(-4, 4), rng.uniform(-0.5, 0.0), 0.8
+            f.x, f.C = x, np.diag(10.0 ** rng.uniform(-6, 1, 14)) ** 2
+            use = rng.random(8) < 0.8
+            f._whose(rng.uniform(0, [640, 480], (8, 2)), use, rng.normal(0, 0.2, 3))
+            assert f.whose.dtype == bool
+    # a corner about a millimetre before the lens: that ended it 80 times of 40000
+    cam = np.asarray(CFG["vehicle"]["camera"]["position"])
+    for k in range(6000):
+        x, yaw, sd = np.zeros(14), rng.uniform(-3, 3), 10 ** rng.uniform(-2, 0.3)
+        R = body_rot(0.0, 0.0, yaw)
+        corner = FRONT[rng.integers(8)] + SECOND * rng.integers(2)
+        x[:3] = corner - R[:, 0] * rng.uniform(0.9e-3, 1.1e-3) - R[:, 1] * rng.uniform(-1, 1) - [0, 0, rng.uniform(-0.3, 0.3)] - R @ cam
+        x[PSI], x[9] = yaw, 0.8
+        A = rng.normal(0, sd, (14, 14))
+        f.x, f.C, f.t, f.last_fix, f.go_on = x, A @ A.T / 14, 1.0, 1.0 - rng.uniform(0, 2), bool(k % 2)
+        f.tel.clear()
+        f.tel.append((1.0, np.zeros(3), np.zeros(3), 0.8, True, True, 0.8, 0.0))
+        f._corners(1.0, rng.uniform(0, 480, (8, 2)), np.ones(8, bool))                      # all that a picture goes through

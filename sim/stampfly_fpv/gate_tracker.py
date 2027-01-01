@@ -31,6 +31,7 @@ class GateTracker:
         self.filter, self.find, self.frames, self.conf, self.clock = make_filter(cfg), find, frames, conf, clock
         self._cfg = cfg
         self.n = 0                                   # frames looked at
+        self.failed = 0                              # ... and those that the arithmetic failed on
         self.took = deque(maxlen=200)                # [s] from taking a frame to the corrected position
         self.corners = None                          # (pixels, confidence) of the last frame
         self.room = self.hover = None                # with positions from a map of the room: their receiver, and the hover throttle
@@ -96,8 +97,12 @@ class GateTracker:
     def start(self):
         def run():
             while not self._stop.is_set():
-                if not self.look():
-                    self._stop.wait(0.001)
+                try:
+                    if not self.look():
+                        self._stop.wait(0.001)
+                except (ArithmeticError, np.linalg.LinAlgError) as e:        # without this thread it flies on blind: the next picture may do
+                    self.failed += 1
+                    print(f"a picture could not be used ({self.failed}): {e}", flush=True)
         self._th = threading.Thread(target=run, daemon=True, name="gate-tracker")
         self._th.start()
         return self
