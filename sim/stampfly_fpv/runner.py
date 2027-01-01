@@ -630,8 +630,12 @@ class Keep:
     def __init__(self, front, back, left, right, lasting=0.4, far=0.6):
         self.keep, self.lasting, self.far, self.since = (front, back, left, right), lasting, far, None
 
+    def over(self, u, v):
+        """[m] how far outside, below zero: inside."""
+        return max(d - k for d, k in zip((-u, u, -v, v), self.keep))
+
     def __call__(self, now, u, v):
-        over = max(d - k for d, k in zip((-u, u, -v, v), self.keep))
+        over = self.over(u, v)
         if over <= 0:
             self.since = None
             return None
@@ -676,14 +680,23 @@ class Limits:
             self.higher = None
         return None
 
-    def __call__(self, now, telem):
+    def outside(self):
+        """Why it may not set off from here, or None: the place as it is now, without waiting."""
+        est = self.tracker.state() if self.tracker else None
+        if not self.keep or est is None or self.keep.over(float(est.p[0]), float(est.p[1])) <= 0:
+            return None
+        return f"out of the free space: {est.p[0]:+.2f} m behind, {est.p[1]:+.2f} m right of the gate"
+
+    def __call__(self, now, telem, space=True):
+        """space=False: wherever it is. So while the vehicle climbs over its own take-off point by itself: low down the camera sees only the
+        gate's lower bar, which hardly tells the place aside (0.3 m wrong, and it landed a flight of 2027-01-01 before it had begun)."""
         tof = telem.tof_bottom_mm / 1000
         if why := self._height_unknown(now, tof, telem):
             return why
         if tof > self.max_alt:
             return f"too high: tof {1000 * tof:.0f} mm"
         est = self.tracker.state() if self.tracker else None        # by the tracker's own clock: `now` is another one
-        if self.keep and est is not None and (why := self.keep(now, float(est.p[0]), float(est.p[1]))):
+        if space and self.keep and est is not None and (why := self.keep(now, float(est.p[0]), float(est.p[1]))):
             return why
         over_stand = est is not None and self.tracker.filter.over_stand(est.p[0], 0.08, est.p[1])      # the range is to what the gate stands on
         if tof >= self.min_alt or over_stand:

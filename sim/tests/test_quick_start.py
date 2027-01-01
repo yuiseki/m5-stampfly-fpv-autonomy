@@ -98,11 +98,11 @@ class FakeLink:
         return lambda *a, **k: "ok"
 
 
-def rehearse(monkeypatch, tmp_path, capsys, battery=4000, laps=1, keep=None):
+def rehearse(monkeypatch, tmp_path, capsys, battery=4000, laps=1, keep=None, aside=lambda z: 0.0):
     a = fly.argparse.Namespace(land_at=None, wait_for_pictures=None, wait_for=None, shadow=False, min_start_bat=3.9, min_hover_bat=3.75, max_hover_duty=0.83, hold=0.4, find_timeout=4.0,
                                hold_height=None, min_bat=3.4, max_alt=1.5, min_alt=0.25, duration=8.0, hand_over=0.1, hover_throttle=0.5, laps=laps, keep=keep, round=None)
     link, went = FakeLink(battery), []
-    seen = lambda: types.SimpleNamespace(p=(-1.0, 0.0, 0.76 - link.z), age=0.01, std=np.full(7, 0.01), yaw=0.0)      # noqa: E731
+    seen = lambda: types.SimpleNamespace(p=(-1.0, aside(link.z), 0.76 - link.z), age=0.01, std=np.full(7, 0.01), yaw=0.0)      # noqa: E731
     tracker = types.SimpleNamespace(state=seen, half=0.2, filter=types.SimpleNamespace(hgate=0.76, over_stand=lambda *_: False))
     monkeypatch.setattr(fly, "GatePhase", lambda *_, **k: went.append(k["laps"]) or types.SimpleNamespace(n_frames=1))
     monkeypatch.setattr(fly, "LeavePhase", lambda *_, **__: None)
@@ -133,6 +133,14 @@ def test_laps_are_passed_on_and_the_free_space_is_kept(monkeypatch, tmp_path, ca
     assert went[0] == 3 and link.said == ["land"], out
     went, link, out = rehearse(monkeypatch, tmp_path, capsys, laps=3, keep=(0.9, 1.1, 0.25, 1.1))     # it stands 1.0 m in front
     assert not went and "out of the free space" in out and link.said == ["land"]
+
+
+def test_low_down_where_only_the_lower_bar_is_seen_a_place_aside_does_not_land_it(monkeypatch, tmp_path, capsys):
+    """2027-01-01 14:28: 0.31 m to the left by the lower bar alone, at 0.45 m in the take-off, and 0.22 m is free there."""
+    went, link, out = rehearse(monkeypatch, tmp_path, capsys, laps=3, keep=(1.6, 1.1, 0.22, 1.6), aside=lambda z: -0.31 if z < 0.72 else -0.05)
+    assert went and went[0] == 3, out
+    went, link, out = rehearse(monkeypatch, tmp_path, capsys, laps=3, keep=(1.6, 1.1, 0.22, 1.6), aside=lambda z: -0.31)
+    assert not went and "out of the free space" in out and link.said == ["land"], out               # really there, it does not go
 
 
 def orders(monkeypatch, land_at, laps=3, wait=None):

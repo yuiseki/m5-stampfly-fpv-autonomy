@@ -361,8 +361,8 @@ def fly(a, link, pilot, frames, log, interrupts, tracker=None):
         return "timeout"
 
     limits = Limits(tracker, a.keep, a.min_alt, a.max_alt)
-    def guard(t):
-        if why := limits(time.monotonic(), t):
+    def guard(t, space=True):
+        if why := limits(time.monotonic(), t, space):
             return why
         if 0 < t.battery_mv < a.min_bat * 1000:
             return f"battery {t.battery_mv} mV"
@@ -440,7 +440,7 @@ def fly(a, link, pilot, frames, log, interrupts, tracker=None):
                 left[0] = height_left(t, target, tracker.state() if tracker else None, centre)
                 link.set_velocity(0.0, 0.0, climb_to(left[0], fast), 0.0)
             turned = math.degrees(math.remainder(t.att[2] - yaw0, 2 * math.pi))        # nobody asked for a turn while it hovers
-            bad[0] = (guard(t) or (None if t.state_name == "FLYING" else f"left FLYING ({t.state_name})")
+            bad[0] = (guard(t, space=False) or (None if t.state_name == "FLYING" else f"left FLYING ({t.state_name})")
                       or (f"turned by {turned:+.0f} deg in hover: propellers or motors?" if abs(turned) > 40 else None))
             return bad[0] is not None
 
@@ -450,10 +450,10 @@ def fly(a, link, pilot, frames, log, interrupts, tracker=None):
         if fast:                               # so climb, look for the gate and watch the battery all at once, and go
             left[0], steer[0] = target + link.telem.pos[2], True
             r = wait(lambda t: volts.append(t.battery_mv) or hold_bad(t)
-                     or may_go(time.monotonic() - t_flying, left[0], gate_ready(tracker.state(), tracker.half), max(a.hold, 0.4), lag=getattr(link, "cmd_lag", None)),
+                     or may_go(time.monotonic() - t_flying, left[0], gate_ready(tracker.state(), tracker.half) and not limits.outside(), max(a.hold, 0.4), lag=getattr(link, "cmd_lag", None)),
                      a.find_timeout, "climb")
             if r == "timeout":
-                r, bad[0] = "ok", f"the gate was not found well enough, or the height not reached ({left[0]:+.2f} m left): " + str(tracker.state())
+                r, bad[0] = "ok", limits.outside() or f"the gate was not found well enough, or the height not reached ({left[0]:+.2f} m left): " + str(tracker.state())
             elif r == "ok" and bad[0] is None:
                 r = "timeout"
                 print(f"on the way {time.monotonic() - t_flying:.1f} s after the take-off, at {-link.telem.pos[2]:.2f} m, {left[0]:+.2f} m left", flush=True)
@@ -476,9 +476,9 @@ def fly(a, link, pilot, frames, log, interrupts, tracker=None):
         if r == "timeout" and not fast:
             r = wait(hold_bad, max(0.0, a.hold - (time.monotonic() - t_flying)), "hold")
         if r == "timeout" and tracker and not fast:
-            r = wait(lambda t: hold_bad(t) or (gate_ready(tracker.state(), tracker.half) and abs(left[0]) < 0.05), a.find_timeout, "hold")
+            r = wait(lambda t: hold_bad(t) or (gate_ready(tracker.state(), tracker.half) and not limits.outside() and abs(left[0]) < 0.05), a.find_timeout, "hold")
             if r == "timeout":
-                r, bad[0] = "ok", f"the gate was not found well enough, or the height not reached ({left[0]:+.2f} m left): " + str(tracker.state())
+                r, bad[0] = "ok", limits.outside() or f"the gate was not found well enough, or the height not reached ({left[0]:+.2f} m left): " + str(tracker.state())
             elif r == "ok" and bad[0] is None:
                 r = "timeout"                      # ready: on to measuring the hover throttle
         if r == "timeout" and not getattr(pilot, "guide", False):      # a guiding policy needs no hover throttle
