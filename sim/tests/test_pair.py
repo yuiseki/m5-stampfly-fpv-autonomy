@@ -111,3 +111,24 @@ def test_the_training_script_leaves_the_pair_as_it_is():
     assert config.load(overrides=T.train_overrides(["setup=pair_corners"]))["course"]["num_gates"] == 2
     assert T.train_overrides(["setup=loop_one_gate"]) == ["setup=loop_one_gate"]
     assert T.train_overrides([])[:len(T.TRAIN_OVERRIDES)] == T.TRAIN_OVERRIDES
+
+
+def test_the_way_to_the_next_gate_gets_shorter_all_along_the_half_circle(env):
+    """Measured straight through the posts, every step out and round would cost: a policy learned to hover instead (2027-01-01)."""
+    a, side = env.cc["pair"]["apart"], env.cc["pair"]["side"]
+    way = [(0.0, a), (-0.15, a), (-0.35, 0.9 * a), (-0.6, 0.5 * a), (-0.5, 0.15 * a), (-0.3, 0.0), (-0.05, 0.0)]
+    d = [float(env.pair_dist(jnp.array([u, side * v, 0.0]))) for u, v in way]
+    assert all(x > y + 0.02 for x, y in zip(d, d[1:])) and d[-1] == pytest.approx(0.05, abs=1e-3)
+
+
+def test_going_out_after_a_pass_is_paid_and_sliding_towards_the_posts_is_not(env):
+    s = env.reset(jax.random.PRNGKey(0))
+    s, _, _, info = env.step(put(env, s, 0, (-0.005, 0, 0), (0.8, 0, 0)), hover(env, s))
+    assert bool(info["passed"])
+    rel = C.gate_rot(s.course.yaw[1]).T @ (s.body.pos - s.course.pos[1])
+    assert float(s.prev_dist) == pytest.approx(float(env.pair_dist(rel)), abs=1e-4)
+    away = s.replace(body=s.body.replace(vel=C.gate_rot(s.course.yaw[0]) @ jnp.array([0.5, 0.0, 0.0])))       # (above 0.6 m/s speed costs)
+    _, out, _, _ = env.step(away, hover(env, s))
+    still = s.replace(body=s.body.replace(vel=jnp.zeros(3)))
+    _, stay, _, _ = env.step(still, hover(env, s))
+    assert float(out) > float(stay)

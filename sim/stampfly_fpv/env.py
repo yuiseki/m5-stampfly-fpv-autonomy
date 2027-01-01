@@ -406,7 +406,7 @@ class Env:
         body = V.Body(crs.start_pos, jnp.zeros(3), q, jnp.zeros(3), jnp.full(4, w_h))
         hover = jnp.array([self.neutral(dom), 0.0, 0.0, 0.0])
         pose = jnp.concatenate([crs.start_pos, q])
-        d0 = jnp.linalg.norm(crs.pos[0] - crs.start_pos)
+        d0 = jnp.linalg.norm(crs.pos[0] - crs.start_pos) if not self.pair else self.pair_dist(C.gate_rot(crs.yaw[0]).T @ (crs.start_pos - crs.pos[0]))
         # the vehicle was hovering before the episode: the rate loops' integrators already hold the torque that
         # the centre-of-mass offset needs (thrust mg/4 at each rotor, about the CoM), and the yaw rate loop's the
         # torque that cancels the constant yaw torque
@@ -657,6 +657,15 @@ class Env:
         beside = jnp.array([0.0, self.loop_side * self.loop_radius, 0.0])
         return jnp.where(behind, jnp.linalg.norm(p - beside) + self.loop_radius, jnp.linalg.norm(p))
 
+    PAIR_BY = (-0.5, 0.0, 0.0)          # [m] before a gate of a pair: the way to it from the other one leads past here
+
+    def pair_dist(self, p):
+        """Distance still to fly to the centre of a pair's next gate from p (its frame): straight on from in front of it, else round by
+        PAIR_BY. Straight through the posts the way out of the other gate would lead away from it."""
+        by = jnp.array(self.PAIR_BY)
+        ahead = (p[0] < 0) & (jnp.abs(p[1]) < 0.1 - 0.6 * p[0])
+        return jnp.where(ahead, jnp.linalg.norm(p), jnp.linalg.norm(p - by) + jnp.linalg.norm(by))
+
     def gate_index(self, s):
         return self._gate_index(s.gate, s.course)
 
@@ -731,6 +740,10 @@ class Env:
         if self.loop:                                 # between two passes the goal is the gate again, by the way round
             dist = jnp.where(through, dist, self.loop_dist(p1, (p1[0] >= 0) | missed))
             prev_d = jnp.where(passed & ~through, self.loop_dist(p0, True), prev_d)
+        if self.pair:
+            Rn = C.gate_rot(crs.yaw[gn])
+            dist = jnp.where(through, dist, self.pair_dist(Rn.T @ (s1.body.pos - crs.pos[gn])))
+            prev_d = jnp.where(passed & ~through, self.pair_dist(Rn.T @ (s0.body.pos - crs.pos[gn])), prev_d)
         rw = self.rw
         R = V.quat_to_rot(s1.body.quat)
         axis = R @ self.cam_axis_body(s1.domain)
