@@ -2,6 +2,10 @@
 
 English | [日本語](README.ja.md)
 
+<a href="https://www.youtube.com/watch?v=I2kXj1D0ipA"><img src="https://i.ytimg.com/vi/I2kXj1D0ipA/maxresdefault.jpg" width="640" alt="Watch the film: no pilot, just milk"></a>
+
+The film (2:27), an affectionate parody of [Saqoosha's tAInyPilot film](https://www.youtube.com/watch?v=zEC9wYqgUk4), which is why this project exists.
+
 Autonomous indoor FPV flight for a palm-sized drone. An [M5 StampFly](https://docs.m5stack.com/en/app/StampFly) (47 g with everything on it) carries a [XIAO ESP32-S3 Sense](https://www.seeedstudio.com/XIAO-ESP32S3-Sense-p-5639.html) camera and flies through a gate made of milk cartons, guided by nothing but its own video and sensors. No external cameras, no motion capture, no markers on the gate.
 
 The flight policy is trained entirely in simulation and runs on a Raspberry Pi 5 or a laptop. Everything is here: firmware, radio link, simulator, training, and the flight tools.

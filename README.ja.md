@@ -2,6 +2,10 @@
 
 [English](README.md) | 日本語
 
+<a href="https://www.youtube.com/watch?v=I2kXj1D0ipA"><img src="https://i.ytimg.com/vi/I2kXj1D0ipA/maxresdefault.jpg" width="640" alt="動画を見る: NO PILOT. JUST MILK."></a>
+
+動画 (2 分 27 秒)。このプロジェクトのきっかけになった [Saqoosha さんの tAInyPilot の動画](https://www.youtube.com/watch?v=zEC9wYqgUk4) への、愛をこめたパロディです。
+
 手のひらサイズのドローンの、屋内 FPV 自律飛行です。[M5 StampFly](https://docs.m5stack.com/ja/app/StampFly) (全部載せて 47 g) に [XIAO ESP32-S3 Sense](https://www.seeedstudio.com/XIAO-ESP32S3-Sense-p-5639.html) のカメラを載せ、機体自身の映像とセンサーだけを頼りに、牛乳パックで作ったゲートをくぐります。外部のカメラもモーションキャプチャーも、ゲートの目印も使いません。
 
 飛ばす方策はすべてシミュレーションで訓練し、Raspberry Pi 5 かノート PC で動かします。ファームウェア、無線の通信、シミュレーター、訓練、飛行の道具が、すべてこのリポジトリに入っています。
