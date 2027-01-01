@@ -380,3 +380,9 @@ Changed after it, together, and not flown yet:
 - The landing was the vehicle's, not the flight tool's: on the way back its own height went from 1.3 to 2.2 m while the range and the filter both said 1.0 to 1.1 m, and it ended stick mode when the range went over 1.1 m. With the limits
   before the change it would have ended 1.7 s earlier, 0.8 m in front of the gate and 0.4 m right, after the third pass.
 - The places are the filter's. They have not been checked against the map of the room yet.
+
+### Sixth flight (the 21st, 2027-01-01), nothing changed
+
+- Three laps again, through the gate at 1.7, 7.2 and 12.3 s, by the filter within 4 cm of its middle, then round to the front and down by the flight tool itself, 0.96 m before the gate and 0.05 m right of its middle.
+- The vehicle's own height was up to 0.46 m too high by the filter, at most 1.52 m, and did not end anything.
+- On the corners alone six real flights: three with three laps and a landing in front of the gate, two of them with the version of today; one with two laps, one crash after the first pass, one landed before it began.
