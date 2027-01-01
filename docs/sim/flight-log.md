@@ -394,3 +394,4 @@ Changed after it, together, and not flown yet:
 - It still sinks over the bed: after the sixth pass to 0.65 m by the filter, with 0.20 m of air below it. In the fifth flight the same happened before the second pass, 0.28 m above what lay on the bed, and the video shows it there.
 - The vehicle's own height was up to 0.65 m too high by the filter, at most 1.58 m: just below its old limit of 1.6 m.
 - This day, on the corners alone: one flight landed before it began, then three in a row flew all their laps (3, 3, 6) and landed in front of the gate.
+- Six laps in the simulator, without the clearing before the take-off: 33 of 48 made them and 32 landed as well. Camera 3 to 9 and 15 to 23 degrees down: 16 of 24 landed each. Of the 16 others 6 touched the bed, 4 something else in the room, 6 left the free space.
