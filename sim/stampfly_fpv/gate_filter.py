@@ -685,7 +685,22 @@ class GateFilter:
 
     def _predict_uv(self, x, att):
         Rb = body_rot(att[0], att[1], att[2] + x[PSI])
-        return GC.project(self.P if x[PU] <= 0 else self.P_rear, x[:3] + Rb @ self.off, Rb @ camera_rot(x[MP], x[MR]), self.cam)
+        return GC.project(self._points(x), x[:3] + Rb @ self.off, Rb @ camera_rot(x[MP], x[MR]), self.cam)
+
+    def _points(self, x):
+        """(8, 3) what the corners found in a picture are corners of, in the gate's frame, seen from x."""
+        return self.P if x[PU] <= 0 else self.P_rear
+
+    def _edge_on(self, ratio):
+        """(8,) is what each corner belongs to seen this much from its side?"""
+        return np.full(8, abs(self.x[PU]) < ratio * abs(self.x[PV]))
+
+    def _whose(self, uv, use, att):
+        """Called with every picture's corners before they are used."""
+
+    def _nearest(self, r):
+        """The place that an image alone gives (_alone), as near as it can mean to where the filter is."""
+        return r
 
     def _predict_uv_jac(self, x, att):
         """Project corners at x and 6 finite-difference perturbations in one vectorised pass."""
@@ -697,7 +712,7 @@ class GateFilter:
                 d[j] += 1e-5
                 J[:, :, j] = (self._predict_uv(d, att)[0] - z) / 1e-5
             return z, depth, J
-        P = self.P if x[PU] <= 0 else self.P_rear
+        P = self._points(x)
         tilt = body_rot(att[0], att[1], 0.0)
         off = tilt @ self.off
         q = np.array([x[PU], x[PV], x[PW], att[2] + x[PSI], x[MP], x[MR]]) + _J_EPS
@@ -741,6 +756,7 @@ class GateFilter:
         x = self.x
         if t - self.last_fix > AGAIN:
             self.found_again = t
+        self._whose(uv, use, att)
         px = self.pixel_std * (NEW if t < self.found_again + NEW_TIME else 1.0)
         for _ in range(2):
             z, depth, J = self._predict_uv_jac(x, att)
@@ -756,10 +772,10 @@ class GateFilter:
                 s00, s01, s11 = S[0, 0] + px2, S[0, 1], S[1, 1] + px2
                 r0, r1 = r[i, 0], r[i, 1]
                 ok[i] = (s11 * r0 * r0 - 2.0 * s01 * r0 * r1 + s00 * r1 * r1) < g2 * (s00 * s11 - s01 * s01)
-            if t - self.last_fix > AGAIN and abs(self.x[PU]) < EDGE_ON * abs(self.x[PV]):
-                return
-            if (self.careful or t - self.last_map < MAP_FRESH) and abs(self.x[PU]) < BESIDE * abs(self.x[PV]):     # its corners lie on two lines there
-                return
+            if t - self.last_fix > AGAIN:
+                ok &= ~self._edge_on(EDGE_ON)
+            if self.careful or t - self.last_map < MAP_FRESH:             # its corners lie on two lines there
+                ok &= ~self._edge_on(BESIDE)
             if ok.sum() < 2:                                             # one corner alone can be anything
                 return
             # two of the four things it takes for corners fit by chance, and after a second without any the position jumped by 0.4 m
@@ -963,6 +979,7 @@ class GateFilter:
         if r is not None and self.x[PU] > 0:                   # half a turn round the vertical through the gate's centre
             r = (r[0] * np.array([-1.0, -1.0, 1.0]), _wrap(r[1] + np.pi), *r[2:])
         if r is not None:
+            r = self._nearest(r)
             far = np.linalg.norm(r[0] - self.x[:3]) > 0.3 or abs(_wrap(r[1] - self.x[PSI])) > np.radians(25)
             # one image alone has a mirror twin: it does not count against a filter that explains most of the corners
             self.elsewhere = self.elsewhere + 1 if far and self.used < 0.7 * use.sum() else 0

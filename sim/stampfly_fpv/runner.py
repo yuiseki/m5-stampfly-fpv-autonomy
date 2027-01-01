@@ -228,6 +228,10 @@ class GatePhase:
             if crossed and np.abs(s.p[1:3]).max() >= self.half:
                 return "end", f"past the gate, {100 * np.abs(s.p[1:3]).max():.0f} cm off its centre", info
             self.passes += crossed
+            if crossed and getattr(self.tracker.filter, "pair", None):      # from here on everything is as seen from the other gate
+                self.tracker.next_gate()
+                self.pilot.gate_z = -self.tracker.filter.hgate
+                s = info["est"] = self.tracker.state(now)
             if self.passes:              # in front of the gate again it can do better than land: it knows roughly where it is
                 self.tracker.filter.go_on = True
         edge = self.edge_until is None or s.p[0] >= self.edge_until or getattr(self.tracker.filter, "edges", None) is None or self.tracker.filter.edge_t >= self.t0
@@ -680,10 +684,15 @@ class Limits:
             self.higher = None
         return None
 
+    def _place(self, est):
+        """(u, v) from the gate that the free space was measured from: of a pair the first."""
+        p = est.p if not getattr(self.tracker.filter, "pair", None) else self.tracker.filter.in_first(est.p)
+        return float(p[0]), float(p[1])
+
     def outside(self):
         """Why it may not set off from here, or None: the place as it is now, without waiting."""
         est = self.tracker.state() if self.tracker else None
-        if not self.keep or est is None or self.keep.over(float(est.p[0]), float(est.p[1])) <= 0:
+        if not self.keep or est is None or self.keep.over(*self._place(est)) <= 0:
             return None
         return f"out of the free space: {est.p[0]:+.2f} m behind, {est.p[1]:+.2f} m right of the gate"
 
@@ -696,7 +705,7 @@ class Limits:
         if tof > self.max_alt:
             return f"too high: tof {1000 * tof:.0f} mm"
         est = self.tracker.state() if self.tracker else None        # by the tracker's own clock: `now` is another one
-        if space and self.keep and est is not None and (why := self.keep(now, float(est.p[0]), float(est.p[1]))):
+        if space and self.keep and est is not None and (why := self.keep(now, *self._place(est))):
             return why
         over_stand = est is not None and self.tracker.filter.over_stand(est.p[0], 0.08, est.p[1])      # the range is to what the gate stands on
         if tof >= self.min_alt or over_stand:

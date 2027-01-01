@@ -1,0 +1,190 @@
+"""The gate filter with two gates side by side: the corner network gives one corner of each kind, of whichever gate."""
+import math
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from stampfly_fpv import config, gate_corners as GC
+from stampfly_fpv.gate_filter import PSI, GateFilter, body_rot, camera_rot
+from stampfly_fpv.pair_filter import PairFilter, make_filter
+from stampfly_fpv.runner import GatePhase, Limits
+
+CFG = config.load(overrides=["setup=pair_corners", "course.pair.side=1", "randomize.stand=null"])      # as in the room: the second to the right
+PAIR, CAM = CFG["course"]["pair"], CFG["camera"]
+FRONT = GC.corner_points(CFG["course"])
+REAR = FRONT * [-1.0, -1.0, 1.0]
+SECOND = np.array([0.0, PAIR["apart"], PAIR["drop"]])
+H1 = CFG["course"]["table"]["height"] + CFG["course"]["gate_inner"] / 2 + CFG["course"]["gate_border"] + PAIR["drop"]
+LEG, TURN, OUT = 1.2, 2.2, 0.45         # [s] through a gate, round to the next; [m] how far beyond the gates it turns
+
+
+def truth(t):
+    """Out through the first, round to the right, back through the second, and round again: place (first gate's frame), heading."""
+    lap = 2 * (LEG + TURN)
+    n, t = int(t // lap), t % lap
+    second = t >= LEG + TURN
+    t = t - (LEG + TURN) * second
+    r = PAIR["apart"] / 2
+    if t < LEG:
+        u, v, yaw = -OUT + 2 * OUT * t / LEG, 0.0, 0.0
+    else:
+        a = math.pi * (t - LEG) / TURN
+        u, v = OUT + r * math.sin(a), r - r * math.cos(a)
+        yaw = min(2 * a, math.pi)                                       # the nose comes round first, to have the next gate in view
+    w = PAIR["drop"] * (0.5 - 0.5 * math.cos(math.pi * np.clip(v / PAIR["apart"], 0, 1)))
+    if second:
+        u, v, yaw = -u, PAIR["apart"] - v, yaw + math.pi
+        w = PAIR["drop"] - w
+    return np.array([u, v, w]), yaw + 2 * math.pi * n
+
+
+class Laps:
+    """Pictures and telemetry of that way. mix: how often a corner seen on both gates is the farther one's."""
+
+    def __init__(self, seed=0, mix=0.3, wrong=0.05, noise=2.0):
+        self.rng, self.mix, self.wrong, self.noise = np.random.default_rng(seed), mix, wrong, noise
+        self.f = make_filter(CFG)
+        self.f.use_velocity = True
+        x = np.zeros(14)
+        p, yaw = truth(0.0)
+        x[:3], x[9] = p, 0.8
+        x[7], x[8] = math.radians(-8), 0.0
+        self.f.x, self.f.C, self.f.t = x, np.diag(np.full(14, 0.05) ** 2), 0.0
+        self.f.last_fix, self.f.go_on, self.f.mount_known, self.f.locked = 0.0, True, (x[7], 0.0), True
+
+    def telemetry(self, t):
+        d = 0.01
+        (p, yaw), (a, _), (b, _) = truth(t), truth(t - d), truth(t + d)
+        v, acc = (b - a) / (2 * d), (b - 2 * p + a) / d ** 2
+        push = np.clip(acc[:2] + 1.1 * v[:2], -4, 4)
+        c, s = math.cos(yaw), math.sin(yaw)
+        fwd, right = c * push[0] + s * push[1], -s * push[0] + c * push[1]
+        self.att = np.array([math.atan2(right, 9.81), -math.atan2(fwd, 9.81), yaw])
+        vel = np.r_[0.8 * v[:2], v[2]] + self.rng.normal(0, 0.04, 3)
+        h = H1 - p[2]
+        under = self.f.hgate - self.f.x[2] - h                         # (a floor without anything on it)
+        self.f.telemetry(t, self.att, vel, h, tof=h)
+        return under
+
+    def corners(self, t):
+        p, yaw = truth(t)
+        R = body_rot(self.att[0], self.att[1], yaw)
+        cam = p + R @ np.asarray(CFG["vehicle"]["camera"]["position"])
+        seen = []
+        for o in (np.zeros(3), SECOND):
+            P = (FRONT if cam[0] < 0 else REAR) + o
+            uv, z = GC.project(P, cam, R @ camera_rot(math.radians(-8), 0.0), CAM)
+            ok = (z > 0.1) & (uv > 10).all(1) & (uv < [629, 469]).all(1)
+            seen.append((uv, ok, np.linalg.norm(o - cam)))
+        near, far = sorted(seen, key=lambda q: q[2])
+        uv, use = near[0].copy(), near[1].copy()
+        other = far[1] & (~near[1] | (self.rng.random(8) < self.mix))
+        uv[other], use[other] = far[0][other], True
+        uv = uv + self.rng.normal(0, self.noise, uv.shape)
+        bad = self.rng.random(8) < self.wrong
+        uv[bad] = self.rng.uniform([0, 0], [640, 480], (bad.sum(), 2))
+        return uv, use | bad
+
+    def run(self, laps, mixed=None):
+        out, t, n, was = [], 0.0, 0, -1.0
+        while t < laps * 2 * (LEG + TURN):
+            t += 0.02
+            self.telemetry(t)
+            uv, use = self.corners(t)
+            self.f.frame(t, uv, use)
+            s = self.f.state(t)
+            if was < -0.1 and s.p[0] >= 0:                                # as the flight tool does when it has passed
+                self.f.next_gate()
+                n, was = n + 1, 0.0
+                s = self.f.state(t)
+            was = s.p[0] if s.p[0] < was else was
+            out.append(np.r_[t, self.f.in_first(s.p) - truth(t)[0], n])
+        return np.array(out)
+
+
+def test_the_setup_decides_which_filter_it_is():
+    assert isinstance(make_filter(CFG), PairFilter)
+    assert type(make_filter(config.load(overrides=["setup=loop_corners"]))) is GateFilter
+
+
+def test_the_first_gate_is_the_higher_one_and_what_it_stands_on_counts():
+    f = make_filter(CFG)
+    assert f.hgate == pytest.approx(H1)
+    assert f.top_at(0.1, 0.0) == pytest.approx(CFG["course"]["table"]["height"] + PAIR["drop"])
+    assert f.top_at(0.1, PAIR["apart"]) == pytest.approx(CFG["course"]["table"]["height"])
+    assert f.over_stand(0.0, 0.0, PAIR["apart"]) and not f.over_stand(0.0, -0.1, PAIR["apart"] / 2)
+
+
+def test_going_on_to_the_next_gate_changes_the_frame_and_not_the_place():
+    L = Laps()
+    L.telemetry(0.02)
+    f = L.f
+    f.x[:6] = [0.02, 0.05, -0.03, 0.7, 0.1, 0.05]
+    f.C[0, 1] = f.C[1, 0] = 0.0005
+    f.C[0, 2] = f.C[2, 0] = 0.0004
+    before, high, where = f.state(0.02), f.hgate - f.x[2], f.in_first(f.x[:3])
+    f.next_gate()
+    after = f.state(0.02)
+    assert after.p[:2] == pytest.approx([-before.p[0], PAIR["apart"] - before.p[1]], abs=1e-9)
+    assert after.v == pytest.approx([-before.v[0], -before.v[1], before.v[2]], abs=1e-9)
+    assert abs(math.remainder(after.yaw - before.yaw, 2 * math.pi)) == pytest.approx(math.pi)
+    assert f.hgate - f.x[2] == pytest.approx(high) and f.in_first(f.x[:3]) == pytest.approx(where)
+    assert f.C[0, 1] == pytest.approx(0.0005) and f.C[0, 2] == pytest.approx(-0.0004)
+    f.next_gate()
+    assert f.state(0.02).p == pytest.approx(before.p) and f.hgate == pytest.approx(H1)
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_three_laps_with_the_corners_of_both_gates_mixed_up(seed):
+    e = Laps(seed).run(3)
+    off = np.linalg.norm(e[:, 1:3], axis=1)
+    assert e[-1, 4] == 6                                                    # every pass counted once
+    assert np.median(off) < 0.05 and off.max() < 0.30
+
+
+def test_all_of_the_other_gates_corners_do_not_take_it_over_there():
+    """Seven corners and more that fit one place are believed however far off it is: here they may be the other gate's."""
+    L = Laps(mix=1.0, wrong=0.0)
+    for k in range(60):
+        t = 0.02 * (k + 1)
+        L.telemetry(t)
+        uv, use = L.corners(t)
+        L.f.frame(t, uv, use)
+    assert np.linalg.norm(L.f.in_first(L.f.state(t).p)[:2] - truth(t)[0][:2]) < 0.15
+
+
+def test_the_free_space_is_measured_from_the_first_gate():
+    f = make_filter(CFG)
+    f.next_gate()
+    state = SimpleNamespace(p=np.array([-0.5, 0.0, 0.0]))                      # before the second gate: 0.5 m behind the first, 0.8 to its right
+    tr = SimpleNamespace(filter=f, state=lambda t=None: state)
+    assert Limits(tr, (1.6, 1.1, 0.3, 1.0)).outside() is None
+    assert Limits(tr, (1.6, 1.1, 0.3, 0.7)).outside() is not None
+
+
+def test_the_phase_goes_on_to_the_next_gate_and_tells_the_policy_its_height():
+    class Filter(PairFilter):
+        def state(self, t):
+            return SimpleNamespace(p=self.p.copy(), v=np.array([0.8, 0, 0]), yaw=0.0, std=np.zeros(14), age=0.0, pull=(0, 0))
+    f = Filter(CFG)
+    f.p = np.array([-0.3, 0.0, 0.0])
+    f.x, f.C, f.t = np.r_[f.p, np.zeros(11)], np.eye(14) * 1e-4, 0.0
+    saw = []
+    pilot = SimpleNamespace(reset=lambda h: None, mirror=True, hover=0.7, gate_z=-f.hgate, act_hist=np.zeros((4, 4)),
+                            act=lambda p, v, R, g: saw.append((p.copy(), pilot.gate_z)) or (0.7, 0.0, 0.0, 0.0))
+
+    def next_gate():
+        PairFilter.next_gate(f)
+        f.p = np.array([0.0, PAIR["apart"], 0.0])
+    f.next_gate = next_gate
+    tr = SimpleNamespace(filter=f, state=lambda t=None: f.state(t), n=5, next_gate=next_gate)
+    g = GatePhase(pilot, tr, 0.7, 30.0, 0.2125, laps=4, lane=None, no_brake=None, seen=True)
+    tel = SimpleNamespace(state_name="FLYING", stick_inhibit=False, att=(0, 0, 0), gyro=(0, 0, 0), late=0.0)
+    for now, u in ((0.0, -0.3), (0.02, -0.1), (0.04, 0.01)):
+        f.p = np.array([u, 0.0, 0.0])
+        kind, *_ = g.step(now, tel)
+        assert kind == "sticks"
+    assert g.passes == 1
+    p, z = saw[-1]
+    assert p[1] == pytest.approx(PAIR["apart"]) and z == pytest.approx(-(H1 - PAIR["drop"]))

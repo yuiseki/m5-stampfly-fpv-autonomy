@@ -1,0 +1,101 @@
+"""The gate filter for two gates side by side, out through the first and back through the second (course.pair).
+
+The network that finds the corners knows eight kinds of them, not whose they are, and the gates look the same: with both in the picture
+it gives some of one and some of the other. Whose a corner is follows from where the vehicle is: the filter expects sixteen corners, and
+takes each one found for the nearer of its kind. The gates are 0.8 m apart, so that goes wrong when it is 0.4 m off, not before.
+
+The state stays what it is for one gate: the place as seen from the gate that is flown to next. next_gate(), once it is through, turns the
+frame about to the other one. Turned by 180 deg the pair looks the same but for the heights, so what flies on it need not know."""
+import math
+
+import numpy as np
+
+from .gate_filter import AX, N, PSI, PU, PV, PW, VU, VV, GateFilter, _wrap
+
+
+def make_filter(cfg, **kw):
+    return (PairFilter if cfg["course"].get("pair") else GateFilter)(cfg, **kw)
+
+
+class PairFilter(GateFilter):
+    SAME_KIND = 30.0        # [px] two corners of one kind expected nearer to each other than this: which it is cannot be told
+
+    def __init__(self, cfg, **kw):
+        self.pair = p = cfg["course"]["pair"]
+        self.at, self.other, self.whose = 0, np.array([0.0, p["side"] * p["apart"], p["drop"]]), np.zeros(8, bool)
+        self.P = self.P_rear = None
+        super().__init__(cfg, **kw)
+        self.hgate, self.top_height = self.hgate + p["drop"], self.top_height + p["drop"]        # the first is the higher one
+        self.bar = (*self.bar[:2], self.bar[2] + p["drop"])
+
+    # ---------------------------------------------------------------------------------- the two frames
+    def _turned(self, p):
+        """A place in one gate's frame as seen from the other."""
+        d = np.asarray(p, float) - self.other
+        return np.array([-d[0], -d[1], d[2]])
+
+    def in_first(self, p):
+        return np.asarray(p, float) if self.at == 0 else self._turned(p)
+
+    def next_gate(self):
+        """It is through: everything from here on as seen from the other gate."""
+        down = float(self.other[2])
+        D = np.ones(N)
+        D[[PU, PV, VU, VV]] = -1.0
+        if self.x is not None:
+            x = self.x * D
+            x[:3], x[PSI] = self._turned(self.x[:3]), _wrap(self.x[PSI] + math.pi)
+            self.x, self.C = x, D[:, None] * self.C * D
+        self.ahead, self.wanted, self.starts, self.elsewhere, self.jumps = None, [], [], 0, 0
+        self.went.clear()
+        self.boxes = [(-b, -a, self.other[1] - d, self.other[1] - c, h) for a, b, c, d, h in self.boxes]
+        self.hgate, self.top_height = self.hgate - down, self.top_height - down
+        self.bar = (*self.bar[:2], self.bar[2] - down)
+        self.at, self.other = 1 - self.at, self.other * [1.0, 1.0, -1.0]          # (turned about, it stands on the same side)
+
+    # ---------------------------------------------------------------------------------- what lies below
+    def top_at(self, u, v):
+        here = super().top_at(u, v)
+        mine, bar = self.top_height, self.bar                                     # and the other's stand and lower bar, as if it were its own
+        boxes, down = self.boxes, float(self.other[2])
+        try:
+            self.boxes, self.top_height, self.bar = (), mine - down, (*bar[:2], bar[2] - down)
+            return max(here, super().top_at(u, v - self.other[1]))
+        finally:
+            self.boxes, self.top_height, self.bar = boxes, mine, bar
+
+    def over_stand(self, u, more=0.0, v=0.0):
+        return super().over_stand(u, more, v) or super().over_stand(u, more, v - self.other[1])
+
+    def _on_flat_floor(self):
+        return super()._on_flat_floor() and not self.known_at(self.x[PU], self.x[PV], 0.15)
+
+    # ---------------------------------------------------------------------------------- whose corners
+    def _points(self, x):
+        P = self.P if x[PU] <= 0 else self.P_rear
+        return P + self.whose[:, None] * self.other
+
+    def _whose(self, uv, use, att):
+        seen = []
+        for other in (False, True):
+            self.whose = np.full(8, other)
+            z, depth, J = self._predict_uv_jac(self.x, att)
+            S = J @ self.C @ np.swapaxes(J, 1, 2) + self.pixel_std ** 2 * np.eye(2)
+            r = np.nan_to_num(uv - z, nan=1e4)
+            seen.append((np.where(depth > 0.03, np.einsum("ni,nij,nj->n", r, np.linalg.inv(S), r), np.inf), z))
+        (mine, a), (others, b) = seen
+        self.whose = others < mine
+        both = np.isfinite(mine) & np.isfinite(others) & (np.linalg.norm(a - b, axis=1) < self.SAME_KIND)
+        use &= ~both
+
+    def _edge_on(self, ratio):
+        u, v = self.x[PU] - self.whose * self.other[0], self.x[PV] - self.whose * self.other[1]
+        return np.abs(u) < ratio * np.abs(v)
+
+    def _nearest(self, r):
+        there = r[0] + self.other
+        return (there, *r[1:]) if np.linalg.norm(there[:2] - self.x[:2]) < np.linalg.norm(r[0][:2] - self.x[:2]) else r
+
+    def _check(self, t, uv, use):
+        self.whose = np.zeros(8, bool)                                            # what it asks there is about the gate ahead
+        super()._check(t, uv, use)

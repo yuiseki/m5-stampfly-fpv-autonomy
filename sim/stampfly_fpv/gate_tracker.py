@@ -11,7 +11,7 @@ import jax
 import numpy as np
 
 from . import gate_corners as GC
-from .gate_filter import GateFilter
+from .pair_filter import make_filter
 
 IMAGE = (320, 240)           # (width, height) the network was trained on
 
@@ -28,7 +28,7 @@ def corner_finder(checkpoint, cam):
 class GateTracker:
     def __init__(self, cfg, find, frames, conf=0.4, clock=time.time):
         """find: corner_finder(); frames: runner.ForwardedFrames at IMAGE size (or anything with its take())."""
-        self.filter, self.find, self.frames, self.conf, self.clock = GateFilter(cfg), find, frames, conf, clock
+        self.filter, self.find, self.frames, self.conf, self.clock = make_filter(cfg), find, frames, conf, clock
         self._cfg = cfg
         self.n = 0                                   # frames looked at
         self.took = deque(maxlen=200)                # [s] from taking a frame to the corrected position
@@ -60,12 +60,17 @@ class GateTracker:
         """Right before the take-off: what it saw while it waited does not count. The gate came into view for some seconds, then 40 s of
         reckoning without it put the vehicle 4.5 m behind the gate, and it landed at once (2027-01-01)."""
         with self._lock:
-            self.filter = GateFilter(self._cfg)
+            self.filter = make_filter(self._cfg)
 
     def position(self, t, p):
         """The camera was at p (gate frame) at t: from a map of the room."""
         with self._lock:
             return self.filter.position(t, p)
+
+    def next_gate(self):
+        """Of a pair: it is through this one."""
+        with self._lock:
+            self.filter.next_gate()
 
     def look(self):
         """Take the newest frame, if there is a new one. True if there was."""
