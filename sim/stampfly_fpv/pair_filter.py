@@ -10,7 +10,7 @@ import math
 
 import numpy as np
 
-from .gate_filter import AX, N, PSI, PU, PV, PW, VU, VV, GateFilter, _wrap
+from .gate_filter import AX, AY, BX, BY, FLOW_SD, K, LOCK_AFTER, MOUNT, MOUNT_SD, MP, MR, N, PSI, PU, PULL_SD, PV, PW, VU, VV, GateFilter, _wrap
 
 
 def make_filter(cfg, **kw):
@@ -26,7 +26,7 @@ class PairFilter(GateFilter):
         self.pair = p = cfg["course"]["pair"]
         self.at, self.other, self.whose = 0, np.array([0.0, p["side"] * p["apart"], p["drop"]]), np.zeros(8, bool)
         self.P = self.P_rear = None
-        self.strayed = 0
+        self.strayed, self.put_down = 0, tuple(cfg["course"].get("put_down", (-1.05, 0.0)))
         super().__init__(cfg, **kw)
         self.hgate, self.top_height = self.hgate + p["drop"], self.top_height + p["drop"]        # the first is the higher one
         self.bar = (*self.bar[:2], self.bar[2] + p["drop"])
@@ -106,7 +106,21 @@ class PairFilter(GateFilter):
         there = r[0] + self.other
         return (there, *r[1:]) if np.linalg.norm(there[:2] - self.x[:2]) < np.linalg.norm(r[0][:2] - self.x[:2]) else r
 
+    PUT_SD, PUT_TURNED = (0.15, 0.15), math.radians(8)      # [m] behind and beside, [rad] how exactly it is put down
     PUT_DOWN, HIGH = 0.25, 0.08      # [m] how far beside the first gate's axis it is put down, and how well its own height is known
+
+    def _start(self, t, uv, use):
+        """Not from the pictures, which may show halves of both gates, but from where it is put down: before the first gate, looking at it.
+        From there on every corner has its gate, as in flight."""
+        _, att, _, height, *_ = self._at(t)
+        x, sd = np.zeros(N), np.full(N, 0.3)
+        x[:3], x[PSI], x[K] = [*self.put_down, self.hgate - height], _wrap(-att[2]), 0.8
+        x[[MP, MR]] = MOUNT
+        sd[[PU, PV, PW, PSI]] = *self.PUT_SD, 0.08, self.PUT_TURNED
+        sd[[MP, MR]], sd[K], sd[[BX, BY]], sd[[AX, AY]] = MOUNT_SD, 0.25, FLOW_SD, PULL_SD if self.careful else 0.0
+        if self.mount_known is not None:
+            x[[MP, MR]], sd[[MP, MR]], self.locked, self.sharp = self.mount_known, np.radians(0.3), True, LOCK_AFTER
+        self.x, self.C, self.t = x, np.diag(sd ** 2), t                          # (no fix yet: its age says so)
 
     def _first(self, r):
         """It starts in front of the first gate, and knows its height: seen as from there or as from in front of the second, which is likelier?"""

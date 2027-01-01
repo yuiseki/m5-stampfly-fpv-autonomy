@@ -11,7 +11,7 @@ from stampfly_fpv.gate_filter import PSI, GateFilter, body_rot, camera_rot
 from stampfly_fpv.pair_filter import PairFilter, make_filter
 from stampfly_fpv.runner import GatePhase, Limits
 
-CFG = config.load(overrides=["setup=pair_corners", "course.pair.side=1", "randomize.stand=null"])      # as in the room: the second to the right
+CFG = config.load(overrides=["setup=pair_corners", "course.pair.side=1", "course.put_down=[-1.05,0.15]", "randomize.stand=null"])      # as in the room: the second to the right
 PAIR, CAM = CFG["course"]["pair"], CFG["camera"]
 FRONT = GC.corner_points(CFG["course"])
 REAR = FRONT * [-1.0, -1.0, 1.0]
@@ -288,3 +288,27 @@ def test_nothing_it_can_see_from_anywhere_stops_it():
         f.tel.clear()
         f.tel.append((1.0, np.zeros(3), np.zeros(3), 0.8, True, True, 0.8, 0.0))
         f._corners(1.0, rng.uniform(0, 480, (8, 2)), np.ones(8, bool))                      # all that a picture goes through
+
+
+@pytest.mark.parametrize("who", [[0, 0, 0, 0, 1, 1, 1, 1], [1, 1, 1, 1, 0, 0, 0, 0], [0, 1, 1, 0, 0, 1, 1, 0], [1, 0, 0, 1, 1, 0, 0, 1], [1] * 8, [0] * 8])
+@pytest.mark.parametrize("aside, turned", [(0.05, -5), (0.17, 5), (0.33, 0)])
+def test_it_begins_from_where_it_was_put_down_whatever_half_of_which_gate_the_network_likes(who, aside, turned):
+    """Guessed from the pictures alone, corners of both gates gave a heading 32 deg wrong, and the policy took the second gate first
+    (the scanned room in the simulator: 3 of 4 flights failed by their start, 2027-01-01)."""
+    f, rng, yaw = make_filter(CFG), np.random.default_rng(1), math.radians(turned)
+    for k in range(120):
+        t, h = 0.02 * (k + 1), 0.45 + 0.4 * min(k / 60, 1)                                     # it climbs
+        place = np.array([-1.04, aside, H1 - h])
+        att = np.array([0.0, 0.0, yaw + 0.7])                                             # its own heading begins anywhere
+        f.telemetry(t, att, np.array([0.0, 0.0, -0.33 if k < 60 else 0.0]), h, tof=h)
+        R = body_rot(0.0, 0.0, yaw)
+        cam = place + R @ np.asarray(CFG["vehicle"]["camera"]["position"])
+        a, za = GC.project(FRONT, cam, R @ camera_rot(math.radians(-15), 0.0), CAM)
+        b, zb = GC.project(FRONT + SECOND, cam, R @ camera_rot(math.radians(-15), 0.0), CAM)
+        seen = [(z > 0.1) & (uv > 10).all(1) & (uv < [629, 469]).all(1) for uv, z in ((a, za), (b, zb))]
+        who_ = np.where(seen[1] & (np.array(who, bool) | ~seen[0]), 1, 0).astype(bool)          # the other's, where only that is in the picture
+        uv = np.where(who_[:, None], b, a) + rng.normal(0, 1.5, (8, 2))
+        f.frame(t, uv, np.where(who_, seen[1], seen[0]))
+    s = f.state(t)
+    assert np.linalg.norm(s.p[:2] - place[:2]) < 0.10 and abs(math.remainder(s.yaw - yaw, 2 * math.pi)) < math.radians(5)
+    assert s.age < 0.1 and s.std[:3].max() < 0.05
