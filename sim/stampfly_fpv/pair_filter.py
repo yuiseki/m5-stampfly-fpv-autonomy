@@ -19,6 +19,7 @@ def make_filter(cfg, **kw):
 
 class PairFilter(GateFilter):
     SAME_KIND = 30.0        # [px] two corners of one kind expected nearer to each other than this: which it is cannot be told
+    BEFORE, OUTSIDE = 0.10, 200.0      # [m] a corner is at least so far before the camera; [px] expected farther outside the picture it is not in it
 
     def __init__(self, cfg, **kw):
         self.pair = p = cfg["course"]["pair"]
@@ -82,7 +83,10 @@ class PairFilter(GateFilter):
             z, depth, J = self._predict_uv_jac(self.x, att)
             S = J @ self.C @ np.swapaxes(J, 1, 2) + self.pixel_std ** 2 * np.eye(2)
             r = np.nan_to_num(uv - z, nan=1e4)
-            seen.append((np.where(depth > 0.03, np.einsum("ni,nij,nj->n", r, np.linalg.inv(S), r), np.inf), z))
+            there = (depth > self.BEFORE) & ((z > -self.OUTSIDE) & (z < np.array([640.0, 480.0]) + self.OUTSIDE)).all(1)
+            # how likely, not how many standard deviations: beside the camera these are thousands of pixels, and nothing is far
+            odd = np.einsum("ni,nij,nj->n", r, np.linalg.inv(S), r) + np.linalg.slogdet(S)[1]
+            seen.append((np.where(there, odd, np.inf), z))
         (mine, a), (others, b) = seen
         self.whose = others < mine
         both = np.isfinite(mine) & np.isfinite(others) & (np.linalg.norm(a - b, axis=1) < self.SAME_KIND)

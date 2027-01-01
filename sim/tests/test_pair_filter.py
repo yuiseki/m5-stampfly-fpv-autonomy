@@ -1,4 +1,5 @@
 """The gate filter with two gates side by side: the corner network gives one corner of each kind, of whichever gate."""
+import itertools
 import math
 from types import SimpleNamespace
 
@@ -211,3 +212,27 @@ def test_it_starts_in_front_of_the_first_gate_even_if_the_first_pictures_show_th
         L.f.frame(t, uv + L.rng.normal(0, 1.0, uv.shape), (z > 0.1) & (uv > 10).all(1) & (uv < [629, 469]).all(1))
     assert L.f.ready
     assert np.linalg.norm(L.f.state(t).p[:2] - place[0][:2]) < 0.15 and L.f.hgate == pytest.approx(H1)
+
+
+def test_a_gate_beside_the_camera_does_not_take_the_corners_of_the_one_in_view():
+    """Coming round behind the first gate its corners are beside the camera, where a centimetre is a thousand pixels: measured in standard
+    deviations nothing is far from them. Four of eight corners of the gate in full view went to them, the other four were then too few, and
+    the vehicle flew on blind into what hung behind the gates (16 of 23 failed flights in the simulator, 2027-01-01)."""
+    f = make_filter(CFG)
+    f.next_gate()
+    att = np.array([-0.08, 0.02, 0.0])
+    mount = math.radians(-6)
+    worst = 0
+    for u, v, turned, sd, off in itertools.product((-0.45, -0.38, -0.30), (0.66, 0.71), (-58, -66), (0.12, 0.33), ([0.0, 0.0], [0.10, -0.08], [-0.10, 0.08])):
+        place, yaw = np.array([u, v, -0.05]), math.radians(turned)                       # from the second gate, looking at it
+        R = body_rot(att[0], att[1], yaw)
+        cam = place + R @ np.asarray(CFG["vehicle"]["camera"]["position"])
+        uv, z = GC.project(FRONT, cam, R @ camera_rot(mount, 0.0), CAM)
+        use = (z > 0.1) & (uv > 10).all(1) & (uv < [629, 469]).all(1)
+        x = np.zeros(14)
+        x[:3], x[PSI], x[7], x[9] = place + [*off, 0.03], yaw + math.radians(2), mount, 0.8
+        f.x, f.C = x, np.diag([sd, sd, 0.05, 0.3, 0.3, 0.2, math.radians(20 * sd), 0.005, 0.005, 0.1, 0.1, 0.1, 0.3, 0.3]) ** 2
+        mine = use.copy()
+        f._whose(uv, mine, att)
+        worst = max(worst, int((f.whose & use).sum() + (use & ~mine).sum()))
+    assert worst <= 1
