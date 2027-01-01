@@ -386,3 +386,11 @@ Changed after it, together, and not flown yet:
 - Three laps again, through the gate at 1.7, 7.2 and 12.3 s, by the filter within 4 cm of its middle, then round to the front and down by the flight tool itself, 0.96 m before the gate and 0.05 m right of its middle.
 - The vehicle's own height was up to 0.46 m too high by the filter, at most 1.52 m, and did not end anything.
 - On the corners alone six real flights: three with three laps and a landing in front of the gate, two of them with the version of today; one with two laps, one crash after the first pass, one landed before it began.
+
+### Seventh flight (the 22nd, 2027-01-01): six laps
+
+- The program of the sixth flight, `--laps 6`, `--duration 72`. Six laps: through the gate at 1.9, 10.2, 16.6, 23.6, 30.6 and 36.8 s, by the filter within 3 cm of its middle, then round to the front and down by the flight tool, 1.0 m
+  before the gate and 0.2 m right of its middle.
+- It still sinks over the bed: after the sixth pass to 0.65 m by the filter, with 0.20 m of air below it. In the fifth flight the same happened before the second pass, 0.28 m above what lay on the bed, and the video shows it there.
+- The vehicle's own height was up to 0.65 m too high by the filter, at most 1.58 m: just below its old limit of 1.6 m.
+- This day, on the corners alone: one flight landed before it began, then three in a row flew all their laps (3, 3, 6) and landed in front of the gate.
