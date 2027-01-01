@@ -16,6 +16,7 @@ Nothing here talks to hardware.
 """
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -55,11 +56,12 @@ class SilsVehicle:
             xml = xml.replace(m[0], f'mass="{mass:.5f}" diaginertia="{" ".join(f"{f * float(i):.4e}" for i in m[2].split())}"')
             model = Path(self.dir) / "stampfly.xml"
             model.write_text(xml)
-        cmd = ["systemd-run", "--user", "--scope", "-q", "-p", f"MemoryMax={mem}", "-p", "MemorySwapMax=0",
-               "-p", f"CPUQuota={cpu}"] + [f"--setenv={k}={v}" for k, v in e.items()] + \
-              ["--", str(self.exe), str(model), str(int(duration_s * 1e6))]
+        cmd = [str(self.exe), str(model), str(int(duration_s * 1e6))]
+        if shutil.which("systemd-run"):          # a ceiling on its memory and CPU where there is one (macOS has none)
+            cmd = ["systemd-run", "--user", "--scope", "-q", "-p", f"MemoryMax={mem}", "-p", "MemorySwapMax=0",
+                   "-p", f"CPUQuota={cpu}"] + [f"--setenv={k}={v}" for k, v in e.items()] + ["--"] + cmd
         self.log = open(log or os.path.join(self.dir, "console.log"), "w")
-        self.proc = subprocess.Popen(cmd, stdout=self.log, stderr=subprocess.STDOUT, cwd=REPO / "ecosystem")
+        self.proc = subprocess.Popen(cmd, stdout=self.log, stderr=subprocess.STDOUT, cwd=REPO / "ecosystem", env={**os.environ, **e})
         self._rx = open(self.to_host, "r")       # blocks until the bridge task opens its end
         self._tx = open(self.from_host, "w")
         self._seq = 0
