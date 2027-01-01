@@ -413,6 +413,8 @@ def fly(a, link, pilot, frames, log, interrupts, tracker=None):
         if wait(lambda t: False, 1.0) != "timeout":
             print("cancelled before takeoff")
             return 1
+    if hasattr(tracker, "forget"):
+        tracker.forget()
     print("takeoff:", link.takeoff(), flush=True)
     reason = None
     duty = []                                 # (time [s], share of their range the motors run at)

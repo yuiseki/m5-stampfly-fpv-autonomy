@@ -58,3 +58,13 @@ def test_no_position_before_it_has_found_the_gate():
 def test_works_in_the_hand():
     tr, fl, t = _fly(6.0, held=True)
     assert np.linalg.norm(tr.state().p - fl.truth(t)[0]) < 0.05
+
+
+def test_what_it_saw_while_waiting_is_forgotten_before_the_take_off():
+    from stampfly_fpv import config
+    from stampfly_fpv.gate_tracker import GateTracker
+    tracker = GateTracker(config.load(overrides=["setup=loop_corners_case"]), find=None, frames=None)
+    before = tracker.filter
+    before.x, before.C, before.t = np.zeros(14), np.eye(14), 1.0
+    tracker.forget()
+    assert tracker.state(2.0) is None and tracker.filter is not before and tracker.filter.hgate == before.hgate

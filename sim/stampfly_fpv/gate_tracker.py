@@ -29,6 +29,7 @@ class GateTracker:
     def __init__(self, cfg, find, frames, conf=0.4, clock=time.time):
         """find: corner_finder(); frames: runner.ForwardedFrames at IMAGE size (or anything with its take())."""
         self.filter, self.find, self.frames, self.conf, self.clock = GateFilter(cfg), find, frames, conf, clock
+        self._cfg = cfg
         self.n = 0                                   # frames looked at
         self.took = deque(maxlen=200)                # [s] from taking a frame to the corrected position
         self.corners = None                          # (pixels, confidence) of the last frame
@@ -54,6 +55,12 @@ class GateTracker:
                 t = max(t, self.filter.tel[-1][0] + 1e-4) if self.filter.tel else t
             self.filter.telemetry(t, telem.att, telem.vel, height,
                                   tof=telem.tof_bottom_mm / 1000.0)
+
+    def forget(self):
+        """Right before the take-off: what it saw while it waited does not count. The gate came into view for some seconds, then 40 s of
+        reckoning without it put the vehicle 4.5 m behind the gate, and it landed at once (2027-01-01)."""
+        with self._lock:
+            self.filter = GateFilter(self._cfg)
 
     def position(self, t, p):
         """The camera was at p (gate frame) at t: from a map of the room."""
