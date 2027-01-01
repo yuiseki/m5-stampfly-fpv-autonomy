@@ -396,6 +396,7 @@ def episode(a, cfg, env, draw, reset, find, ep, tool_args):
             clock[0] = link
             ta = fly.parse_args(["--port", "sils", "--gate-policy", a.policy, "--corners", a.corners, "--setup", a.setup, "--i-have-approval", *tool_args])
             pilot = StatePilot(ta.gate_policy, tracker.filter.hgate, int(cfg["action"]["history"]), height_gains=ta.height_gains, mirror=ta.mirror)
+            pilot.aside = ta.aside
             fake = SimpleNamespace(monotonic=link.time, time=link.time, sleep=link.sleep, strftime=__import__("time").strftime)
             real, run = fly.time, fly.run_phase
             fly.time = fake

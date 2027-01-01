@@ -151,6 +151,22 @@ def test_the_height_law_replaces_only_the_throttle(checkpoint):
     assert np.allclose(s[1:], t[1:]) and t[0] > 0.8 and b.act_hist[0][0] == t[0]
 
 
+@pytest.mark.parametrize("mirror", [False, True])
+def test_it_can_be_told_to_pass_beside_the_centre(checkpoint, mirror):
+    """2027-01-02: of ten touches of a gate in simulated laps round two, seven were on the post of the side it turns to."""
+    a, b = StatePilot(checkpoint, 0.78, mirror=mirror), StatePilot(checkpoint, 0.78, mirror=mirror)
+    b.aside = -0.03
+    for q in (a, b):
+        q.reset(0.7)
+    rest = np.array([0.6, 0.1, 0.0]), np.eye(3), np.zeros(3)
+    on, left = np.array([-0.5, 0.0, 0.1]), np.array([-0.5, -0.03, 0.1])
+    assert np.allclose(b.act(left, *rest), a.act(on, *rest))          # 3 cm to the left is the middle to it, whichever way round it is flown
+    for q in (a, b):
+        q.reset(0.7)
+    assert not np.allclose(b.act(on, *rest), a.act(on, *rest))
+    assert on[1] == 0.0                                                # and the caller's place stays as it is
+
+
 def test_the_climb_law_never_answers_the_wrong_way_either():
     from stampfly_fpv.deploy import climb_rate, height_stick
     c = [[climb_rate(height_stick(w, vw, 5.0, 0.5)) for vw in np.linspace(-1, 1, 21)] for w in np.linspace(-0.4, 0.4, 17)]

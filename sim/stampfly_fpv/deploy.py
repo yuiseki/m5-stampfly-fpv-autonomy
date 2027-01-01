@@ -123,6 +123,7 @@ class StatePilot:
     The network is two small layers, so it runs in numpy."""
 
     tell, blind = {}, 0.0        # what else the policy was told in training; [s] since the last position from the camera
+    aside = 0.0                  # [m] pass this much to the right of the opening's centre, seen in the way of flight
 
     def __init__(self, checkpoint, gate_height, history=4, height_gains=None, mirror=False):
         """height_gains (kz, kvz): the first stick comes from height_throttle() [1/s2, 1/s], or for a guiding policy from
@@ -160,6 +161,8 @@ class StatePilot:
 
     def act(self, p, v, R, omega):
         """The stick history is the policy's own, that is mirrored with it."""
+        if self.aside:
+            p = np.asarray(p) - [0.0, self.aside, 0.0]
         if self.mirror:
             m = np.array([1.0, -1.0, 1.0])
             p, v, R, omega = np.asarray(p) * m, np.asarray(v) * m, np.asarray(R) * np.outer(m, m), np.asarray(omega) * -m
