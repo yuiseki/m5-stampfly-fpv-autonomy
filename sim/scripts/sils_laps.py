@@ -20,6 +20,7 @@ import sys
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
+from typing import NamedTuple
 
 import cv2
 import jax
@@ -53,6 +54,29 @@ def yaw_of(q):
     return float(np.asarray(V.quat_to_euler(jnp.asarray(q)))[2])
 
 
+class Gate(NamedTuple):
+    u: float             # [m] its middle as seen from the first gate, h above the floor; way: 1 flown as the first, -1 the other way
+    v: float
+    h: float
+    stand: float         # [m] height of what it stands on
+    way: int
+
+
+class Passes:
+    """Counts the passes: through the gate whose turn it is, its way, in its opening."""
+
+    def __init__(self, world):
+        self.world, self.n, self.last = world, 0, None
+
+    def step(self, g):
+        w, last = self.world, self.last
+        t = w.gates[self.n % len(w.gates)]
+        self.last = g
+        if last is not None and (last[0] - t.u) * t.way < 0 <= (g[0] - t.u) * t.way and abs(g[1] - t.v) < w.inner and abs(g[2] - t.h) < w.inner:
+            self.n += 1
+        return self.n
+
+
 class World:
     """Where the gate stands in the simulator's world, and what lies on the floor round it."""
 
@@ -62,6 +86,11 @@ class World:
         self.hgate = t["height"] + cc["gate_inner"] / 2 + cc["gate_border"] if cc.get("gate_stand") == "table" else cc["gate_height"]
         self.inner, self.outer, self.depth = cc["gate_inner"] / 2, cc["gate_inner"] / 2 + cc["gate_border"], cc["gate_depth"] / 2
         self.stool = (t.get("front", t.get("top", 0.0) / 2), t.get("height", 0.0)) if t else (0.0, 0.0)
+        pair, low = cc.get("pair"), self.hgate
+        self.hgate += pair["drop"] if pair else 0.0
+        self.gates = [Gate(0.0, 0.0, self.hgate, self.stool[1] + (pair["drop"] if pair else 0.0), 1)]
+        if pair:
+            self.gates.append(Gate(0.0, pair["side"] * pair["apart"], low, self.stool[1], -1))
         p0, yaw0 = np.asarray(start[0][:2], float), start[1]
         self.yaw = yaw0 + turned
         c, s = np.cos(yaw0), np.sin(yaw0)
@@ -85,9 +114,11 @@ class World:
             top = np.where(ok, g[np.clip(i, 0, g.shape[0] - 1), np.clip(j, 0, g.shape[1] - 1)], 0.0)
         for f, b, le, r, h in self.boxes:
             top = np.maximum(top, np.where((u > f) & (u < b) & (v > le) & (v < r), h, 0.0))
-        top = np.maximum(top, np.where(np.hypot(u, v) < self.stool[0], self.stool[1], 0.0))
-        bar = (np.abs(u) < self.depth) & (np.abs(v) < self.outer)
-        return np.maximum(top, np.where(bar, self.hgate - self.inner, 0.0))
+        for q in self.gates:
+            top = np.maximum(top, np.where(np.hypot(u - q.u, v - q.v) < self.stool[0], q.stand, 0.0))
+            bar = (np.abs(u - q.u) < self.depth) & (np.abs(v - q.v) < self.outer)
+            top = np.maximum(top, np.where(bar, q.h - self.inner, 0.0))
+        return top
 
     def write(self, path, cell=0.02, reach=3.2, spot=0.10):
         """The grid for SILS_ROOM (firmware/patches/sils-stool.patch). spot [m]: the sensors see a spot, not a point."""
@@ -112,11 +143,12 @@ class World:
     def touches(self, g):
         """What the vehicle at g = (u, v, h) touches, or None."""
         u, v, h = g
-        if abs(u) < self.depth + RADIUS and abs(v) < self.outer + RADIUS and self.hgate - self.outer - HALF_HEIGHT < h < self.hgate + self.outer + HALF_HEIGHT:
-            if not (abs(v) < self.inner - RADIUS and abs(h - self.hgate) < self.inner - HALF_HEIGHT):
-                return "the gate"
-        if np.hypot(u, v) < self.stool[0] + RADIUS and h < self.stool[1] + HALF_HEIGHT:
-            return "the gate's stand"
+        for q in self.gates:
+            if abs(u - q.u) < self.depth + RADIUS and abs(v - q.v) < self.outer + RADIUS and abs(h - q.h) < self.outer + HALF_HEIGHT:
+                if not (abs(v - q.v) < self.inner - RADIUS and abs(h - q.h) < self.inner - HALF_HEIGHT):
+                    return "the gate"
+            if np.hypot(u - q.u, v - q.v) < self.stool[0] + RADIUS and h < q.stand + HALF_HEIGHT:
+                return "the gate's stand"
         for f, b, le, r, top in self.boxes:
             if f - RADIUS < u < b + RADIUS and le - RADIUS < v < r + RADIUS and h < top + HALF_HEIGHT:
                 return "a box"
@@ -134,7 +166,7 @@ class SimLink:
         self.t0 = v.truth["t"]
         self.stream, self.once, self.cmd_lag, self.telem = None, [], 0.02, v.telem
         self.poses, self.k, self.trace = [], 0, []
-        self.passes, self.last_u, self.flying, self.landing = 0, None, False, False
+        self.count, self.passes, self.flying, self.landing = Passes(world), 0, False, False
         self.Rg, self.gp = np.asarray(C.gate_rot(crs.yaw[0])), np.asarray(crs.pos[0])
         self.late, self.burst, self.queue, self.acks = 0.0, (0.0, 0.0), [], {}
         self.fixes, self.n_fix = [], 0
@@ -209,9 +241,7 @@ class SimLink:
         st = self.v.truth["state"]
         self.flying = self.flying or st == "FLYING"
         self.trace.append((self.t, *g, st))
-        if self.last_u is not None and self.last_u < 0 <= g[0] and abs(g[1]) < self.world.inner and abs(g[2] - self.world.hgate) < self.world.inner:
-            self.passes += 1
-        self.last_u = g[0]
+        self.passes = self.count.step(g)
         hit = self.world.touches(g) if self.flying and st not in ("IDLE_GROUND", "IDLE_HELD") and g[2] > 0.12 else None
         if hit:
             raise Crash(f"touched {hit} at {g[0]:+.2f} {g[1]:+.2f}, {g[2]:.2f} m up, after {self.passes} passes")
@@ -323,6 +353,9 @@ def episode(a, cfg, env, draw, reset, find, ep, tool_args):
     rng = np.random.default_rng([a.seed, ep])
     s = reset(jax.random.PRNGKey(1000 * a.seed + ep))
     dom, crs = s.domain, s.course
+    if env.pair:                                                     # the second gate where it is in the world, to the millimetre
+        pair, R0 = cfg["course"]["pair"], C.gate_rot(crs.yaw[0])
+        crs = crs.replace(pos=crs.pos.at[1].set(crs.pos[0] + R0 @ jnp.array([0.0, pair["side"] * pair["apart"], pair["drop"]])), yaw=crs.yaw.at[1].set(crs.yaw[0] + jnp.pi))
     if a.camera_pitch:
         dom = dom.replace(cam_pitch=jnp.asarray(np.radians(rng.uniform(*a.camera_pitch)), jnp.float32))
     distance, aside, turned = rng.uniform(*a.start_distance), -rng.uniform(*a.start_aside), np.radians(rng.uniform(-a.start_turned, a.start_turned))

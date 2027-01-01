@@ -11,7 +11,7 @@ course:
   pair: {side: -1, apart: 0.80, drop: 0.13}   # [m] the second from the first: to the left, this far, this much lower
   laps: 3
   episode_time: 5.0             # [s] per gate
-  keep: [1.6, 1.05, 1.40, 0.36] # [m] front, back, left, right of the first gate: desk, clothes, over the bed, curtain
+  keep: [1.6, 1.05, 1.40, 0.22] # [m] front, back, left, right of the first gate: desk, clothes, over the bed, curtain
 estimator:
   edge_deg: 60
   coast_velocity: 0.08

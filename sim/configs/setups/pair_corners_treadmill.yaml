@@ -1,0 +1,9 @@
+# pair_corners.yaml as it stands in the author's room: the first gate on a stool (0.4475 m) on a treadmill, the second on the same kind of
+# stool on the floor to its right, 6 cm from a bed. From a scan of 2026-12-28, not yet with a tape. Fly it with --mirror: the policy knows
+# the pair with the second gate on the left.
+base: pair_corners.yaml
+course:
+  pair: {side: 1, apart: 0.80, drop: 0.13}
+  keep: [1.6, 1.05, 0.22, 1.40]
+  table: {shape: round, front: 0.16, back: 0.16, side: 0.16, height: 0.4475, thickness: 0.022, leg: 0.03}
+  floor_boxes: [[-0.60, 0.70, -0.36, 0.27, 0.13], [-0.58, -0.20, -0.33, 0.24, 0.27], [0.42, 0.70, -0.33, 0.24, 0.22], [-1.70, 0.35, 1.145, 2.46, 0.50]]
