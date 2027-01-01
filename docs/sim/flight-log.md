@@ -395,3 +395,32 @@ Changed after it, together, and not flown yet:
 - The vehicle's own height was up to 0.65 m too high by the filter, at most 1.58 m: just below its old limit of 1.6 m.
 - This day, on the corners alone: one flight landed before it began, then three in a row flew all their laps (3, 3, 6) and landed in front of the gate.
 - Six laps in the simulator, without the clearing before the take-off: 33 of 48 made them and 32 landed as well. Camera 3 to 9 and 15 to 23 degrees down: 16 of 24 landed each. Of the 16 others 6 touched the bed, 4 something else in the room, 6 left the free space.
+
+### Training to swing out less (2027-01-01)
+
+- In the seventh flight the vehicle swung out to 0.9 to 1.4 m right of the gate's middle, over the bed, whose edge is at 0.685 m. A duvet lay there that the filter knows nothing of, and in the first lap it climbed to 1.7 m. The flown policy had
+  been taught that way round: past a point 0.75 m beside the gate, with no cost for going farther out.
+- New: `reward.swing`, a cost per metre beyond `reward.swing_from`. Trained on from the flown policy, then 48 flights of six laps each in the simulator (firmware in the loop, same seeds, flat bed without a duvet):
+
+| | point beside the gate | swing (from) | time | landed | farthest right, median | over the bed, per lap | lap |
+|---|---|---|---|---|---|---|---|
+| flown policy | 0.75 m | 0 | 0.02 | 30 | 0.84 m | 2.0 s | 5.8 s |
+| A | 0.50 m | 0.5 (0.60 m) | 0.02 | 17 | 0.61 m | 0.2 s | 9.5 s |
+| B | 0.50 m | 1.5 (0.55 m) | 0.02 | - | - | - | - |
+| C | 0.60 m | 0.2 (0.65 m) | 0.05 | 36 | 0.74 m | 0.7 s | 5.7 s |
+| D | 0.50 m | 0.5 (0.60 m) | 0.10 | 40 | 0.68 m | 0.3 s | 5.9 s |
+| E | 0.60 m | 0.3 (0.65 m) | 0.10 | 42 | 0.70 m | 0.5 s | 5.8 s |
+
+- The cost alone is not enough: A lingers behind the gate, where the range sensor fails, and B stops flying laps at all. With time costing more as well, the way round is smaller at the same speed. A was flown on another computer than the
+  rest; there the flown policy landed 32.
+
+### Eighth to tenth flight (the 23rd to 25th, 2027-01-01), the duvet taken off the bed
+
+- Eighth, policy E: landed 0.5 s after the take-off, before the policy flew. Low down the camera sees only the gate's lower bar; by that the filter was 0.31 m left of the middle, and 0.22 m is free there. By the picture it stood nearly in
+  front of the middle. Now the free space counts only once the policy is to fly.
+- Ninth, policy E: once through the gate, then against the right post from outside on the way back, 5.2 s after the start. Behind the gate the corner network put corners on the stool's legs and the suitcase, and the filter used nearly none
+  of them for 2.5 s. Half a second before the end its place jumped 0.12 m to the right; we suspect its correction for the bed's edge. It took itself to be 0.6 m right of the middle, with the post right beside it in the picture. In the simulator
+  the corners behind the gate are found far better than that, and a small way round leaves less room for such errors.
+- Tenth, the policy of the seventh flight: six laps, through the gate at 1.9, 9.1, 14.5, 21.5, 28.3 and 34.7 s, by the filter within 6 cm of its middle across and 8 cm in height, and down in front of it. Its highest point was 1.23 m by the
+  filter (1.70 m with the duvet). It swung out to 0.8 to 1.2 m.
+- Between the ninth and the tenth a start was refused: for 25 s after the battery went in the camera's pictures did not arrive well. Later they did, at 41 a second.
