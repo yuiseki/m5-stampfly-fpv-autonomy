@@ -1,0 +1,17 @@
+# Two gates side by side, flown out through the first and back through the second, with the vehicle's position from their corners.
+# As the single loop it is flown round the left in the simulator; on the vehicle the flight tool's --mirror makes it the right.
+# Turned by 180 deg the pair is the same but for the height, so the policy is told of the next gate only, in that gate's frame:
+# one leg is the second half of a lap round one gate (loop_corners.yaml).
+# The author's room (from a scan, not yet with a tape): the first gate on a stool on a treadmill, the second on a stool on the floor.
+base: loop_corners.yaml
+course:
+  loop: false
+  circuit: true
+  num_gates: 2
+  pair: {side: -1, apart: 0.80, drop: 0.13}   # [m] the second from the first: to the left, this far, this much lower
+  laps: 3
+  episode_time: 5.0             # [s] per gate
+  keep: [1.6, 1.05, 1.40, 0.36] # [m] front, back, left, right of the first gate: desk, clothes, over the bed, curtain
+estimator:
+  edge_deg: 60
+  coast_velocity: 0.08

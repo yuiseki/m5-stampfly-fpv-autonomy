@@ -285,6 +285,8 @@ def sample(key, cc, randomize=False, rc=None):
     """Sample a course. cc: cfg['course']; rc: cfg['randomize'] (gate jitter when randomize)."""
     if cc.get("_track_pos") is not None:
         return sample_track(key, cc, randomize, rc)
+    if cc.get("pair"):
+        return sample_pair(key, cc, randomize, rc)
     if cc.get("circuit", False):
         return sample_circuit(key, cc, randomize, rc)
     k = jax.random.split(key, 8)
@@ -374,3 +376,31 @@ def sample_circuit(key, cc, randomize=False, rc=None):
     return Course(jnp.concatenate([xy, gz[:, None]], 1), yaws, jnp.asarray(n),
                   jnp.concatenate([start_xy, sh[None]]), syaw, jnp.zeros((0, 2, 3), jnp.float32),
                   jnp.zeros((0, 3), jnp.float32))
+
+
+def sample_pair(key, cc, randomize=False, rc=None):
+    """Two gates side by side, flown out through the first and back through the second: a circuit of two. cc['pair']: side (1: the second
+    stands to the right of the first, seen flying through it, -1: to the left), apart [m] between their middles, drop [m] of the second
+    below the first. The second stands on the stand of cc['table'], the first `drop` higher on the same. The first is at the room's
+    centre (course.keep has the walls); with randomize both move by gate_offset / gate_yaw_deg / gate_height_jitter."""
+    k = jax.random.split(key, 9)
+    u = lambda kk, lo, hi, shape=(): jax.random.uniform(kk, shape, minval=lo, maxval=hi)  # noqa: E731
+    p = cc["pair"]
+    yaws, xy = jnp.array([0.0, jnp.pi]), jnp.array([[0.0, 0.0], [0.0, p["side"] * p["apart"]]])
+    stand = stand_dims(cc)
+    if stand is not None and randomize and rc.get("stand"):
+        stand = sample_stand(jax.random.fold_in(key, 556), rc["stand"])
+    low = gate_centre_height(cc) if stand is None else stand[4] + cc["gate_inner"] / 2 + cc["gate_border"]
+    gz = -jnp.array([1.0, 0.0]) * p["drop"] - low
+    if randomize:
+        jx, jy = rc["gate_offset"], jnp.radians(rc["gate_yaw_deg"])
+        xy = xy + u(k[0], -jx, jx, (2, 2))
+        yaws = yaws + u(k[1], -jy, jy, (2,))
+        gz = gz + u(k[2], -1.0, 1.0, (2,)) * cc.get("gate_height_jitter", 0.15)
+    n0 = jnp.array([jnp.cos(yaws[0]), jnp.sin(yaws[0])])
+    d = u(k[3], cc["start_distance"][0], cc["start_distance"][1])
+    start_xy = xy[0] - d * n0 + u(k[4], -cc["start_lateral"], cc["start_lateral"]) * jnp.array([-n0[1], n0[0]])
+    sh = -u(k[5], cc["start_height"][0], cc["start_height"][1])
+    syaw = jnp.arctan2(xy[0, 1] - start_xy[1], xy[0, 0] - start_xy[0]) + u(k[6], -1.0, 1.0) * jnp.radians(cc["start_yaw_deg"])
+    return Course(jnp.concatenate([xy, gz[:, None]], 1), yaws, jnp.asarray(2), jnp.concatenate([start_xy, sh[None]]), syaw,
+                  jnp.zeros((0, 2, 3), jnp.float32), jnp.zeros((0, 3), jnp.float32), stand)

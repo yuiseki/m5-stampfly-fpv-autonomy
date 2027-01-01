@@ -190,6 +190,10 @@ class Env:
         self.circuit = bool(self.cc.get("circuit", False))     # gates in a closed loop, flown for `laps` laps
         # loop: one gate flown round and round for `laps` passes, on the way back past a point loop_radius beside it
         self.loop = bool(self.cc.get("loop", False)) and not self.circuit
+        # pair: two gates side by side, flown out through one and back through the other (course.sample_pair)
+        self.pair = bool(self.cc.get("pair")) and self.circuit
+        if self.cc.get("pair") and (not self.circuit or self.cc["num_gates"] != 2):
+            raise ValueError("course.pair is a circuit of two: course.circuit=true, course.num_gates=2")
         self.loop_radius = float(self.cc.get("loop_radius", 0.75))
         self.loop_side = float(self.cc.get("loop_side", 1))
         if self.loop and (self.cc["num_gates"] != 1 or self.cc.get("random_num_gates", False)):
@@ -197,7 +201,7 @@ class Env:
         self.laps = int(self.cc.get("laps", 1)) if self.circuit or self.loop else 1
         # keep: what stands round a loop as measured from the gate's centre, in its frame [front, back, left, right]: beyond it is a collision
         k = self.cc.get("keep")
-        self.keep = None if not k or not self.loop else jnp.array([[-k[0], -k[2]], [k[1], k[3]]], jnp.float32)
+        self.keep = None if not k or not (self.loop or self.pair) else jnp.array([[-k[0], -k[2]], [k[1], k[3]]], jnp.float32)
         # height_law (kz, kvz): the climb-rate stick comes from the estimated height as in flight (deploy.height_stick)
         self.height_law = cfg["action"].get("height_law") if self.guide else None
         self.lane = cfg["action"].get("lane") if self.loop else None       # as runner.GatePhase flies: the roll keeps the middle in the opening
@@ -434,6 +438,8 @@ class Env:
         """True while the gate's corners give no position: too near in front of it, or (in a loop) the camera looks
         elsewhere, or it is seen edge-on."""
         ec = self.cfg.get("estimator", {})
+        if self.pair:                                 # the filter knows both gates: four corners of one of them, not edge-on
+            return ~jnp.any(jax.vmap(lambda g: self._places(s, g))(jnp.arange(2)))
         g = self._gate_index(s.gate, s.course)
         Rg = C.gate_rot(s.course.yaw[g])
         x = (Rg.T @ (s.body.pos - s.course.pos[g]))[0]
@@ -459,10 +465,17 @@ class Env:
                 coast = coast | (jnp.abs(to[:2] @ normal) < jnp.cos(jnp.radians(ec["edge_deg"])) * jnp.linalg.norm(to[:2]))
         return coast
 
-    def corners_in_view(self, s, margin=8.0):
-        """How many of the gate's eight corners are inside the camera's picture (pinhole, `margin` pixels from its
+    def _places(self, s, g):
+        """Whether gate g alone gives the vehicle's place: enough of its corners in the picture, and not edge-on."""
+        ec = self.cfg["estimator"]
+        to = (s.course.pos[g] - s.body.pos)[:2]
+        face = jnp.abs(to @ C.gate_rot(s.course.yaw[g])[:2, 0]) >= jnp.cos(jnp.radians(ec["edge_deg"])) * jnp.linalg.norm(to)
+        return face & (self.corners_in_view(s, g=g) >= ec["min_corners"])
+
+    def corners_in_view(self, s, margin=8.0, g=None):
+        """How many of the eight corners of the gate to fly to (or of gate g) are inside the camera's picture (pinhole, `margin` pixels from its
         edge, at least 5 cm in front of the lens)."""
-        cam, g = self.cfg["camera"], self._gate_index(s.gate, s.course)
+        cam, g = self.cfg["camera"], self._gate_index(s.gate, s.course) if g is None else g
         P = s.course.pos[g] + self._corners @ C.gate_rot(s.course.yaw[g]).T
         Rc = V.quat_to_rot(s.body.quat) @ self.cam_rot_body(s.domain)
         c = (P - s.body.pos) @ Rc
@@ -523,7 +536,9 @@ class Env:
         nxt = Rg.T @ (crs.pos[g2] - crs.pos[g])
         dyaw = crs.yaw[g2] - crs.yaw[g]
         last = (s.gate >= crs.num * self.laps - 1).astype(jnp.float32)
-        last = jnp.ones(()) if self.loop else last          # every lap of a loop is flown alike, as a single gate
+        last = jnp.ones(()) if self.loop or self.pair else last          # every lap of a loop is flown alike, as a single gate
+        if self.pair:                                                    # and turned about, one leg of a pair is the other
+            nxt, dyaw = jnp.zeros(3), 0.0
         o = self.assemble_state_obs(rel, vel, V.quat_to_rot(q), s.body.omega, crs.pos[g][2],
                                     s.act_hist.at[:, 0].add(self.STATE_HOVER - self.neutral(s.domain)), nxt, dyaw, last)
         if self.cfg.get("estimator", {}).get("tell_blind"):          # in a slot that held a constant 0
@@ -742,6 +757,9 @@ class Env:
         new = s1.replace(gate=gate, prev_action=sticks,
                          act_hist=jnp.concatenate([sticks[None], s1.act_hist[:-1]]), prev_dist=dist,
                          done=done, outcome=outcome, gate_err=gate_err, pass_time=pass_time)
+        if self.pair:                                 # the next gate's frame is turned about: what the place is wrong by is not
+            turn = jnp.where(passed, -1.0, 1.0)
+            new = new.replace(est=new.est * jnp.array([turn, turn, 1.0, turn, turn, 1.0, turn, turn, 1.0, 1.0]))
         new = new.replace(est=self.next_estimate_error(new), blind=self.next_blind(new))
         new = jax.tree.map(lambda a, b: jnp.where(s0.done, a, b), s0, new)
         r = jnp.where(s0.done, 0.0, r)
