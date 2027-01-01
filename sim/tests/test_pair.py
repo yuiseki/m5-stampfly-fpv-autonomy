@@ -101,3 +101,13 @@ def test_what_stands_round_the_first_gate_is_hit(env):
     k = env.cc["keep"]
     _, _, done, _ = env.step(put(env, s, 0, (k[1] + 0.02, 0, 0)), hover(env, s))
     assert bool(done)
+
+
+def test_the_training_script_leaves_the_pair_as_it_is():
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    import train_teacher as T
+    assert config.load(overrides=T.train_overrides(["setup=pair_corners"]))["course"]["num_gates"] == 2
+    assert T.train_overrides(["setup=loop_one_gate"]) == ["setup=loop_one_gate"]
+    assert T.train_overrides([])[:len(T.TRAIN_OVERRIDES)] == T.TRAIN_OVERRIDES

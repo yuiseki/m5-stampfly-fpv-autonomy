@@ -22,6 +22,12 @@ PPO = dict(num_envs=1024, num_steps=64, epochs=4, minibatches=8, gamma=0.99, lam
 TRAIN_OVERRIDES = ["course.num_gates=3", "course.room=[9.0,7.0,2.4]", "course.random_num_gates=true"]
 
 
+def train_overrides(asked):
+    """Courses of 1 to 3 gates in a big room, unless the setup is a loop round one gate, or round a pair, in a room of its own."""
+    cc = config.load(overrides=asked)["course"]
+    return list(asked) if cc.get("loop") or cc.get("pair") else TRAIN_OVERRIDES + list(asked)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--steps", type=float, default=60e6)
@@ -37,9 +43,7 @@ def main():
     args = ap.parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    # courses of 1 to 3 gates in a big room, unless the setup is a loop round one gate in a room of its own
-    loop = config.load(overrides=args.override)["course"].get("loop", False)
-    overrides = ([] if loop else TRAIN_OVERRIDES) + args.override
+    overrides = train_overrides(args.override)
     cfg = config.load(overrides=overrides)
     env = Env(cfg, randomize=not args.nominal)
     net, init, train = ppo.make_train(env, PPO, state_policy=args.state_policy)
