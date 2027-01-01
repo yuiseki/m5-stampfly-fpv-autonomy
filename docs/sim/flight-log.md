@@ -371,3 +371,12 @@ Changed after it, together, and not flown yet:
 - Simulated, camera 3 to 9 degrees down, landed after three laps: 85 of 96 instead of 74, but on the seeds the change was worked out on, and with the vehicle's program changed too. On four seeds not used before, with the same vehicle
   program: 77 of 96 instead of 72 (15 flights only the new version landed, 10 only the old). No worse; that it is better is not shown.
 - One of those 96 climbed to the ceiling after losing the corners over the bed, and so did one with the old version. In the new version's flight the vehicle's own height was too low then, not too high, so the old limit would not have ended it either.
+
+### Fourth and fifth flight (the 19th and 20th, 2027-01-01), the same place
+
+- Fourth: 3 s after the take-off, 0.45 m up, it took itself for 4.5 m behind the gate and landed. The filter had seen the gate for some seconds while the vehicle waited on the floor, reckoned on without it for 40 s and was not
+  cleared at the take-off. Played back from the take-off on, the same pictures give a place 1.0 m in front. Now it forgets right before the take-off.
+- Fifth: three laps. Through the gate at 2.2, 8.7 and 16.0 s, by the filter within 4 cm of its middle, then back round to the front, 1.0 m before the gate and 0.3 m right of its middle, and a soft landing there.
+- The landing was the vehicle's, not the flight tool's: on the way back its own height went from 1.3 to 2.2 m while the range and the filter both said 1.0 to 1.1 m, and it ended stick mode when the range went over 1.1 m. With the limits
+  before the change it would have ended 1.7 s earlier, 0.8 m in front of the gate and 0.4 m right, after the third pass.
+- The places are the filter's. They have not been checked against the map of the room yet.
