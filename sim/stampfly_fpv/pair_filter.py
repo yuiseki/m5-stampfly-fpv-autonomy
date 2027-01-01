@@ -19,12 +19,14 @@ def make_filter(cfg, **kw):
 
 class PairFilter(GateFilter):
     SAME_KIND = 30.0        # [px] two corners of one kind expected nearer to each other than this: which it is cannot be told
+    STRAYED = 8             # so many pictures in a row
     BEFORE, OUTSIDE = 0.10, 200.0      # [m] a corner is at least so far before the camera; [px] expected farther outside the picture it is not in it
 
     def __init__(self, cfg, **kw):
         self.pair = p = cfg["course"]["pair"]
         self.at, self.other, self.whose = 0, np.array([0.0, p["side"] * p["apart"], p["drop"]]), np.zeros(8, bool)
         self.P = self.P_rear = None
+        self.strayed = 0
         super().__init__(cfg, **kw)
         self.hgate, self.top_height = self.hgate + p["drop"], self.top_height + p["drop"]        # the first is the higher one
         self.bar = (*self.bar[:2], self.bar[2] + p["drop"])
@@ -112,3 +114,12 @@ class PairFilter(GateFilter):
     def _check(self, t, uv, use):
         self.whose = np.zeros(8, bool)                                            # what it asks there is about the gate ahead
         super()._check(t, uv, use)
+        if self.x is None or self.go_on or self.at:
+            return
+        # before the policy flies it is in front of the first gate. Nearer to the second's axis it took that one for it
+        aside = self.used >= 4 and abs(self.x[PV] + self.other[1]) < abs(self.x[PV])
+        self.strayed = self.strayed + 1 if aside else 0
+        if self.strayed >= self.STRAYED:
+            tel, n = self.tel, self.restarts + 1
+            self.reset()
+            self.tel, self.restarts, self.mount_known, self.strayed = tel, n, None, 0

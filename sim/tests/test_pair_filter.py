@@ -236,3 +236,25 @@ def test_a_gate_beside_the_camera_does_not_take_the_corners_of_the_one_in_view()
         f._whose(uv, mine, att)
         worst = max(worst, int((f.whose & use).sum() + (use & ~mine).sum()))
     assert worst <= 1
+
+
+def test_settled_before_the_second_gate_it_begins_again_as_long_as_the_policy_does_not_fly():
+    """Low down with the camera far down the first pictures show halves of both gates. It began wrongly, then had all eight corners of the
+    second gate fit the first for ten seconds: the camera's angle, not known yet, took up the difference in height."""
+    place, yaw = np.array([-1.05, 0.25, 0.02]), 0.2
+    for flies in (False, True):
+        f = make_filter(CFG)
+        x = np.zeros(14)
+        x[:3], x[PSI], x[7], x[9] = place - SECOND * [1, 1, 0], yaw, math.radians(-15), 0.8
+        f.x, f.C, f.t, f.last_fix, f.go_on = x, np.diag(np.full(14, 0.05) ** 2), 0.0, 0.0, flies
+        rng = np.random.default_rng(0)
+        for k in range(150):
+            t = 0.02 * (k + 1)
+            f.telemetry(t, np.zeros(3), np.zeros(3), H1 - place[2], tof=H1 - place[2])
+            R = body_rot(0.0, 0.0, yaw)
+            uv, z = GC.project(FRONT + SECOND, place + R @ np.asarray(CFG["vehicle"]["camera"]["position"]), R @ camera_rot(math.radians(-8), 0.0), CAM)
+            f.frame(t, uv + rng.normal(0, 1.0, uv.shape), (z > 0.1) & (uv > 10).all(1) & (uv < [629, 469]).all(1))
+        if not flies:
+            assert f.ready and np.linalg.norm(f.state(t).p[:2] - place[:2]) < 0.15
+        else:
+            assert f.ready and f.restarts == 0                                            # in flight it never knows nothing
