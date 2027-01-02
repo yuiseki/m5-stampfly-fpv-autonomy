@@ -69,8 +69,9 @@ public:
         float stick_floor_m = 0.2f;         // estimated height limits of stick mode
         uint32_t stick_low_ms = 1500;       // below stick_floor_m for this long: longer than a pass over a table
         float stick_ceiling_m = 1.6f;
-        float stick_doubt_m = 0.5f;         // a range this much below the ceiling, or any above the floor, says the estimate is wrong, not the height:
-                                            // over a stool and a bed it was up to 0.7 m off (hardware, 2026-12-31: ended 1.0 m up, "1.6") ...
+        float stick_doubt_m = 0.3f;         // a range this much below the ceiling, or any above the floor, says the estimate is wrong, not the height:
+                                            // over a stool and a bed it was up to 0.7 m off (hardware, 2026-12-31: ended 1.0 m up, "1.6"; 2027-01-02: 1.1 m up, "1.7") ...
+        uint32_t stick_heard_ms = 400;      // ... and has said so this lately: over a stool and behind it the range fails for 0.1 to 0.4 s
         float stick_far_m = 2.4f;           // ... unless the estimate is above this
         float stick_max_speed = 2.0f;       // [m/s] estimated horizontal speed limit of stick mode
     };
@@ -143,6 +144,8 @@ private:
     bool stick_inhibit_ = false;
     bool stick_low_ = false;       // the estimate is below stick_floor_m, since stick_low_us_
     uint32_t stick_low_us_ = 0;
+    bool stick_lower_ = false;     // a range has said that the vehicle is lower than stick_ceiling_m, last at stick_lower_us_
+    uint32_t stick_lower_us_ = 0;
     uint32_t stick_first_us_ = 0; // when priming began
     uint32_t last_stick_us_ = 0;
     float stick_thr_ = 0.0f;      // the last accepted throttle
