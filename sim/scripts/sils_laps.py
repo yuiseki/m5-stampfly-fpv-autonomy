@@ -378,6 +378,8 @@ def episode(a, cfg, env, draw, reset, find, ep, tool_args):
             e["SILS_ACCEL_FLIGHT"] = f"{a.accel_flight:.3f}"
         if a.drag:
             e["SILS_DRAG"] = f"{a.drag:.3f}"
+        if a.yaw_torque:
+            e["SILS_YAW"] = f"{np.random.default_rng([a.seed, ep, 7]).uniform(*a.yaw_torque):.6f}"
         if a.thrust_eff:
             e["SILS_EMU_THRUST_EFF"] = f"{rng.uniform(*a.thrust_eff):.3f}"
         frames = SimpleNamespace(new=None, received=0, bad=0, take=None)
@@ -459,6 +461,7 @@ def main():
     ap.add_argument("--mass", type=float, default=0.0467, help="[kg] of the vehicle: the author's with the XIAO. 0: the stock vehicle, 37 g, which hovers at 48 %% "
                     "of full thrust instead of 75 and answers the same throttle half as strongly again (all results before 2026-12-31 are from it)")
     ap.add_argument("--thrust-eff", type=float, nargs=2, default=[0.92, 0.98], help="the motors' thrust, 1: nominal; with this mass 0.94 hovers as the real one")
+    ap.add_argument("--yaw-torque", type=float, nargs=2, help="[N m] a constant torque that turns the vehicle to the left; the real one: 2e-4 to 6e-4 (firmware/patches/sils-yaw.patch)")
     ap.add_argument("--late", type=float, nargs=2, metavar=("EVERY", "DELAY"), help="[s] [s] now and then the telemetry comes up to DELAY late for 0.5 to 1.5 s")
     ap.add_argument("--late-unknown", action="store_true", help="... and the flight tool is not told how late")
     ap.add_argument("--delays", default=str(PD.MEASURED), help="how late every picture comes, as on 25 real flights (stampfly_fpv/picture_delays.py). '': all "

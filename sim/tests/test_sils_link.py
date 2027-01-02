@@ -223,3 +223,20 @@ def test_errors_of_the_corners_that_last_are_the_same_from_picture_to_picture():
         now[0] += 20.0
         many.append(look(None)[0])
     assert np.abs(a).mean() > 2 and np.abs(b - a).mean() < 1.5 and 4.5 < np.std(many) < 5.5
+
+
+def test_a_torque_that_turns_it_makes_one_pair_of_motors_work_harder(tmp_path):
+    """SILS_YAW [N m]: on the real vehicle motors 1 and 3 run 0.07 to 0.26 above the others (2027-01-02)."""
+    (tmp_path / "params.txt").write_text(AUTHORS_PARAMS)
+    apart = []
+    for yaw in ({}, {"SILS_YAW": "0.0004"}):
+        with SilsVehicle(mass=0.0467, env={"SILS_EMU_THRUST_EFF": "0.94", "SILS_EMU_PARAMS_FILE": str(tmp_path / "params.txt"), **yaw}) as v:
+            assert v.takeoff()
+            v.idle(3.0)
+            m = []
+            for _ in range(50):
+                v.idle(0.02)
+                m.append(v.telem.motor)
+        m = np.mean(m, 0) / 1000.0
+        apart.append((m[0] + m[2] - m[1] - m[3]) / 2)
+    assert abs(apart[0]) < 0.04 and 0.07 < apart[1] < 0.30, apart

@@ -1,0 +1,19 @@
+A torque that turns the vehicle, as the real one has (SILS_YAW).
+Applied by sim/sils_app/build.sh after sils-drag.patch.
+--- a/simulator/sils/plant/plant.cpp
++++ b/simulator/sils/plant/plant.cpp
+@@ -791,6 +791,14 @@
+         f[0] -= k * m_->body_subtreemass[body_id_] * d_->qvel[0];
+         f[1] -= k * m_->body_subtreemass[body_id_] * d_->qvel[1];
+     }
++    // The real vehicle is turned by a torque nobody has explained, 2e-4 to 9e-4 N m, mostly to the left: one pair of motors works
++    // at its limit against it, and little lift is left (flights of 2027-01-02). SILS_YAW [N m] about the body's axis up, off without it.
++    {
++        static const char* e = std::getenv("SILS_YAW");
++        static const double k = e ? std::atof(e) : 0.0;
++        const double* x = d_->xmat + 9 * body_id_;
++        f[3] += k * x[2]; f[4] += k * x[5]; f[5] += k * x[8];
++    }
+     mj_step(m_, d_);
+ 
+     // Feed the current throttle (mean of the four commanded motor duties, post-
