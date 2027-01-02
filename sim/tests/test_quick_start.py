@@ -183,3 +183,12 @@ def test_down_in_front_needs_laps(capsys):
 def test_the_setup_for_laps_on_corners_alone_reckons_with_care():
     cfg = fly.config.load(overrides=["setup=loop_corners"])
     assert cfg["estimator"]["careful"] is True
+
+
+def test_it_names_a_battery_that_sags(monkeypatch, tmp_path, capsys):
+    """2026-12-31 to 2027-01-02: 8 of 12 flights with a battery that fell by over 0.36 V ended in a crash, 1 of 14 with the others."""
+    real = FakeLink.telem.fget
+    for down, weak in ((400, True), (310, False)):
+        monkeypatch.setattr(FakeLink, "telem", property(lambda s: (lambda t: (setattr(t, "battery_mv", 4280 - (down if s.state != "IDLE_GROUND" else 0)), t)[1])(real(s))))
+        went, link, out = rehearse(monkeypatch, tmp_path, capsys)
+        assert went and ("THE WEAK KIND" in out) == weak, out

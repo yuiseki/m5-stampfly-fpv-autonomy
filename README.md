@@ -22,7 +22,7 @@ Nobody is steering. The drone finds the gate in its own video ([how it works](#h
 |---|---|---|
 | Take off, find the gate, fly through it once, land behind it | Works. 8 of the 10 flights on 2026-12-27 went through, all computed on a Raspberry Pi 5. The last two did not touch the gate and did not jump up behind it | 40 of 40 |
 | Three laps through the same gate, round its side | Twice. In the tenth flight of 2026-12-28, three times through in 15.6 s, then the landing failed. On 2026-12-31, in the first flight on the corners alone, three times through and a landing in front of the gate | On the corners alone, on the real firmware in the simulator, landing included: 23 of 24. The way before: 119 of 120 in a model of the room, before that flight. On the real firmware in the simulator, landing at home included: 43 of 60 |
-| Three laps through two identical gates side by side, out through one and back through the other | Three of the five flights that began their laps on 2027-01-02, the last two in a row with the same version: six passes in 16.3 to 17.3 s, then a landing in front of the first gate. The other two touched a post and the clothes behind the gates | On the real firmware, with a scan of the room as the camera's picture, landing included: 20 of 20. The corner network has learned from the same scan |
+| Three laps through two identical gates side by side, out through one and back through the other | Three of the five flights that began their laps on 2027-01-02, the last two in a row with the same version: six passes in 16.3 to 17.3 s, then a landing in front of the first gate. Six laps were tried seven times the same day: the best made eleven passes, none all twelve | On the real firmware, with a scan of the room as the camera's picture, landing included: 20 of 20. The corner network has learned from the same scan |
 
 The software changed between flights, so the real numbers are a record of what happened, not a success rate. Every flight, the failed ones included, is in the [flight log](docs/sim/flight-log.md) with what we found out about the cause.
 
@@ -148,6 +148,7 @@ We do not publish the weights of the corner network and the policy that flew. We
 | [docs/sim/corner-laps.md](docs/sim/corner-laps.md) | Three to seven laps and a landing on the gate's corners alone, on the vehicle's firmware in the simulator. Flown three times: once three laps and a landing, once a crash after the first pass, once two laps |
 | [docs/sim/plan-results.md](docs/sim/plan-results.md) | 62 cases with one fault at a time, on the computer and on the vehicle's firmware in the simulator: what they found, and where the flight begins to go wrong |
 | [docs/sim/room-map.md](docs/sim/room-map.md) | Laps with the position from a map of the room (a 3D Gaussian splat): why the corners are not enough, what was measured, what is not done. Simulator only so far |
+| [docs/sim/all-flights.md](docs/sim/all-flights.md) | **What all flights say together:** batteries, turning, height, time without pictures |
 | [docs/sim/flight-log.md](docs/sim/flight-log.md) | Every real flight of a policy, with failures and causes |
 | [docs/sim/setup.md](docs/sim/setup.md) | Simulator setup and commands |
 | [docs/sim/environment.md](docs/sim/environment.md) | The environment: vehicle model, timing, camera, courses, rewards |

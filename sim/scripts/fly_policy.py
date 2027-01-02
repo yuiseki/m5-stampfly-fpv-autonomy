@@ -338,6 +338,9 @@ class Arrived:
         return now - self.since >= self.lasting
 
 
+WEAK_BATTERY = 360.0             # [mV] from rest to the hover; its lift at full throttle leaves half the margin (docs/sim/all-flights.md)
+
+
 def hover_duty(samples, window=2.0):
     """The motors' share in hover from (time [s], share): the median of the last seconds, the slow end of the take-off included. Speeding
     up into the climb takes 3 % more, and 84 % for 0.6 s ended a flight that had the power (2026-12-27 20:15). Within 1 % of the
@@ -460,10 +463,12 @@ def fly(a, link, pilot, frames, log, interrupts, tracker=None):
     print("takeoff:", link.takeoff(), flush=True)
     reason = None
     duty = []                                 # (time [s], share of their range the motors run at)
+    rest, volts = t.battery_mv, []
 
     def power(t):
         if getattr(t, "motor", None):
             duty.append((time.monotonic(), sum(t.motor) / 4000.0))
+            volts.append(t.battery_mv)
         return False
     r = wait(lambda t: power(t) or t.state_name == "FLYING", 15.0, "takeoff")
     if r != "ok":
@@ -531,6 +536,8 @@ def fly(a, link, pilot, frames, log, interrupts, tracker=None):
         if duty:
             need = hover_duty(duty)
             print(f"motors in hover: {100 * need:.0f} % of their range", flush=True)
+            sag = rest - sorted(volts[-50:])[len(volts[-50:]) // 2]
+            print(f"battery: down {sag:.0f} mV from rest" + (": THE WEAK KIND. Mark it, and keep it for short tries" if sag > WEAK_BATTERY else ""), flush=True)
             if r == "timeout" and need > a.max_hover_duty:
                 r, bad[0] = "ok", f"too little power: the motors need {100 * need:.0f} % just to hover"
         if r != "timeout":

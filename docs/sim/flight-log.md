@@ -452,3 +452,23 @@ Changed after it, together, and not flown yet:
   flight failed all the same. Playing back the real recordings told more.
 - Sixteenth (the 31st), nothing changed: three laps again, at 1.8, 5.1, 9.0, 11.8, 14.1 and 16.8 s, within 6 cm across and 5 cm in height, and down in front of the first gate. For up to 2.3 s it had no corner to go by.
 - On this day, of the five flights that began their laps, three made all six passes and landed, the last two in a row with the same version.
+
+### Seventeenth to twenty-sixth flight (the 32nd to 41st, 2027-01-02): six laps, tried
+
+A battery is "weak" when it falls by more than 360 mV in the hover. Why that matters: [what all flights say together](all-flights.md).
+
+| No. | time | battery | laps asked for | what happened |
+|---|---|---|---|---|
+| 32 | 15:38 | weak | 3 | turned left in the hover before the gates, and landed |
+| 33 | 15:40 | weak, used | 3 | needed 83 % of its power just to hover; the flight tool landed it |
+| 34 | 15:41 | good | 3 | six passes. The vehicle took its height to be over the limit, and it ended in front of the gate. **The first laps with the dashboard running** |
+| 35 | 16:06 | good | 6 | six passes, ended by the same mistake |
+| 36 | 16:09 | weak | 6 | **eleven passes, the most so far.** Before the twelfth it sank at full throttle onto the second gate's lower bar |
+| 37 | 18:34 | good | 6 | a new policy, `state_pair29c`. Four passes, then the flight tool took it to be too low and landed it |
+| 38 | 18:38 | weak | 6 | turned left in the hover, and landed |
+| 39 | 18:43 | weak | 6 | the same |
+| 40 | 20:18 | good | 6 | the old policy `state_pair28b`, no waits in the hover. Four passes, then no corners used for 3.4 s; it went back as far as the desk, and the free-space rule landed it |
+| 41 | 20:21 | weak | 6 | three passes. Before the second gate the pictures stopped twice, its height went wrong, and it sank onto the lower bar |
+
+- Six laps were not reached. Three laps with the landing were flown three times that day.
+- The 40th had been refused once and then stood switched on for 2 min before it flew.

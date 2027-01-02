@@ -13,7 +13,7 @@ The [flight log](sim/flight-log.md) tells what happened when. [sim2real-gaps.md]
 3. **Play back the real recordings.** Feed the last flights, the failed ones first, through the changed code: corners, filter, limits. This found more than any number of simulated flights. Repeat it with the pictures taken at slightly different times: one fault came up in 14 of 360 such runs and ended the first real flight.
 4. **Ask of every rule that ends a flight: what if the vehicle's own height is a metre wrong, and the range is missing for 0.4 s?** Both happen in ordinary laps. `sim/scripts/replay_limits.py --worse` asks it of every real flight you have logged. Its first run found three more such rules.
 5. **Change one thing per flight**, and say before the flight which one.
-6. **Fly with a full battery.** The vehicle with the camera hovers at 80 to 84 % motor duty. A battery that has hovered once is not enough for laps.
+6. **No laps on a weak battery.** Its voltage before take-off does not tell, its fall in the hover does. Of 26 flights, 8 of 12 on batteries that fell by over 360 mV ended in a crash or a spin, 0 of 14 on the others ([all flights compared](sim/all-flights.md)). Mark the batteries. **Fly with a full battery.** The vehicle with the camera hovers at 80 to 84 % motor duty. A battery that has hovered once is not enough for laps.
 7. **Load everything first**, then put the battery in. The links may take 10 to 30 s to settle, and the flight tool watches them.
 8. **Battery first, then the place.** The pilot puts the battery in with the vehicle in the hand, and then sets it down at the take-off mark, facing the gate. Never ask for it the other way round: a vehicle without a battery has no business at the mark, and plugging one in there moves it.
 9. **Only then ask for the approval.** All of the above comes first, the links too: the tool checks links and battery from the moment the battery is in. The pilot puts the battery in, sets the vehicle down, steps away and gives the approval: one message, no questions in between. The tool then takes off at once, or refuses at once. Whoever has said "take off" is standing by a vehicle that may start at any moment. One that starts half a minute later is more dangerous than one that does not start: a word that comes while the links are bad is refused and not kept.
@@ -78,7 +78,8 @@ What the pilot had to say more than once. Each of these wasted a battery, time o
 
 1. Say at once what happened and that the battery can come out. Analyse afterwards.
 2. Keep the recording: telemetry, pictures, the view from outside.
-3. Find the moment where estimate and pictures part, or where a rule ended the flight. Say what is measured and what is guessed.
-4. Make the recording into a test that fails, then mend it.
-5. Look for the same mistake in the other direction and in the other paths. The height rule failed upwards, then higher up, then downwards: three flights for one thought.
-6. Add it to this page, in both languages.
+3. Put it beside all earlier flights with `sim/scripts/flight_table.py`. Looking at one flight alone, you do not notice what keeps happening.
+4. Find the moment where estimate and pictures part, or where a rule ended the flight. Say what is measured and what is guessed.
+5. Make the recording into a test that fails, then mend it.
+6. Look for the same mistake in the other direction and in the other paths. The height rule failed upwards, then higher up, then downwards: three flights for one thought.
+7. Add it to this page, in both languages.
