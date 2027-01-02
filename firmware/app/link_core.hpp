@@ -71,7 +71,7 @@ public:
         float stick_ceiling_m = 1.6f;
         float stick_doubt_m = 0.3f;         // a range this much below the ceiling, or any above the floor, says the estimate is wrong, not the height:
                                             // over a stool and a bed it was up to 0.7 m off (hardware, 2026-12-31: ended 1.0 m up, "1.6"; 2027-01-02: 1.1 m up, "1.7") ...
-        uint32_t stick_heard_ms = 400;      // ... and has said so this lately: over a stool and behind it the range fails for 0.1 to 0.4 s
+        uint32_t stick_heard_ms = 1000;     // ... and has said so this lately: over a stool and behind it the range fails for 0.1 to 0.6 s
         float stick_far_m = 5.0f;           // ... unless the estimate is above this: then it is good for nothing. Behind a gate the range failed for 0.6 s, the
                                             // estimate went 0.9 m up in 1 s, and on to 2.4 m in six passes at 0.6 to 0.9 m (hardware, 2027-01-02)
         float stick_max_speed = 2.0f;       // [m/s] estimated horizontal speed limit of stick mode

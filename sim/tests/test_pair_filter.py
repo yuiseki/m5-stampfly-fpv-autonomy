@@ -419,7 +419,9 @@ def test_a_stray_range_does_not_land_it_where_the_corners_say_it_is_high():
     f = make_filter(CFG)
     f.go_on = True
     place = lambda h, age: SimpleNamespace(p=np.array([-0.56, 0.09, f.hgate - h]), age=age)     # noqa: E731
-    telem = lambda tof, own: SimpleNamespace(tof_bottom_mm=tof, pos=(0.0, 0.0, -own), att=(0.0, 0.0, 0.0))     # noqa: E731
-    for h, age, own, lands in ((1.04, 0.1, 0.0, False), (1.04, 0.9, 0.0, True), (0.25, 0.1, 0.24, True), (0.25, 0.1, 0.0, True)):
-        why = Limits(SimpleNamespace(filter=f, state=lambda t=None, s=place(h, age): s))(0.0, telem(69, own))
+    telem = lambda own, tof=150: SimpleNamespace(tof_bottom_mm=tof, pos=(0.0, 0.0, -own), att=(0.0, 0.0, 0.0))     # noqa: E731
+    for h, age, own, lands in ((1.04, 0.1, 0.0, False), (1.04, 1.2, 0.0, False), (1.04, 1.8, 0.0, True), (0.25, 0.1, 0.24, True), (0.25, 0.1, 0.0, True)):
+        why = Limits(SimpleNamespace(filter=f, state=lambda t=None, s=place(h, age): s))(0.0, telem(own))
         assert (why is not None and "too low" in why) == lands, (h, age, own, why)
+    low = Limits(SimpleNamespace(filter=f, state=lambda t=None: place(1.04, 1.8)))      # 3 to 7 cm is no range at all: it ends nothing at once
+    assert low(0.0, telem(0.0, 57)) is None and low(0.5, telem(0.0, 69)) is None and "too low" in low(1.1, telem(0.0, 57))

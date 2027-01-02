@@ -143,6 +143,7 @@ scripts/build.sh xiao    && scripts/flash.sh xiao
 | [dashboard/](dashboard/README.ja.md) | Raspberry Pi の小さな画面に出す、映像とテレメトリ。部品表もある |
 | [docs/flying.ja.md](docs/flying.ja.md) | ESP-NOW での飛ばし方、操縦の方式、安全の仕組み、作者が変えた設定 |
 | [docs/field.ja.md](docs/field.ja.md) | Raspberry Pi で場所を選ばず飛ばす構成、出先での書き込み、無線の問題 |
+| [docs/pitfalls.ja.md](docs/pitfalls.ja.md) | **飛ばす前に毎回読む。** 実機で飛ばして初めて分かったことと、先に確かめておけば防げた点検 |
 | [docs/sim/gate-state.ja.md](docs/sim/gate-state.ja.md) | 方式 (角の検出、状態推定、方策) と、訓練と飛行の手順 |
 | [docs/sim/corner-laps.ja.md](docs/sim/corner-laps.ja.md) | ゲートの角だけで 3〜7 周して着陸する方式。機体のファームウェアを動かすシミュレーターでの結果。実機では 3 回飛ばし、1 回は 3 周して着陸、1 回は 1 回くぐった後に墜落、1 回は 2 周で終わった |
 | [docs/sim/plan-results.ja.md](docs/sim/plan-results.ja.md) | 障害を 1 つずつ入れた 62 件の試験。計算機上と、機体のファームウェアを動かすシミュレーターでの結果と、どこから崩れるか |

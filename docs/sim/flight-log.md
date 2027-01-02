@@ -436,7 +436,7 @@ Changed after it, together, and not flown yet:
 - Twelfth, policy `state_pair28b`, `--laps 6 --aside -0.025`: three laps, six passes, at 1.6, 4.3, 8.0, 11.2, 14.4 and 17.3 s, by the filter at most 3 cm beside the middle in five of them and 11 cm in the second, and at most 9 cm in height. Then
   down in front of the first gate.
 - Two starts were refused that morning: once the vehicle answered only 10 to 14 of 15 pings for 25 s, once the camera's pictures did not arrive for 25 s after the battery went in. Both pass by themselves, we do not know why they
-  happen. `--link-wait 120` waits longer.
+  happen.
 
 ### Thirteenth to sixteenth flight (the 28th to 31st, 2027-01-02), the same two gates
 

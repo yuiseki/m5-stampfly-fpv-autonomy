@@ -407,7 +407,7 @@ def test_it_does_not_take_off_on_a_bad_link(tmp_path, monkeypatch, capsys):
     go, link, log = tmp_path / "go", FlightLink(battery_mv=4200), fly_policy.Log(tmp_path / "b.csv")
     monkeypatch.setattr(fly_policy, "link_trouble", lambda *_: "telemetry 12/s")
     threading.Timer(0.1, go.touch).start()
-    assert fly_policy.fly(fast_args(tmp_path, "--wait-for", str(go), "--link-wait", "0.1"), link, FakePilot(), LiveFrames(), log, [0]) == 2
+    assert fly_policy.fly(fast_args(tmp_path, "--wait-for", str(go)), link, FakePilot(), LiveFrames(), log, [0]) == 2
     assert link.calls == [] and "telemetry 12/s" in capsys.readouterr().out
     log.close()
 

@@ -125,7 +125,6 @@ def parse_args(argv=None):
     ap.add_argument("--i-have-approval", action="store_true")
     ap.add_argument("--wait-for", metavar="FILE", help="load everything, then wait until this file exists (it is removed) "
                     "and take off at once if both links are good: nobody should stand waiting for a takeoff")
-    ap.add_argument("--link-wait", type=float, default=25.0, help="[s] after the approval: wait this long for good links, then refuse")
     ap.add_argument("--wait-timeout", type=float, default=1800.0, help="[s] with --wait-for: give up after this")
     return ap.parse_args(argv)
 
@@ -344,12 +343,25 @@ def hover_duty(samples, window=2.0):
     return statistics.median(d for t, d in samples if t >= samples[-1][0] - window)
 
 
-def settled_links(link, frames, patience=25.0, stop=lambda: False, check=None):
-    """link_trouble() again and again: camera and vehicle need some seconds after the battery is in, and the pilot is not to count them."""
-    check, t0 = check or link_trouble, time.monotonic()
-    while (why := check(link, frames)) and time.monotonic() - t0 < patience and not stop():
-        print("not yet:", why, flush=True)
-    return "interrupted" if stop() else why
+def wait_for_word(given, check, timeout=1800.0, stop=lambda: False, fresh=6.0, clock=time.monotonic, sleep=time.sleep, say=None):
+    """Until the approval is given, check the links again and again and say how they are. Only after two good checks in a row does it say READY
+    TO ASK: then the pilot may be asked. With the word it takes off at once (None) when the last check was good, else the word is refused
+    at once (why): whoever has given it must not stand beside a vehicle that takes off half a minute later. check(): None if all is well."""
+    say = say or (lambda m: print(m, flush=True))
+    t0, good, last, told = clock(), 0, None, None
+    while not given():
+        if stop() or clock() - t0 > timeout:
+            return "interrupted" if stop() else "no word came"
+        why = check()
+        last, good = clock(), 0 if why else good + 1
+        now = f"NOT YET: {why}" if why else "READY TO ASK: links and battery are good" if good >= 2 else None
+        if now and now != told:
+            say(now)
+            told = now
+        sleep(0.05)
+    if good >= 2 and clock() - last < fresh:
+        return None
+    return check() or None
 
 
 def height_left(t, target, seen, centre=None):
@@ -391,13 +403,22 @@ def fly(a, link, pilot, frames, log, interrupts, tracker=None):
         go, t0 = Path(a.wait_for), time.monotonic()
         go.unlink(missing_ok=True)                     # one left over from before is no approval
         print("ready, waiting for", go, flush=True)
-        while not go.exists():
-            if interrupts[0] or time.monotonic() - t0 > a.wait_timeout:
-                print("not started")
-                return 1
-            time.sleep(0.02)
-        go.unlink()
-        why = settled_links(link, frames, a.link_wait, lambda: interrupts[0] > 0)
+
+        def check():
+            t = link.telem
+            if t is None or (age := link.telem_age() if hasattr(link, "telem_age") else 0.0) is None or age > 1.0:
+                time.sleep(0.2)
+                return "the vehicle is off"
+            if t.battery_mv < a.min_start_bat * 1000:
+                return f"battery {t.battery_mv / 1000:.2f} V"
+            if t.state_name != "IDLE_GROUND" or t.armed:
+                return f"the vehicle is {t.state_name}"
+            return link_trouble(link, frames)
+        why = wait_for_word(go.exists, check, a.wait_timeout, lambda: interrupts[0] > 0)
+        go.unlink(missing_ok=True)
+        if why in ("no word came", "interrupted"):
+            print("not started:", why)
+            return 1
         if why:
             print("refused:", why)
             return 2
@@ -427,7 +448,7 @@ def fly(a, link, pilot, frames, log, interrupts, tracker=None):
     if t.state_name != "IDLE_GROUND" or t.armed or t.battery_mv < a.min_start_bat * 1000:
         print(f"refused: need IDLE_GROUND, disarmed, battery >= {a.min_start_bat:.2f} V (--min-start-bat)")
         return 2
-    for n in (3, 2, 1):
+    for n in () if a.wait_for else (3, 2, 1):         # the word has been given: now
         print(f"takeoff in {n}", flush=True)
         if wait(lambda t: False, 1.0) != "timeout":
             print("cancelled before takeoff")

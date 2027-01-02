@@ -20,6 +20,8 @@ What has gone wrong on the real vehicle so far, with causes, is in the [flight l
 
 ## Before you fly a policy
 
+First go through the list in [pitfalls.md](../pitfalls.md#before-a-flight).
+
 Measure:
 
 - The mass with the battery in. A kitchen scale will do. Write it into `configs/vehicle/`.

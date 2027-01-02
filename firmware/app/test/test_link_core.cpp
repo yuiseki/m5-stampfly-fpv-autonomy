@@ -957,7 +957,7 @@ void test_a_height_that_the_range_contradicts_does_not_end_the_sticks()
         v.sticks(v.last + 20000u, {5, true, c.alt, 0.0f, c.range});
         assert(v.on_sticks() == c.goes_on && !(v.core.flags() & SFA_TF_STICK_INHIBIT) == c.goes_on);
     }
-    struct { int missing; bool goes_on; } gaps[] = {{1, true}, {18, true}, {30, false}};      // rows of 20 ms without a range in between, as behind a gate's stool
+    struct { int missing; bool goes_on; } gaps[] = {{1, true}, {18, true}, {45, true}, {60, false}};      // rows of 20 ms without a range in between, as behind a gate's stool
     for (auto& c : gaps) {
         Vehicle v(1000000u);
         for (int i = 0; i < 10; i++) v.sticks(v.last + 20000u, {5, true, 1.7f, 0.0f, 0.9f});

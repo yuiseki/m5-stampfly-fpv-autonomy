@@ -143,6 +143,7 @@ We do not publish the weights of the corner network and the policy that flew. We
 | [dashboard/](dashboard/README.md) | Live view and telemetry on a small screen of a Raspberry Pi, with its bill of materials |
 | [docs/flying.md](docs/flying.md) | Flying over ESP-NOW, the control modes, the safeguards, the settings we changed |
 | [docs/field.md](docs/field.md) | Flying anywhere with a Raspberry Pi, flashing in the field, radio problems |
+| [docs/pitfalls.md](docs/pitfalls.md) | **Read before every flight.** What only the real vehicle showed, and the checks that would have saved the flight |
 | [docs/sim/gate-state.md](docs/sim/gate-state.md) | The method: corners, state estimate, policy. How to train it and fly it |
 | [docs/sim/corner-laps.md](docs/sim/corner-laps.md) | Three to seven laps and a landing on the gate's corners alone, on the vehicle's firmware in the simulator. Flown three times: once three laps and a landing, once a crash after the first pass, once two laps |
 | [docs/sim/plan-results.md](docs/sim/plan-results.md) | 62 cases with one fault at a time, on the computer and on the vehicle's firmware in the simulator: what they found, and where the flight begins to go wrong |

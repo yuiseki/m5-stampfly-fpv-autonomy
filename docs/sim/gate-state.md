@@ -124,7 +124,7 @@ The vehicle takes off and climbs to the height of the gate's centre while it loo
 
 It lands without going to the gate if it is not sure of its position within `--find-timeout` seconds, if the battery is below 3.75 V in hover (`--min-hover-bat`), or if the motors need more than 83 % just to hover (`--max-hover-duty`).
 
-With `--wait-for <file>` it loads everything and waits. When that file appears, it checks the links and the video for 2 seconds, counts down from 3 and takes off. If they are not good yet it waits up to `--link-wait` seconds (25 by default). This keeps the time short between a person stepping away and the take-off.
+With `--wait-for <file>` it loads everything and waits. While it waits it checks the links, the video and the battery again and again, and prints `READY TO ASK` once two checks in a row were good: only then is the pilot asked. When the file appears it takes off at once, or, if the links have become bad, refuses at once. Nobody is to stand beside a vehicle that takes off half a minute after the word.
 
 Results are in the [flight log](flight-log.md).
 
