@@ -424,3 +424,16 @@ Changed after it, together, and not flown yet:
 - Tenth, the policy of the seventh flight: six laps, through the gate at 1.9, 9.1, 14.5, 21.5, 28.3 and 34.7 s, by the filter within 6 cm of its middle across and 8 cm in height, and down in front of it. Its highest point was 1.23 m by the
   filter (1.70 m with the duvet). It swung out to 0.8 to 1.2 m.
 - Between the ninth and the tenth a start was refused: for 25 s after the battery went in the camera's pictures did not arrive well. Later they did, at 41 a second.
+
+### Eleventh and twelfth flight (the 26th and 27th, 2027-01-02): two gates side by side
+
+- A second gate of the same milk cartons, on the same kind of stool, 0.80 m to the right of the first and 0.13 m lower. Out through the first, round to the right, back through the second. The gates look the same and the corner network does not
+  tell them apart: the filter takes every corner for the gate it expects it on (`pair_filter.py`, setup `pair_corners_treadmill`).
+- Before: 48 flights of three laps (six passes) on the firmware, with a scan of the room as the camera's picture: 43 made all six passes, 38 of them landed as well. Two flaws were mended by the seeds of these same flights, so it may be less.
+- Eleventh: it hovered in front of the gates for 6 s and landed, with both gates in full view and all eight kinds of corners found. Low down, right after the take-off, the first corners in view were taken for the wrong ones, and put it
+  behind the gates, where the filter looks at no picture. The recording played back with the pictures taken at slightly different times gave the same in 14 of 360 runs. Now, before the policy flies, a place more than 0.5 m from where it was
+  put down makes the filter begin again: 0 of 360.
+- Twelfth, policy `state_pair28b`, `--laps 6 --aside -0.025`: three laps, six passes, at 1.6, 4.3, 8.0, 11.2, 14.4 and 17.3 s, by the filter at most 3 cm beside the middle in five of them and 11 cm in the second, and at most 9 cm in height. Then
+  down in front of the first gate.
+- Two starts were refused that morning: once the vehicle answered only 10 to 14 of 15 pings for 25 s, once the camera's pictures did not arrive for 25 s after the battery went in. Both pass by themselves, we do not know why they
+  happen. `--link-wait 120` waits longer.
