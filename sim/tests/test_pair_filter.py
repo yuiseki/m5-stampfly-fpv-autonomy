@@ -383,4 +383,31 @@ def test_pictures_that_agree_on_a_place_are_believed_more_than_a_height_it_is_su
         if i == 74:
             s = f.state(t)
             assert s.p == pytest.approx(place, abs=0.08) and s.age < 0.15
-    assert f.state(1.8).p == pytest.approx(place, abs=0.08)
+    s = f.state(1.8)                                     # the range goes on saying otherwise: in between, much nearer to the pictures
+    assert s.p[:2] == pytest.approx(place[:2], abs=0.05) and s.p[2] == pytest.approx(place[2], abs=0.10)
+
+
+def test_corners_seen_well_from_the_side_count():
+    """Round the post the gate is seen at 20 to 30 deg from its plane. Trained on both gates the network finds its corners there; refused, the
+    place was 0.4 m behind and the vehicle flew into the clothes (2027-01-02 13:40)."""
+    f = make_filter(CFG)
+    f.use_velocity = True
+    place, yaw = np.array([-0.24, -0.72, 0.0]), math.radians(62)
+    cam_R = body_rot(0.0, 0.0, yaw) @ camera_rot(math.radians(-12), 0.0)
+    uv, z = GC.project(FRONT, place + body_rot(0.0, 0.0, yaw) @ np.asarray(CFG["vehicle"]["camera"]["position"]), cam_R, CAM)
+    use = (z > 0.1) & (uv > 10).all(1) & (uv < [629, 469]).all(1)
+    assert use.sum() >= 6
+    use[np.flatnonzero(use)[5:]] = False                      # (with six it would go over to what the pictures alone say)
+    f.telemetry(0.0, np.array([0.0, 0.0, yaw]), np.zeros(3), H1, tof=H1)
+    f.telemetry(0.02, np.array([0.0, 0.0, yaw]), np.zeros(3), H1, tof=H1)
+    f.frame(0.02, uv, use)                                    # (starts where it was put down)
+    f.x[:] = 0.0
+    f.x[:3], f.x[PSI], f.x[9], f.x[7] = place + [-0.08, 0.06, 0.0], 0.0, 0.8, math.radians(-12)
+    f.C[:] = np.diag(np.r_[np.full(3, 0.10), np.full(3, 0.1), math.radians(2), np.full(7, 0.02)] ** 2)
+    f.go_on, f.last_fix, f.whose = True, -0.7, np.zeros(8, bool)
+    for i in range(2, 30):
+        t = 0.02 * i
+        f.telemetry(t, np.array([0.0, 0.0, yaw]), np.zeros(3), H1, tof=H1)
+        f.frame(t, uv + np.random.default_rng(i).normal(0, 2.0, uv.shape), use)
+    s = f.state(0.58)
+    assert s.age < 0.1 and s.p == pytest.approx(place, abs=0.05)

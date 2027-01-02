@@ -153,6 +153,7 @@ class GateFilter:
         self.hgate = gate_height if gate_height is not None else (
             t["height"] + cc["gate_inner"] / 2 + cc["gate_border"] if cc.get("gate_stand") == "table" else cc["gate_height"])
         self.pixel_std, self.gate_sigma = pixel_std, gate_sigma
+        self.beside = BESIDE
         # over a table that carries the gate the vehicle's downward sensor measures the table, and its height and
         # climb rate go wrong with it: within this distance of the gate's plane [m] the climb rate is not used, and the
         # range is either to the floor or to the table's top, whichever agrees with the height so far
@@ -779,7 +780,7 @@ class GateFilter:
             if t - self.last_fix > AGAIN:
                 ok &= ~self._edge_on(EDGE_ON)
             if self.careful or t - self.last_map < MAP_FRESH:             # its corners lie on two lines there
-                ok &= ~self._edge_on(BESIDE)
+                ok &= ~self._edge_on(self.beside)
             if ok.sum() < 2:                                             # one corner alone can be anything
                 return
             # two of the four things it takes for corners fit by chance, and after a second without any the position jumped by 0.4 m
@@ -988,7 +989,7 @@ class GateFilter:
             far = np.linalg.norm(r[0] - self.x[:3]) > 0.3 or abs(_wrap(r[1] - self.x[PSI])) > np.radians(25)
             # one image alone has a mirror twin: it does not count against a filter that explains most of the corners
             self.elsewhere = self.elsewhere + 1 if far and self.used < 0.7 * use.sum() else 0
-            if self.careful and self.go_on and r[4] < SURELY and (np.linalg.norm(r[0][:2] - self.x[:2]) > 0.6 or abs(self.x[PU]) < BESIDE * abs(self.x[PV])):
+            if self.careful and self.go_on and r[4] < SURELY and (np.linalg.norm(r[0][:2] - self.x[:2]) > 0.6 or abs(self.x[PU]) < self.beside * abs(self.x[PV])):
                 self.elsewhere = 0                     # it reckons better than that: those are not this gate's corners, or its other side's
             if self.elsewhere and t - self.last_fix > 1.0 and t - self.last_map > MAP_KNOWS:         # it had not seen the gate for a while and drifted: over to where the
                 self._start_from(t, r)                             # images put it, without a moment of knowing nothing in between

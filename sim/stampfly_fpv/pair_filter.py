@@ -28,7 +28,9 @@ class PairFilter(GateFilter):
         self.P = self.P_rear = None
         self.faced, self.alike = None, []          # alike: where single pictures put it, from where it is
         self.strayed, self.put_down = 0, tuple(cfg["course"].get("put_down", (-1.05, 0.0)))
-        super().__init__(cfg, **kw)
+        # on three real flights played back, with a network taught on both gates: its corners are 4 to 6 px off, and good at 14 deg from the plane too
+        super().__init__(cfg, **{"pixel_std": 6.0, **kw})
+        self.beside = 0.25
         self.hgate, self.top_height = self.hgate + p["drop"], self.top_height + p["drop"]        # the first is the higher one
         self.bar = (*self.bar[:2], self.bar[2] + p["drop"])
 
