@@ -42,7 +42,15 @@ Even in straight flight this vehicle runs motors 1 and 3 faster, against somethi
 
 Of 59 passes of the two gates, about 6 were more than 8 cm below the centre and none more than 8 cm above it. On weak batteries the mean pass was 2.5 cm low.
 
-`--above 0.04` aims 4 cm higher. It has not flown on the real vehicle. The comparison in simulation is below.
+`--above 0.04` aims 4 cm higher. It has not flown on the real vehicle. The comparison in simulation (the same 12 flights each time, six laps = 12 passes, motors and turning strength varied):
+
+| aimed above the centre | all 12 passes and landed | passes, of 144 | touched a gate's frame | touched a gate's stand |
+|---|---|---|---|---|
+| 0 cm | 1 of 12 | 71 | 7 | 0 |
+| 4 cm | 5 of 12 | 94 | 0 | 2 |
+| 7 cm | 4 of 12 | 88 | 0 | 2 |
+
+Aiming higher helped, and 7 cm was no better than 4 cm. With 4 cm, four more flights finished and none that had finished was lost. Twelve flights are few: four out of four can still be chance (1 in 8, two-sided). More than half still fail with 4 cm, so this is not the whole answer. One of the twelve never got to the first gate, at any height.
 
 ## 4. About one second without pictures is all it can stand
 
