@@ -22,7 +22,7 @@ Through the bridge the computer receives the StampFly's telemetry (50 Hz) and se
 - Unplug the StampFly's USB cable before flying.
 - When no message arrives for 0.3 s the vehicle hovers where it is, and after 2 s it lands. The motors stop only on an emergency command, a crash or a flip, because stopping them in the air drops the vehicle.
 - With velocity commands the ceiling is 1.2 m. There, climb commands become 0.
-- With sticks or guidance the vehicle goes back to position hold by itself when its estimated height is above 1.6 m, or below 0.2 m for 1.5 s, when its estimated horizontal speed exceeds 2 m/s, or when no such message arrives for 0.1 s.
+- With sticks or guidance the vehicle goes back to position hold by itself when its estimated height is above 1.6 m (up to 5 m not as long as the downward range has been under 1.3 m within the last 0.4 s), or below 0.2 m for 1.5 s, when its estimated horizontal speed exceeds 2 m/s, or when no such message arrives for 0.1 s.
 - `fly_hover.py` lands when the range to the floor leaves its limits, when the estimated position moves too far, or when the battery gets low. Ctrl-C lands, a second Ctrl-C is an emergency stop.
 
 These safeguards rely on the vehicle's own estimate. They did not help when that estimate was wrong ([flight log](sim/flight-log.md#flight-2)).

@@ -144,3 +144,16 @@ def test_turning_deep_behind_or_before_the_gates_costs(env):
         assert float(plain - dear) == pytest.approx(0.5 * 0.2, abs=0.01)
     s = put(env, env.reset(jax.random.PRNGKey(0)).replace(gate=jnp.asarray(1)), 0, (0.5, -0.4, 0.0))
     assert float(env.step(s, hover(env, s))[1]) == pytest.approx(float(far.step(s, hover(env, s))[1]), abs=1e-6)
+
+
+def test_sinking_fast_costs_and_climbing_does_not():
+    """reward.sink: the vehicle has hardly more lift than its weight; what sinks at 0.5 m/s it cannot catch before the lower bar
+    (2027-01-02 16:09)."""
+    def r_at(sink, vz):
+        e = Env(config.load(overrides=PAIR + [f"reward.sink={sink}", "reward.sink_from=0.25", "randomize.push_rate=0.0"]), randomize=False)
+        s = e.reset(jax.random.PRNGKey(0))
+        s = s.replace(body=s.body.replace(vel=jnp.array([0.0, 0.0, vz])))
+        return float(e.step(s, jnp.zeros(4))[1])
+    cost = {vz: r_at(0.0, vz) - r_at(2.0, vz) for vz in (-0.6, 0.1, 0.45, 0.65)}
+    assert cost[-0.6] == pytest.approx(0.0, abs=1e-5) and cost[0.1] == pytest.approx(0.0, abs=1e-2)
+    assert 0.0 < cost[0.45] < cost[0.65]

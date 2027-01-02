@@ -950,7 +950,8 @@ void test_a_height_that_the_range_contradicts_does_not_end_the_sticks()
                                                           {1.61f, 1.15f, true}, {1.61f, 1.25f, true},          // 2027-01-02: 1.69 by its own, 1.11 by the range
                                                           {1.61f, 1.35f, false}, {1.61f, 1.6f, false},         // over a bed, over the floor: so high
                                                           {1.61f, 0.0f, false}, {1.61f, 0.05f, false},         // no range, a stray one
-                                                          {1.61f, std::nanf(""), false}, {2.41f, 0.89f, false}};
+                                                          {1.61f, std::nanf(""), false}, {2.41f, 0.82f, true},     // 2027-01-02 16:06: 0.85 m up, "2.4"
+                                                          {4.9f, 0.89f, true}, {5.1f, 0.89f, false}};
     for (auto& c : cases) {
         Vehicle v(1000000u);
         v.sticks(v.last + 20000u, {5, true, c.alt, 0.0f, c.range});

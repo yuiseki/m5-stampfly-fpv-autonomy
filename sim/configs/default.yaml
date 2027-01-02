@@ -82,6 +82,8 @@ reward:
   cone_len: 0.6                 # [m] "close in front"
   cone_wide: 0.5                # [m] ... and no farther than this off the axis (the way round passes outside)
   swing: 0.0                    # loop: per step, per metre the vehicle is farther out than swing_from on the side it goes round
+  sink: 0.0                     # per step, per m/s the vehicle sinks faster than sink_from: with little lift to spare it cannot catch itself
+  sink_from: 0.25               # [m/s]
   swing_from: 0.6               # [m] to the side of the gate's centre
 
 estimator:                      # errors of the estimated state a state policy sees (Env.state_obs), when randomised

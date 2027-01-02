@@ -764,6 +764,7 @@ class Env:
              - rw.get("stop", 0.0) * stopping * jnp.sum(s1.body.vel ** 2)
              - rw.get("time", 0.0) * ~through
              - rw.get("cone", 0.0) * cone
+             - rw.get("sink", 0.0) * jnp.maximum(s1.body.vel[2] - rw.get("sink_from", 0.25), 0.0)
              - (rw.get("wrong_turn", 0.0) * self.wrong_turn(p1, e[2] - gy) if self.loop else 0.0)
              - (rw.get("swing", 0.0) * ~through * jnp.maximum(self.loop_side * p1[1] - rw.get("swing_from", 0.6), 0.0) if self.loop else 0.0)
              - (rw.get("reach", 0.0) * ~through * jnp.maximum(jnp.abs(p1[0]) - rw.get("reach_from", 0.6), 0.0) if self.pair else 0.0)      # how deep it turns
