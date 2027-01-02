@@ -51,7 +51,7 @@ The vehicle's own height is the least reliable number on board when there are st
 
 | What we saw | Cause | Now |
 |---|---|---|
-| The start was refused: hardly any pictures, or 10 to 14 of 15 pings answered | It happens in the first 10 to 30 s after the battery goes in and passes by itself. We do not know why | Wait for it before asking the pilot. Do not look for a fault in where things stand |
+| The start was refused: hardly any pictures, or 10 to 14 of 15 pings answered | It happens in the first 10 to 30 s after the battery goes in and passes by itself. We do not know why | The tool watches it, and refuses the take-off if it is still bad when the approval comes. Do not look for a fault in where things stand |
 | In the evening the pictures are as bright as at noon, but less sharp | Automatic exposure, up to one frame (24 ms) | Switch all lights on, and compare brightness and grain with a flight that worked |
 
 ## How we fooled ourselves
@@ -60,6 +60,19 @@ The vehicle's own height is the least reliable number on board when there are st
 - **"Simulated with the new firmware" was not true.** The simulator had not been built again.
 - **A count can be wrong.** At a crash the heading jumps, and our count took that for a pass: 12 instead of 11. Count only while the state is `FLYING`, and look at the video.
 - **We blamed the place first.** "Nothing has changed since yesterday" was right, and the fault was in our code. Look at your own last changes before you ask the pilot to move anything.
+
+## Asking something of the pilot
+
+What the pilot had to say more than once. Each of these wasted a battery, time or trust.
+
+- **The battery is running down.** While it is connected, no looking things up, no analysis, no writing. If the pilot wants to fly again on the next battery, the analysis waits.
+- **After landing, the first answer says three things:** whether the battery may come out, its voltage, and what happened. Analysis comes after that.
+- **Say first whether USB is needed.** Whether the firmware changes decides what the pilot has to do.
+- **Do not ask for what a person cannot do:** count seconds, hold still, move the vehicle at a given speed. Waiting is the software's work.
+- **Do not ask what you can find out.** USB connections, voltage, how busy the radio channel is and where the vehicle stands are in a command or in a recording.
+- **What cannot change is a premise.** The camera board, its cable and antenna, the floor, the furniture, the gate's material and colour. "Take it off" and "use another" are not answers.
+- **Do not suspect broken parts or their placing first.** Propellers, motors, heat, the air conditioner, interference and places were blamed again and again, and it was mostly our own code or settings. A vehicle that flew through the gate is not broken. If you do suspect one, show a measured value first.
+- **Not one patch per failure.** Each patch broke something else, until a vehicle that had flown two laps could not fly one. Put the failure next to a good flight, check against all recordings, then change once.
 
 ## After a failed flight
 
