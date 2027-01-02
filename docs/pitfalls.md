@@ -16,7 +16,7 @@ The [flight log](sim/flight-log.md) tells what happened when. [sim2real-gaps.md]
 6. **Fly with a full battery.** The vehicle with the camera hovers at 80 to 84 % motor duty. A battery that has hovered once is not enough for laps.
 7. **Load everything first**, then put the battery in. The links may take 10 to 30 s to settle, and the flight tool watches them.
 8. **Battery first, then the place.** The pilot puts the battery in with the vehicle in the hand, and then sets it down at the take-off mark, facing the gate. Never ask for it the other way round: a vehicle without a battery has no business at the mark, and plugging one in there moves it.
-9. **Only then ask for the approval.** All of the above comes first, the links too: battery in, vehicle at its mark, wait for the tool's `READY TO ASK`, ask, and take off within a second of the answer. Whoever has said "take off" is standing by a vehicle that may start at any moment. One that starts half a minute later is more dangerous than one that does not start: a word that comes while the links are bad is refused and not kept.
+9. **Only then ask for the approval.** All of the above comes first, the links too: the tool checks links and battery from the moment the battery is in. The pilot puts the battery in, sets the vehicle down, steps away and gives the approval: one message, no questions in between. The tool then takes off at once, or refuses at once. Whoever has said "take off" is standing by a vehicle that may start at any moment. One that starts half a minute later is more dangerous than one that does not start: a word that comes while the links are bad is refused and not kept.
 
 ## What went wrong, and why
 
