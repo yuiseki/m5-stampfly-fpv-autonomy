@@ -26,6 +26,7 @@ class PairFilter(GateFilter):
         self.pair = p = cfg["course"]["pair"]
         self.at, self.other, self.whose = 0, np.array([0.0, p["side"] * p["apart"], p["drop"]]), np.zeros(8, bool)
         self.P = self.P_rear = None
+        self.faced = None
         self.strayed, self.put_down = 0, tuple(cfg["course"].get("put_down", (-1.05, 0.0)))
         super().__init__(cfg, **kw)
         self.hgate, self.top_height = self.hgate + p["drop"], self.top_height + p["drop"]        # the first is the higher one
@@ -114,7 +115,9 @@ class PairFilter(GateFilter):
         From there on every corner has its gate, as in flight."""
         _, att, _, height, *_ = self._at(t)
         x, sd = np.zeros(N), np.full(N, 0.3)
-        x[:3], x[PSI], x[K] = [*self.put_down, self.hgate - height], _wrap(-att[2]), 0.8
+        if self.faced is None:
+            self.faced = _wrap(-att[2])                                           # (the vehicle's own heading then, for a start in the air too)
+        x[:3], x[PSI], x[K] = [*self.put_down, self.hgate - height], self.faced, 0.8
         x[[MP, MR]] = MOUNT
         sd[[PU, PV, PW, PSI]] = *self.PUT_SD, 0.08, self.PUT_TURNED
         sd[[MP, MR]], sd[K], sd[[BX, BY]], sd[[AX, AY]] = MOUNT_SD, 0.25, FLOW_SD, PULL_SD if self.careful else 0.0
@@ -138,6 +141,20 @@ class PairFilter(GateFilter):
         aside = self.used >= 4 and abs(self.x[PV] + self.other[1]) < abs(self.x[PV])
         self.strayed = self.strayed + 1 if aside else 0
         if self.strayed >= self.STRAYED:
-            tel, n = self.tel, self.restarts + 1
-            self.reset()
-            self.tel, self.restarts, self.mount_known, self.strayed = tel, n, None, 0
+            self._again()
+
+    WANDERED, TURNED = 0.5, math.radians(25)        # [m], [rad] from how it was put down: farther it does not get before the policy flies
+
+    def _frame(self, t, uv, use):
+        """Low down the first corners in view may be the second gate's, and put it behind the gates, where it looks at no picture any more:
+        there it stayed for 11 s with both gates in full view (2027-01-02 11:13). Before the policy flies it cannot be there."""
+        super()._frame(t, uv, use)
+        if self.x is None or self.go_on or self.at:
+            return
+        if np.abs(self.x[:2] - self.put_down).max() > self.WANDERED or abs(_wrap(self.x[PSI] - self.faced)) > self.TURNED:
+            self._again()
+
+    def _again(self):
+        tel, n = self.tel, self.restarts + 1
+        self.reset()
+        self.tel, self.restarts, self.mount_known, self.strayed = tel, n, None, 0

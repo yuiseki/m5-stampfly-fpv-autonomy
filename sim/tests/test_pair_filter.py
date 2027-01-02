@@ -337,3 +337,25 @@ def test_it_begins_from_where_it_was_put_down_whatever_half_of_which_gate_the_ne
     s = f.state(t)
     assert np.linalg.norm(s.p[:2] - place[:2]) < 0.10 and abs(math.remainder(s.yaw - yaw, 2 * math.pi)) < math.radians(5)
     assert s.age < 0.1 and s.std[:3].max() < 0.05
+
+
+@pytest.mark.parametrize("wrong", [(0.18, 1.01, 31.0), (-0.95, 0.9, 5.0), (-1.05, 0.15, 40.0)])
+def test_before_the_policy_flies_it_does_not_stay_where_it_cannot_be(wrong):
+    """Low down the first corners in view were the second gate's: it took itself for behind the gates, where it looks at no picture, and
+    for 11 s both gates in full view changed nothing (2027-01-02 11:13)."""
+    f = make_filter(CFG)
+    f.use_velocity = True
+    place, h = np.array([-1.12, 0.10, 0.0]), H1
+    cam = place + np.asarray(CFG["vehicle"]["camera"]["position"])
+    uv, z = GC.project(FRONT, cam, camera_rot(math.radians(-14), 0.0), CAM)
+    use = (uv > 10).all(1) & (uv < [629, 469]).all(1)
+    assert use.sum() >= 7
+    for i in range(1, 76):
+        t = 0.02 * i
+        f.telemetry(t, np.zeros(3), np.zeros(3), h, tof=h)
+        if i == 10:
+            f.x[:2], f.x[PSI] = wrong[:2], math.radians(wrong[2])
+            f.C[:] = np.diag(np.full(len(f.x), 0.05) ** 2)
+        f.frame(t, uv if i >= 10 else uv * 0, use & (i >= 10))
+    s = f.state(1.5)
+    assert s.p == pytest.approx(place, abs=0.06) and s.age < 0.1 and abs(s.yaw) < math.radians(4)
