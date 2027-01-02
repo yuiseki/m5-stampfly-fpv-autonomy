@@ -437,3 +437,17 @@ Changed after it, together, and not flown yet:
   down in front of the first gate.
 - Two starts were refused that morning: once the vehicle answered only 10 to 14 of 15 pings for 25 s, once the camera's pictures did not arrive for 25 s after the battery went in. Both pass by themselves, we do not know why they
   happen. `--link-wait 120` waits longer.
+
+### Thirteenth to fifteenth flight (the 28th to 30th, 2027-01-02), the same two gates
+
+- Thirteenth, nothing changed: once through the first gate, then against the second's post from inside, 4.3 s after the start. In the turn the corner network found the second gate's corners badly, though to the eye they are plain in the
+  pictures: the place was up to 0.28 m off across, and 8 cm and 12 deg off right before the gate (from corners read by hand).
+- So the network was trained on, on 12,000 pictures of both gates in the scan of the room, from where the simulated flights had been, a third of them before other backgrounds. In the scan the second gate, a copy of the first, had carried the
+  curtain's haze on the very post that was hit; it was taken off first. On held-out pictures on the way to the second gate the share of corners found rose from 48 to 94 %. And where three pictures in a row each give the same place, the filter
+  now goes there: it had refused all eight corners for up to a second over a height that was 0.1 to 0.29 m wrong.
+- Fourteenth: five passes, then it touched the clothes behind the gates and landed. The corners were right; the filter refused them for 1 s, because it was not to trust a gate seen from the side. That rule was made for the network before. The place was
+  0.4 m behind. For the pair corners now count down to 14 deg from the gate's plane, and as 6 px off instead of 4.
+- Fifteenth, the clothes behind the gates taken away: three laps, six passes, at 1.9, 4.5, 7.9, 10.4, 14.1 and 16.3 s, by the filter within 7 cm of the middle across and 5 cm in height, and down in front of the first gate.
+- In the simulator, in the cleaned scan: 24 of 24 with the new network, 7 of 8 with the version of the fourteenth flight, 20 of 20 with that of the fifteenth. It says less than it seems: the network has learned from the same scan, and the fourteenth
+  flight failed all the same. Playing back the real recordings told more.
+- On this day, of the four flights that began their laps, two made all six passes and landed.
