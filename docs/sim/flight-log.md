@@ -438,7 +438,7 @@ Changed after it, together, and not flown yet:
 - Two starts were refused that morning: once the vehicle answered only 10 to 14 of 15 pings for 25 s, once the camera's pictures did not arrive for 25 s after the battery went in. Both pass by themselves, we do not know why they
   happen. `--link-wait 120` waits longer.
 
-### Thirteenth to fifteenth flight (the 28th to 30th, 2027-01-02), the same two gates
+### Thirteenth to sixteenth flight (the 28th to 31st, 2027-01-02), the same two gates
 
 - Thirteenth, nothing changed: once through the first gate, then against the second's post from inside, 4.3 s after the start. In the turn the corner network found the second gate's corners badly, though to the eye they are plain in the
   pictures: the place was up to 0.28 m off across, and 8 cm and 12 deg off right before the gate (from corners read by hand).
@@ -450,4 +450,5 @@ Changed after it, together, and not flown yet:
 - Fifteenth, the clothes behind the gates taken away: three laps, six passes, at 1.9, 4.5, 7.9, 10.4, 14.1 and 16.3 s, by the filter within 7 cm of the middle across and 5 cm in height, and down in front of the first gate.
 - In the simulator, in the cleaned scan: 24 of 24 with the new network, 7 of 8 with the version of the fourteenth flight, 20 of 20 with that of the fifteenth. It says less than it seems: the network has learned from the same scan, and the fourteenth
   flight failed all the same. Playing back the real recordings told more.
-- On this day, of the four flights that began their laps, two made all six passes and landed.
+- Sixteenth (the 31st), nothing changed: three laps again, at 1.8, 5.1, 9.0, 11.8, 14.1 and 16.8 s, within 6 cm across and 5 cm in height, and down in front of the first gate. For up to 2.3 s it had no corner to go by.
+- On this day, of the five flights that began their laps, three made all six passes and landed, the last two in a row with the same version.
