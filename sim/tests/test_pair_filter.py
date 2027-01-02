@@ -411,3 +411,15 @@ def test_corners_seen_well_from_the_side_count():
         f.frame(t, uv + np.random.default_rng(i).normal(0, 2.0, uv.shape), use)
     s = f.state(0.58)
     assert s.age < 0.1 and s.p == pytest.approx(place, abs=0.05)
+
+
+def test_a_stray_range_does_not_land_it_where_the_corners_say_it_is_high():
+    """1.04 m up by the corners, 0.00 by its own height, which had come down on its own, and then one range of 7 cm: it was landed in the
+    middle of a lap (2027-01-02 18:34)."""
+    f = make_filter(CFG)
+    f.go_on = True
+    place = lambda h, age: SimpleNamespace(p=np.array([-0.56, 0.09, f.hgate - h]), age=age)     # noqa: E731
+    telem = lambda tof, own: SimpleNamespace(tof_bottom_mm=tof, pos=(0.0, 0.0, -own), att=(0.0, 0.0, 0.0))     # noqa: E731
+    for h, age, own, lands in ((1.04, 0.1, 0.0, False), (1.04, 0.9, 0.0, True), (0.25, 0.1, 0.24, True), (0.25, 0.1, 0.0, True)):
+        why = Limits(SimpleNamespace(filter=f, state=lambda t=None, s=place(h, age): s))(0.0, telem(69, own))
+        assert (why is not None and "too low" in why) == lands, (h, age, own, why)

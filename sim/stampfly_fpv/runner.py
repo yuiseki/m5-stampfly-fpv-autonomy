@@ -716,7 +716,9 @@ class Limits:
             self.since = None
         elif tof > 0:
             self.since = now if self.since is None else self.since
-            if -telem.pos[2] < self.min_alt + self.near or now - self.since >= self.lasting:
+            # its own height may be a metre wrong, either way: not low while corners seen a moment ago say otherwise (2027-01-02 18:34)
+            own = -telem.pos[2] if est is None or getattr(est, "age", np.inf) > 0.5 else max(-telem.pos[2], self._filters_height())
+            if own < self.min_alt + self.near or now - self.since >= self.lasting:
                 return f"too low: tof {1000 * tof:.0f} mm, {-telem.pos[2]:.2f} m by its own estimate"
         return None
 
