@@ -76,6 +76,8 @@ def parse_args(argv=None):
     ap.add_argument("--keep", type=float, nargs=4, metavar=("FRONT", "BACK", "LEFT", "RIGHT"),
                     help="[m] land when the vehicle is this far from the gate's centre by its own reckoning: what is free round the gate")
     ap.add_argument("--mirror", action="store_true", help="fly the policy left for right (learned round the left side, flown round the right)")
+    ap.add_argument("--above", type=float, default=0.0, metavar="M", help="[m] a stick policy flies this much above the opening's centre: near full throttle a "
+                    "vehicle that has sunk does not come up again, while there is room above")
     ap.add_argument("--aside", type=float, default=0.0, metavar="M", help="[m] pass this much to the right of the opening's centre (negative: left), "
                     "away from the post of the side it turns to")
     ap.add_argument("--hand-over", type=float, default=0.3, help="[m] behind the gate: position hold takes over")
@@ -248,7 +250,7 @@ def main_gate(a):
     tracker = GateTracker(cfg, corner_finder(a.corners, cfg["camera"]), frames)
     tracker.half = cfg["course"]["gate_inner"] / 2
     pilot = StatePilot(a.gate_policy, tracker.filter.hgate, int(cfg["action"]["history"]), height_gains=a.height_gains, mirror=a.mirror)
-    pilot.aside = a.aside
+    pilot.aside, pilot.above = a.aside, a.above
     if a.room_positions:
         tracker.room = RoomPositions(a.room_positions, frames, tracker)
         print(f"positions from the room map: listening on {a.room_positions}", flush=True)

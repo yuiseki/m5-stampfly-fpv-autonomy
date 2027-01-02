@@ -372,3 +372,15 @@ def test_the_mirrored_policys_history_has_the_wait_mirrored(checkpoint):
     tr, phase = gap_phase(checkpoint, mirror=True)
     sticks = step_at(tr, phase, 1.2, -0.80, 0.9, v=0.3)[1]
     assert np.allclose(phase.pilot.act_hist[0], np.array(sticks) * [1, -1, 1, -1])
+
+
+def test_it_can_be_told_to_fly_above_the_centre(checkpoint):
+    """2027-01-02: of some 60 passes none was more than 7 cm high, several were 8 to 14 cm low, and two flights ended on the lower bar."""
+    a, b = StatePilot(checkpoint, 0.78), StatePilot(checkpoint, 0.78)
+    b.above = 0.04
+    for q in (a, b):
+        q.reset(0.7)
+    rest = np.array([0.6, 0.1, 0.0]), np.eye(3), np.zeros(3)
+    up, on = np.array([-0.8, 0.0, -0.04]), np.array([-0.8, 0.0, 0.0])
+    assert np.allclose(b.act(up, *rest), a.act(on, *rest))            # 4 cm above is the middle to it
+    assert up[2] == -0.04
