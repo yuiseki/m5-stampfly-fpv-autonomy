@@ -359,3 +359,28 @@ def test_before_the_policy_flies_it_does_not_stay_where_it_cannot_be(wrong):
         f.frame(t, uv if i >= 10 else uv * 0, use & (i >= 10))
     s = f.state(1.5)
     assert s.p == pytest.approx(place, abs=0.06) and s.age < 0.1 and abs(s.yaw) < math.radians(4)
+
+
+@pytest.mark.parametrize("wrong", [(0.0, 0.0, 0.25), (-0.05, 0.25, -0.15), (0.1, 0.0, -0.3)])
+def test_pictures_that_agree_on_a_place_are_believed_more_than_a_height_it_is_sure_of(wrong):
+    """On the real vehicle all eight corners were found for up to a second and refused: the height was 0.1 to 0.29 m wrong, and sure
+    (2027-01-02 11:28)."""
+    f = make_filter(CFG)
+    f.use_velocity = True
+    place, h = np.array([-0.75, 0.05, 0.02]), H1 - 0.02
+    uv, _ = GC.project(FRONT, place + np.asarray(CFG["vehicle"]["camera"]["position"]), camera_rot(math.radians(-14), 0.0), CAM)
+    use = (uv > 10).all(1) & (uv < [629, 469]).all(1)
+    assert use.sum() >= 6
+    for i in range(1, 91):
+        t = 0.02 * i
+        f.telemetry(t, np.zeros(3), np.zeros(3), h + 0.0 * i, tof=h if i < 50 else h + wrong[2])        # (as over something it does not know of)
+        if i == 50:
+            f.go_on = True
+            f.x[:3] = place + wrong
+            f.C[:] = np.diag(np.full(len(f.x), 0.02) ** 2)
+        if i % 3 == 0:
+            f.frame(t, uv + np.random.default_rng(i).normal(0, 1.0, uv.shape), use)
+        if i == 74:
+            s = f.state(t)
+            assert s.p == pytest.approx(place, abs=0.08) and s.age < 0.15
+    assert f.state(1.8).p == pytest.approx(place, abs=0.08)

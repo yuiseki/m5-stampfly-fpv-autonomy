@@ -26,7 +26,7 @@ class PairFilter(GateFilter):
         self.pair = p = cfg["course"]["pair"]
         self.at, self.other, self.whose = 0, np.array([0.0, p["side"] * p["apart"], p["drop"]]), np.zeros(8, bool)
         self.P = self.P_rear = None
-        self.faced = None
+        self.faced, self.alike = None, []          # alike: where single pictures put it, from where it is
         self.strayed, self.put_down = 0, tuple(cfg["course"].get("put_down", (-1.05, 0.0)))
         super().__init__(cfg, **kw)
         self.hgate, self.top_height = self.hgate + p["drop"], self.top_height + p["drop"]        # the first is the higher one
@@ -134,6 +134,8 @@ class PairFilter(GateFilter):
 
     def _check(self, t, uv, use):
         self.whose = np.zeros(8, bool)                                            # what it asks there is about the gate ahead
+        if self.x is not None and self.go_on and use.sum() >= self.PLAIN and self.used < 0.5 * use.sum() and self._believe(t, uv, use):
+            return
         super()._check(t, uv, use)
         if self.x is None or self.go_on or self.at:
             return
@@ -142,6 +144,40 @@ class PairFilter(GateFilter):
         self.strayed = self.strayed + 1 if aside else 0
         if self.strayed >= self.STRAYED:
             self._again()
+
+    PLAIN, ALIKE, ALIKE_TIME = 6, 3, 0.35           # corners that fit one place, in so many pictures, [s] within so long
+    SPREAD, FARTHEST = (0.10, math.radians(10)), (0.6, 0.45, math.radians(25))      # [m], [rad] of those; aside, in height, in heading from where it is
+
+    def _believe(self, t, uv, use):
+        """All corners are there and it refuses them: then it is wrong, most often in its height, of which it is sure. Pictures in a row that
+        each give the same place alone are right, and it goes over there (2027-01-02 11:28: up to 25 cm too low as it thought, for 1 s)."""
+        r = self._alone(t, uv, use, min_corners=self.PLAIN)
+        if r is None:
+            return False
+        p, psi = r[0], r[1]
+        if self.x[PU] > 0:
+            p, psi = p * np.array([-1.0, -1.0, 1.0]), psi + math.pi
+        p = self._nearest((p, psi))[0]
+        d = np.r_[p - self.x[:3], _wrap(psi - self.x[PSI])]
+        if np.hypot(*d[:2]) > self.FARTHEST[0] or abs(d[2]) > self.FARTHEST[1] or abs(d[3]) > self.FARTHEST[2]:
+            return False
+        self.alike = [*(q for q in self.alike if q[0] > t - self.ALIKE_TIME), (t, d)][-self.ALIKE:]
+        D = np.array([q[1] for q in self.alike])
+        if len(D) < self.ALIKE or np.ptp(D[:, :3], 0).max() > self.SPREAD[0] or np.ptp(D[:, 3]) > self.SPREAD[1]:
+            return False
+        d, at = np.median(D, 0), [PU, PV, PW, PSI]
+        x, C = self.x.copy(), self.C.copy()
+        x[at] += d
+        C[at, :] = C[:, at] = 0.0
+        C[at, at] = np.array([0.05, 0.05, 0.04, math.radians(3)]) ** 2
+        self.x, self.C, self.alike, self.ahead = x, C, [], None
+        down = self.tel[-1][6]
+        if down is not None:                        # what lies below is as high as this makes it, not as it had reckoned
+            floor = self.hgate - x[PW] - down
+            self.floor = floor if floor > 0.08 else 0.0
+        self.used, self.last_fix, self.last_corners, self.refused, self.elsewhere = self.PLAIN, t, t, 0, 0
+        self.moved += 1
+        return True
 
     WANDERED, TURNED = 0.5, math.radians(25)        # [m], [rad] from how it was put down: farther it does not get before the policy flies
 
